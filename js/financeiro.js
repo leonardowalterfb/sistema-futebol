@@ -11,61 +11,81 @@ function normalizarMes(mes){
 
 //PAGAMENTOS//
 
+
 async function registrarPagamento(){
 
   console.log("Clicou em registrar pagamento")
 
-  let jogadorId = Number(document.getElementById("jogadorPagamento").value)
+  let jogadorId = Number(
+    document.getElementById("jogadorPagamento").value
+  )
+
   if (!jogadorId || isNaN(jogadorId)) {
-  console.error("ID inválido:", jogadorId)
-  mostrarToast("Erro ao selecionar jogador")
-  return
-}
+    mostrarToast("Erro ao selecionar jogador")
+    return
+  }
+
   let jogador = jogadores.find(j => j.id == jogadorId)
-  let mes=document.getElementById("mesPagamento").value
+
+  if (!jogador) {
+    mostrarToast("Jogador não encontrado")
+    return
+  }
+
+  let mes = document.getElementById("mesPagamento").value
 
   let pagamentoExistente = pagamentos.find(p =>
     p.jogador_id == jogadorId && p.mes === mes
   )
 
-  if(pagamentoExistente){
+  if (pagamentoExistente) {
     mostrarToast("Esse jogador já pagou esse mês!")
     return
   }
 
-  let hoje = new Date()
+  let turmaSelecionada = JSON.parse(
+    localStorage.getItem("turmaSelecionada")
+  )
 
-  let dataPagamento = new Date().toISOString()
+  if (!turmaSelecionada) {
+    mostrarToast("Nenhuma turma selecionada")
+    return
+  }
 
- let turmaSelecionada = JSON.parse(
-  localStorage.getItem("turmaSelecionada")
-)
+  let turmaId = Number(turmaSelecionada.turma_id)
 
-if(!turmaSelecionada){
-  mostrarToast("Nenhuma turma selecionada")
-  return
+  let pagamento = {
+    jogador: jogador.nome,
+    jogador_id: jogador.id,
+    mes: mes,
+    valor: parseFloat(getMensalidade()),
+    data: new Date().toISOString(),
+    turma_id: turmaId
+  }
+
+  try {
+
+    // Salva no backend
+    await apiPost("/pagamentos", pagamento)
+
+    // Confirma somente após sucesso do servidor
+    mostrarToast("✅ Pagamento registrado com sucesso!")
+
+    // Atualiza os dados da tela
+    await carregarPagamentos()
+    renderizarPainelCompleto()
+
+  } catch (erro) {
+
+    console.error("Erro ao registrar pagamento:", erro)
+
+    mostrarToast(
+      erro.erro || erro.message || "Erro ao registrar pagamento"
+    )
+
+  }
 }
 
-let turmaId = Number(turmaSelecionada.turma_id)
-
-console.log(jogador)
-
-let pagamento = {
-  jogador: jogador.nome,
-  jogador_id: jogador.id, // 🔥 AQUI
-  mes: mes,
-  valor: parseFloat(getMensalidade()),
-  data: dataPagamento,
-  turma_id: turmaId
-}
-
-  //  SALVA NO BACKEND
-  await apiPost("/pagamentos", pagamento)
-
-await carregarPagamentos()
-renderizarPainelCompleto()
-
-}
 
 function selecionarMesAtual() {
   const seletor = document.getElementById("mesPagamento");
