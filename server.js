@@ -13,13 +13,34 @@ const express = require("express")
 const cors = require("cors")
 const bcrypt = require("bcrypt")
 const jwt = require("jsonwebtoken")
+const { createClient } = require("@supabase/supabase-js")
 const app = express()
+const sharp = require("sharp")
+const crypto = require("crypto")
+
+let supabase = null
+
+if (process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY) {
+  supabase = createClient(
+    process.env.SUPABASE_URL,
+    process.env.SUPABASE_SECRET_KEY,
+    {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false
+      }
+    }
+  )
+  console.log("✅ Cliente Supabase configurado")
+} else {
+  console.warn("⚠️ Supabase Storage não configurado")
+}
 
 const pool = require("./db")
 pool.query("SELECT NOW()")
   .then(() => console.log("✅ Banco conectado"))
   .catch(err => console.error("❌ Erro ao conectar:", err))
-
 app.use(cors())
 app.use(express.json())
 
@@ -116,6 +137,28 @@ async function verificarAcessoTurma(req, res, next) {
   }
 }
 
+async function incluirUrlAssinadaFoto(jogador) {
+  if (!jogador.foto_url || !supabase) {
+    return { ...jogador, foto_url: null }
+  }
+
+  try {
+    const { data, error } = await supabase.storage
+      .from("fotos-jogadores")
+      .createSignedUrl(jogador.foto_url, 3600)
+
+    if (error) {
+      console.error("Erro ao gerar link da foto:", error.message)
+      return { ...jogador, foto_url: null }
+    }
+
+    return { ...jogador, foto_url: data.signedUrl }
+  } catch (erro) {
+    console.error("Erro ao gerar link da foto:", erro.message)
+    return { ...jogador, foto_url: null }
+  }
+}
+
 async function temPermissao(usuarioId, turmaId, modulo, acao){
 
   // 🔥 verifica se é master
@@ -172,7 +215,9 @@ app.get(
           [turmaId]
         )
 
-        return res.json(result.rows)
+        return res.json(
+  await Promise.all(result.rows.map(incluirUrlAssinadaFoto))
+)
       }
 
       // ADMIN
@@ -184,7 +229,9 @@ app.get(
         [turmaId]
       )
 
-      res.json(result.rows)
+      res.json(
+  await Promise.all(result.rows.map(incluirUrlAssinadaFoto))
+)
 
     } catch (err) {
 
@@ -406,6 +453,163 @@ id
     res.status(500).json({ erro: err.message })
   }
 })
+
+app.put(
+  "/jogadores/:id/foto",
+  verificarToken,
+  express.raw({
+    type: ["image/jpeg", "image/png", "image/webp"],
+    limit: "5mb"
+  }),
+  async (req, res) => {
+    let caminhoNovo = null
+    let salvoNoBanco = false
+
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          erro: "Armazenamento de fotos não configurado"
+        })
+      }
+
+      const id = Number(req.params.id)
+      const tiposPermitidos = ["image/jpeg", "image/png", "image/webp"]
+      const tipoDeclarado = (req.get("Content-Type") || "").split(";")[0]
+
+      if (!Number.isInteger(id)) {
+        return res.status(400).json({ erro: "Jogador inválido" })
+      }
+
+      if (!tiposPermitidos.includes(tipoDeclarado)) {
+        return res.status(415).json({
+          erro: "Use uma imagem JPEG, PNG ou WebP"
+        })
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ erro: "Arquivo de imagem vazio" })
+      }
+
+      const resultadoJogador = await pool.query(
+        `SELECT turma_id, foto_url
+         FROM jogadores
+         WHERE id = $1`,
+        [id]
+      )
+
+      if (resultadoJogador.rows.length === 0) {
+        return res.status(404).json({ erro: "Jogador não encontrado" })
+      }
+
+      const jogador = resultadoJogador.rows[0]
+
+      const vinculoProprio = await pool.query(
+        `SELECT 1
+         FROM usuarios_turmas
+         WHERE usuario_id = $1
+           AND turma_id = $2
+           AND jogador_id = $3
+           AND perfil = 'JOGADOR'`,
+        [req.usuario.id, jogador.turma_id, id]
+      )
+
+      const podeEditar = await temPermissao(
+        req.usuario.id,
+        jogador.turma_id,
+        "jogadores",
+        "editar"
+      )
+
+      if (!podeEditar && vinculoProprio.rows.length === 0) {
+        return res.status(403).json({ erro: "Sem permissão" })
+      }
+
+      let metadados
+
+      try {
+        metadados = await sharp(req.body, {
+          limitInputPixels: 40000000
+        }).metadata()
+      } catch {
+        return res.status(400).json({ erro: "Arquivo de imagem inválido" })
+      }
+
+      if (!["jpeg", "png", "webp"].includes(metadados.format)) {
+        return res.status(415).json({
+          erro: "O conteúdo do arquivo não é uma imagem permitida"
+        })
+      }
+
+      const imagemWebp = await sharp(req.body, {
+        limitInputPixels: 40000000
+      })
+        .rotate()
+        .resize({
+          width: 512,
+          height: 512,
+          fit: "inside",
+          withoutEnlargement: true
+        })
+        .webp({ quality: 80 })
+        .toBuffer()
+
+      if (imagemWebp.length > 5 * 1024 * 1024) {
+        return res.status(413).json({
+          erro: "A imagem processada excede 5 MB"
+        })
+      }
+
+      caminhoNovo =
+        `${jogador.turma_id}/${id}/${crypto.randomUUID()}.webp`
+
+      const { error: erroUpload } = await supabase.storage
+        .from("fotos-jogadores")
+        .upload(caminhoNovo, imagemWebp, {
+          contentType: "image/webp",
+          upsert: false
+        })
+
+      if (erroUpload) {
+        console.error("Erro no Storage:", erroUpload.message)
+        return res.status(502).json({ erro: "Não foi possível enviar a foto" })
+      }
+
+      await pool.query(
+        "UPDATE jogadores SET foto_url = $1 WHERE id = $2",
+        [caminhoNovo, id]
+      )
+
+      salvoNoBanco = true
+
+      if (jogador.foto_url) {
+        try {
+          const { error: erroRemocao } = await supabase.storage
+            .from("fotos-jogadores")
+            .remove([jogador.foto_url])
+
+          if (erroRemocao) {
+            console.error("Erro ao remover foto anterior:", erroRemocao.message)
+          }
+        } catch (erro) {
+          console.error("Erro ao remover foto anterior:", erro.message)
+        }
+      }
+
+      return res.json({ ok: true })
+    } catch (erro) {
+      if (caminhoNovo && !salvoNoBanco && supabase) {
+        try {
+          await supabase.storage
+            .from("fotos-jogadores")
+            .remove([caminhoNovo])
+        } catch {}
+      }
+
+      console.error("Erro ao salvar foto:", erro)
+      return res.status(500).json({ erro: "Erro ao salvar foto" })
+    }
+  }
+)
 
 app.delete("/jogadores/:id", verificarToken, async (req, res) => {
   try {

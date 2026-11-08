@@ -1,6 +1,7 @@
 //JOGADORES//
 let jogadores = []
 let idEditando = null
+let previewFotoJogadorUrl = null
 //let jogadorEditando = null
 
 // Cadastro de Jogadores: //
@@ -19,6 +20,9 @@ async function cadastrar(){
   let posicao=document.getElementById("posicao").value
   let nivel = document.getElementById("nivel").value
   let numeroCamisa = document.getElementById("numeroCamisa").value
+  const fotoInput = document.getElementById("fotoJogador")
+  const fotoSelecionada = fotoInput?.files?.[0] || null
+  let erroUploadFoto = null
 
   if(nome===""){
     mostrarToast("Digite o nome do jogador")
@@ -93,17 +97,22 @@ jogador.turma_id = turmaId
 
   try {
 
-    await apiPost('/jogadores', jogador)
+ const novoJogador = await apiPost("/jogadores", jogador)
 
-    mostrarToast("Jogador cadastrado com sucesso!")
-
+if (fotoSelecionada) {
+  try {
+    await apiPutArquivo(
+      `/jogadores/${novoJogador.id}/foto`,
+      fotoSelecionada
+    )
   } catch (erro) {
-
-    console.error("Erro:", erro)
-    mostrarToast(erro.erro || "Erro ao cadastrar jogador")
-    return
+    erroUploadFoto = erro
+    console.error("Jogador cadastrado, mas a foto não foi enviada:", erro)
   }
+}
 
+if (!erroUploadFoto) {
+  mostrarToast("Jogador cadastrado com sucesso!")
 }
 
 
@@ -119,7 +128,14 @@ jogador.turma_id = turmaId
 
   atualizarSelectJogadores()
   atualizarPainel()
-  mostrarAniversarios()
+    mostrarAniversarios()
+
+  } catch (erro) {
+    console.error("Erro ao cadastrar jogador:", erro)
+    mostrarToast(erro.erro || erro.message || "Erro ao cadastrar jogador")
+    return
+  }
+}
 }
 
 function toggleCadastroJogador(){
@@ -233,29 +249,23 @@ function mostrarJogadores(){
     localStorage.getItem("turmaSelecionada")
   )
 
-  // =========================
-  // 👤 JOGADOR
-  // =========================
+  // JOGADOR
+  if(turmaSelecionada?.perfil === "JOGADOR"){
 
- if(turmaSelecionada?.perfil === "JOGADOR"){
-
-    // Ajusta o cabeçalho da tabela para o jogador
     let tabela = document.getElementById("tabelaJogadores")
 
     if(tabela){
-
       let cabecalho = tabela.querySelector("thead")
 
       if(cabecalho){
         cabecalho.innerHTML = `
-         <tr>
-  <th>N°</th>
-  <th>Nome</th>
-  <th>Posição</th>
-         </tr>
+          <tr>
+            <th>N°</th>
+            <th>Nome</th>
+            <th>Posição</th>
+          </tr>
         `
       }
-
     }
 
     lista.innerHTML = ""
@@ -269,7 +279,6 @@ function mostrarJogadores(){
     )
 
     jogadores.forEach((j, i) => {
-
       lista.innerHTML += `
         <tr>
           <td>${i + 1}</td>
@@ -277,39 +286,35 @@ function mostrarJogadores(){
           <td>${j.posicao || "-"}</td>
         </tr>
       `
-
     })
 
     return
-}
-
-  // =========================
-  // 👑 ADMIN
-  // =========================
-let tabela = document.getElementById("tabelaJogadores")
-
-if(tabela){
-
-  let cabecalho = tabela.querySelector("thead")
-
-  if(cabecalho){
-    cabecalho.innerHTML = `
-      <tr>
-  <th>N°</th>
-  <th>Nome</th>
-  <th>Nº Camiseta</th>
-  <th>CPF</th>
-  <th>Telefone</th>
-  <th>Posição</th>
-  <th>Nascimento</th>
-  <th>Idade</th>
-  <th>Cadastro</th>
-  <th>Ações</th>
-  </tr>
-    `
   }
 
-}
+  // ADMIN
+  let tabela = document.getElementById("tabelaJogadores")
+
+  if(tabela){
+    let cabecalho = tabela.querySelector("thead")
+
+    if(cabecalho){
+      cabecalho.innerHTML = `
+        <tr>
+          <th>N°</th>
+          <th>Nome</th>
+          <th>Nº Camiseta</th>
+          <th>CPF</th>
+          <th>Telefone</th>
+          <th>Posição</th>
+          <th>Nascimento</th>
+          <th>Idade</th>
+          <th>Cadastro</th>
+          <th>Ações</th>
+        </tr>
+      `
+    }
+  }
+
   if(!listaInativos){
     console.error("Tabela de jogadores inativos não encontrada")
     return
@@ -325,105 +330,145 @@ if(tabela){
   for(let i = 0; i < jogadores.length; i++){
 
     let j = jogadores[i]
-
     let idade = j.nascimento
       ? calcularIdade(j.nascimento)
       : "-"
-
     let status = j.status || "ativo"
 
-    let numero = i + 1
-
     let linhaAtivo = `
-  <tr class="jogador-linha" onclick="toggleJogador(${j.id})">
-    <td colspan="10">
+      <tr class="jogador-linha" onclick="toggleJogador(${j.id})">
+        <td colspan="10">
 
-      <div class="jogador-resumo">
-        <span>
-          ${getMedalha(j.nivel)} ${j.nome || "-"}
-        </span>
-        <span class="jogador-seta">›</span>
-      </div>
+          <div class="jogador-resumo">
+            <span>
+              ${getMedalha(j.nivel)} ${j.nome || "-"}
+            </span>
+            <span class="jogador-seta">›</span>
+          </div>
 
-      <div id="detalhe_${j.id}" class="detalhe-jogador-desktop" style="display:none">
+          <div id="detalhe_${j.id}" class="detalhe-jogador-desktop" style="display:none">
 
-        <div class="jogador-info">
-          <div><strong>Nº Camiseta:</strong> ${j.numero_camisa || "-"}</div>
-          <div><strong>CPF:</strong> ${j.cpf || "-"}</div>
-          <div><strong>Telefone:</strong> ${j.telefone || "-"}</div>
-          <div><strong>Posição:</strong> ${j.posicao || "-"}</div>
-          <div><strong>Nascimento:</strong> ${formatarDataBR(j.nascimento) || "-"}</div>
-          <div><strong>Idade:</strong> ${idade}</div>
-          <div><strong>Cadastro:</strong> ${formatarDataBR(j.dataCadastro || j.data_cadastro)}</div>
-        </div>
+            <div class="jogador-info">
+              <div><strong>Nº Camiseta:</strong> ${j.numero_camisa || "-"}</div>
+              <div><strong>CPF:</strong> ${j.cpf || "-"}</div>
+              <div><strong>Telefone:</strong> ${j.telefone || "-"}</div>
+              <div><strong>Posição:</strong> ${j.posicao || "-"}</div>
+              <div><strong>Nascimento:</strong> ${formatarDataBR(j.nascimento) || "-"}</div>
+              <div><strong>Idade:</strong> ${idade}</div>
+              <div><strong>Cadastro:</strong> ${formatarDataBR(j.dataCadastro || j.data_cadastro)}</div>
 
-        <div class="jogador-acoes">
-          <button onclick="event.stopPropagation(); editarJogador(${j.id})">
-            ✏️ Editar
-          </button>
+              <div class="jogador-foto" onclick="event.stopPropagation()">
+                ${j.foto_url
+                  ? `<img src="${j.foto_url}" alt="Foto do jogador">`
+                  : `<div class="jogador-foto-placeholder" aria-label="Sem foto">👤</div>`
+                }
+              </div>
+            </div>
 
-          <button onclick="event.stopPropagation(); inativarJogador(${j.id})">
-            🚫 Inativar
-          </button>
+            <div class="jogador-acoes">
+              <button onclick="event.stopPropagation(); editarJogador(${j.id})">
+                ✏️ Editar
+              </button>
 
-          <button onclick="event.stopPropagation(); excluirJogador(${j.id})">
-            🗑️ Excluir
-          </button>
-        </div>
+              <button onclick="event.stopPropagation(); inativarJogador(${j.id})">
+                🚫 Inativar
+              </button>
 
-      </div>
+              <button onclick="event.stopPropagation(); excluirJogador(${j.id})">
+                🗑️ Excluir
+              </button>
+            </div>
 
-    </td>
-  </tr>
-`
+          </div>
+        </td>
+      </tr>
+    `
 
     let linhaInativo = `
-  <tr class="jogador-linha" onclick="toggleJogador(${j.id})">
-    <td colspan="10">
+      <tr class="jogador-linha" onclick="toggleJogador(${j.id})">
+        <td colspan="10">
 
-      <div class="jogador-resumo">
-        <span>
-          ${getMedalha(j.nivel)} ${j.nome || "-"}
-        </span>
-        <span class="jogador-seta">⌄</span>
-      </div>
+          <div class="jogador-resumo">
+            <span>
+              ${getMedalha(j.nivel)} ${j.nome || "-"}
+            </span>
+            <span class="jogador-seta">⌄</span>
+          </div>
 
-      <div id="detalhe_${j.id}" class="detalhe-jogador-desktop" style="display:none">
+          <div id="detalhe_${j.id}" class="detalhe-jogador-desktop" style="display:none">
 
-        <div class="jogador-info">
-          <div><strong>Nº Camiseta:</strong> ${j.numero_camisa || "-"}</div>
-          <div><strong>CPF:</strong> ${j.cpf || "-"}</div>
-          <div><strong>Telefone:</strong> ${j.telefone || "-"}</div>
-          <div><strong>Posição:</strong> ${j.posicao || "-"}</div>
-          <div><strong>Nascimento:</strong> ${formatarDataBR(j.nascimento) || "-"}</div>
-          <div><strong>Idade:</strong> ${idade}</div>
-          <div><strong>Cadastro:</strong> ${formatarDataBR(j.dataCadastro || j.data_cadastro)}</div>
-        </div>
+            <div class="jogador-info">
+              <div><strong>Nº Camiseta:</strong> ${j.numero_camisa || "-"}</div>
+              <div><strong>CPF:</strong> ${j.cpf || "-"}</div>
+              <div><strong>Telefone:</strong> ${j.telefone || "-"}</div>
+              <div><strong>Posição:</strong> ${j.posicao || "-"}</div>
+              <div><strong>Nascimento:</strong> ${formatarDataBR(j.nascimento) || "-"}</div>
+              <div><strong>Idade:</strong> ${idade}</div>
+              <div><strong>Cadastro:</strong> ${formatarDataBR(j.dataCadastro || j.data_cadastro)}</div>
 
-        <div class="jogador-acoes">
-          <button onclick="event.stopPropagation(); ativarJogador(${j.id})">
-            ✅ Ativar
-          </button>
+              <div class="jogador-foto" onclick="event.stopPropagation()">
+                ${j.foto_url
+                  ? `<img src="${j.foto_url}" alt="Foto do jogador">`
+                  : `<div class="jogador-foto-placeholder" aria-label="Sem foto">👤</div>`
+                }
+              </div>
+            </div>
 
-          <button onclick="event.stopPropagation(); excluirJogador(${j.id})">
-            🗑️ Excluir
-          </button>
-        </div>
+            <div class="jogador-acoes">
+              <button onclick="event.stopPropagation(); ativarJogador(${j.id})">
+                ✅ Ativar
+              </button>
 
-      </div>
+              <button onclick="event.stopPropagation(); excluirJogador(${j.id})">
+                🗑️ Excluir
+              </button>
+            </div>
 
-    </td>
-  </tr>
-`
+          </div>
+        </td>
+      </tr>
+    `
 
     if(status === "ativo"){
       lista.innerHTML += linhaAtivo
     }else{
       listaInativos.innerHTML += linhaInativo
     }
+  }
+}
+function previsualizarFotoJogador(input, previewId = "previewFotoJogador") {
+  const preview = document.getElementById(previewId)
+  const arquivo = input.files?.[0]
 
+  if (!preview) return
+
+  if (input.dataset.previewUrl) {
+    URL.revokeObjectURL(input.dataset.previewUrl)
+    delete input.dataset.previewUrl
   }
 
+  preview.hidden = true
+  preview.removeAttribute("src")
+
+  if (!arquivo) return
+
+  const tiposPermitidos = ["image/jpeg", "image/png", "image/webp"]
+
+  if (!tiposPermitidos.includes(arquivo.type)) {
+    mostrarToast("Use uma imagem JPEG, PNG ou WebP")
+    input.value = ""
+    return
+  }
+
+  if (arquivo.size > 5 * 1024 * 1024) {
+    mostrarToast("A foto deve ter no máximo 5 MB")
+    input.value = ""
+    return
+  }
+
+  input.dataset.previewUrl = URL.createObjectURL(arquivo)
+  preview.src = input.dataset.previewUrl
+  preview.hidden = false
 }
 
 function mostrarJogadoresMobile(){
@@ -583,6 +628,18 @@ function editarJogadorMobile(id){
       </select>
 
     </div>
+
+    <div class="campo-foto-jogador">
+  <label for="editar_foto_ID">Foto do jogador</label>
+  <input
+    type="file"
+    id="editar_foto_ID"
+    accept="image/jpeg,image/png,image/webp"
+    onchange="previsualizarFotoJogador(this, 'preview_foto_ID')"
+  >
+  <small>JPEG, PNG ou WebP — até 5 MB.</small>
+  <img id="preview_foto_ID" alt="Prévia da nova foto" hidden>
+</div>
 
     <div class="jogador-acoes-mobile">
 
@@ -951,6 +1008,18 @@ function editarJogador(id){
 
     </div>
 
+       <div class="campo-foto-jogador">
+      <label for="editar_foto_${id}">Foto do jogador</label>
+      <input
+        type="file"
+        id="editar_foto_${id}"
+        accept="image/jpeg,image/png,image/webp"
+        onchange="previsualizarFotoJogador(this, 'preview_foto_${id}')"
+      >
+      <small>JPEG, PNG ou WebP — até 5 MB.</small>
+      <img id="preview_foto_${id}" alt="Prévia da nova foto" hidden>
+    </div>
+
     <div class="jogador-acoes">
 
       <button
@@ -979,6 +1048,9 @@ async function salvarEdicaoJogador(id){
     return
   }
 
+  const fotoInput = document.getElementById(`editar_foto_${id}`)
+  const fotoSelecionada = fotoInput?.files?.[0] || null
+
   let dados = {
 
     nome: document.getElementById(`editar_nome_${id}`).value,
@@ -1003,16 +1075,19 @@ async function salvarEdicaoJogador(id){
 
     await apiPut(`/jogadores/${id}`, dados)
 
-    mostrarToast("Jogador atualizado com sucesso!")
+    if(fotoSelecionada){
+      await apiPutArquivo(`/jogadores/${id}/foto`, fotoSelecionada)
+    }
 
     await carregarJogadores()
+    mostrarToast("Jogador atualizado com sucesso!")
 
   } catch(erro) {
 
     console.error("Erro ao atualizar jogador:", erro)
 
     mostrarToast(
-      erro.erro || "Erro ao atualizar jogador"
+      erro.erro || erro.message || "Erro ao atualizar jogador"
     )
 
   }

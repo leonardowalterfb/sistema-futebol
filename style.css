@@ -1172,6 +1172,35 @@ button[onclick*="remover"]:hover,
   padding: 2px 0;
 }
 
+.jogador-foto {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.jogador-foto img,
+.jogador-foto-placeholder {
+  width: 140px;
+  height: 100px;
+  box-sizing: border-box;
+  border-radius: 10px;
+}
+
+.jogador-foto img {
+  display: block;
+  object-fit: cover;
+}
+
+.jogador-foto-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 30px;
+}
+
 .jogador-info strong {
   display: block;
   color: var(--text-2);
@@ -1274,6 +1303,35 @@ button[onclick*="remover"]:hover,
   color: var(--text);
 }
 
+.formulario-cadastro-jogador .campo-foto-jogador {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.formulario-cadastro-jogador .campo-foto-jogador img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
+
+.campo-foto-jogador {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.campo-foto-jogador img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
 
 /* =========================================
    CADASTRO DE JOGADOR - AJUSTE MOBILE
@@ -2329,3 +2387,20 @@ hr{
   }
 }
 
+@media (min-width: 769px) {
+  .jogador-info {
+    position: relative;
+    padding-right: 160px;
+    min-height: 100px;
+    box-sizing: border-box;
+  }
+
+  .jogador-info .jogador-foto {
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin: 0;
+    align-self: start;
+    justify-self: end;
+  }
+}

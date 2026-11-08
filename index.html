@@ -438,6 +438,22 @@
       <option value="bronze">🥉 Bronze</option>
     </select>
 
+        <div class="campo-foto-jogador">
+      <label for="fotoJogador">Foto do jogador</label>
+      <input
+        type="file"
+        id="fotoJogador"
+        accept="image/jpeg,image/png,image/webp"
+        onchange="previsualizarFotoJogador(this)"
+      >
+      <small>JPEG, PNG ou WebP — até 5 MB.</small>
+      <img
+        id="previewFotoJogador"
+        alt="Prévia da foto do jogador"
+        hidden
+      >
+    </div>
+
     <button onclick="cadastrar()">
       Salvar
     </button>

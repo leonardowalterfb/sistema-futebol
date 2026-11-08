@@ -139,6 +139,42 @@ if(!res.ok){
   return data
 }
 
+// Envia um arquivo sem convertê-lo para JSON
+async function apiPutArquivo(url, arquivo) {
+  const token = localStorage.getItem("token")
+
+  const res = await fetch(API + url, {
+    method: "PUT",
+    headers: {
+      "Authorization": "Bearer " + token,
+      "Content-Type": arquivo.type
+    },
+    body: arquivo
+  })
+
+  let data
+
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error("Erro inesperado ao enviar a foto")
+  }
+
+  if (res.status === 401) {
+    localStorage.removeItem("token")
+    localStorage.removeItem("usuarioLogado")
+    mostrarToast("Sessão expirada")
+    setTimeout(() => location.reload(), 1000)
+    throw data
+  }
+
+  if (!res.ok) {
+    throw new Error(data.erro || "Erro ao enviar a foto")
+  }
+
+  return data
+}
+
 // DELETE
 async function apiDelete(url){
 
