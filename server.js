@@ -414,10 +414,9 @@ if(!pode){
 }
 
     if (d.status && !d.cpf) {
-      await pool.query(
-        "UPDATE jogadores SET status = $1 WHERE id = $2",
-        [d.status, id]
-      )
+      if(d.status === "inativo") return alterarAtletaSemVinculos(req, res, turmaId, "inativar")
+      if(d.status !== "ativo") return res.status(400).json({ erro: "Status de atleta inválido." })
+      await pool.query("UPDATE jogadores SET status = 'ativo' WHERE id = $1 AND turma_id = $2", [id, turmaId])
       return res.json({ ok: true })
     }
 
@@ -638,8 +637,7 @@ const pode = await temPermissao(
 if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
 }
-    await pool.query("DELETE FROM jogadores WHERE id=$1", [req.params.id])
-    res.json({ ok: true })
+    return alterarAtletaSemVinculos(req, res, turmaId, "excluir")
   } catch (err) {
     res.status(500).json({ erro: err.message })
   }
@@ -1424,7 +1422,8 @@ app.post("/login", async (req, res) => {
           ut.turma_id,
           ut.perfil,
           ut.jogador_id,
-          t.nome AS turma_nome
+          t.nome AS turma_nome,
+          t.tipo_gestao
        FROM usuarios_turmas ut
        INNER JOIN turmas t
          ON t.id = ut.turma_id
@@ -3174,6 +3173,7 @@ app.get("/avaliacoes/pendentes/:turmaId", verificarToken, async (req, res) => {
          j.local,
          j.tipo_jogo
        FROM jogos j
+       INNER JOIN turmas t ON t.id = j.turma_id AND t.tipo_gestao = 'mensalistas'
        INNER JOIN presencas p
          ON p.jogo_id = j.id
        LEFT JOIN avaliacoes_jogos a
@@ -3278,6 +3278,7 @@ app.post("/avaliacoes", verificarToken, async (req, res) => {
     const presenca = await pool.query(
       `SELECT j.id
        FROM jogos j
+       INNER JOIN turmas t ON t.id = j.turma_id AND t.tipo_gestao = 'mensalistas'
        INNER JOIN presencas p
          ON p.jogo_id = j.id
        WHERE j.id = $1
@@ -3376,6 +3377,7 @@ app.get("/avaliacoes/:jogoId", verificarToken, async (req, res) => {
          ON j.id = a.jogador_id
        INNER JOIN jogos jo
          ON jo.id = a.jogo_id
+       INNER JOIN turmas t ON t.id = jo.turma_id AND t.tipo_gestao = 'mensalistas'
        WHERE a.jogo_id = $1
        ORDER BY j.nome ASC`,
       [jogoId]
@@ -3446,6 +3448,7 @@ app.get("/avaliacoes/ranking/:turmaId", verificarToken, async (req, res) => {
            2
          ) AS media_geral
        FROM jogos j
+       INNER JOIN turmas t ON t.id = j.turma_id AND t.tipo_gestao = 'mensalistas'
        INNER JOIN avaliacoes_jogos a
          ON a.jogo_id = j.id
        WHERE j.turma_id = $1
@@ -3775,6 +3778,329 @@ app.get("/relatorios/:turmaId/participacoes", verificarToken, verificarAcessoTur
 
 })
 
+
+// ================= COMPETIÇÕES =================
+// O primeiro cadastro válido cria a estrutura. Consultar uma lista vazia não grava dados.
+let criacaoCompeticoes
+
+function criarTabelaCompeticoes(){
+  if(!criacaoCompeticoes){
+    criacaoCompeticoes = pool.query(`
+      CREATE TABLE IF NOT EXISTS competicoes (
+        id SERIAL PRIMARY KEY,
+        turma_id INTEGER NOT NULL REFERENCES turmas(id),
+        nome VARCHAR(120) NOT NULL CHECK (btrim(nome) <> ''),
+        temporada VARCHAR(30) NOT NULL DEFAULT '',
+        organizador VARCHAR(120) NOT NULL DEFAULT '',
+        criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS competicoes_edicao_unica
+        ON competicoes (turma_id, lower(nome), lower(temporada), lower(organizador));
+    `).finally(() => { criacaoCompeticoes = null })
+  }
+  return criacaoCompeticoes
+}
+
+async function verificarAdminCompeticao(req, res, next){
+  const turmaId = Number(req.params.turmaId)
+  if(!Number.isSafeInteger(turmaId) || turmaId <= 0 || turmaId > 2147483647){
+    return res.status(400).json({ erro: "Equipe inválida." })
+  }
+
+  try {
+    // Exige o perfil de administrador nesta equipe, inclusive em contas com mais de um vínculo.
+    const acesso = await pool.query(
+      `SELECT to_regclass('competicoes') IS NOT NULL AS pronta,
+              to_regclass('competicao_atletas') IS NOT NULL AS elenco_pronto
+       FROM turmas t
+       JOIN usuarios_turmas ut ON ut.turma_id = t.id
+       WHERE t.id = $1 AND t.tipo_gestao = 'equipe_amadora'
+         AND ut.usuario_id = $2 AND ut.perfil = 'ADMIN'`,
+      [turmaId, req.usuario.id]
+    )
+    if(!acesso.rows.length){
+      return res.status(403).json({ erro: "Apenas administradores da equipe podem acessar as competições." })
+    }
+    req.competicoes = {
+      turmaId, pronta: acesso.rows[0].pronta, elencoPronto: acesso.rows[0].elenco_pronto
+    }
+    next()
+  } catch(err){
+    console.error("Erro ao verificar acesso às competições:", err.code)
+    res.status(500).json({ erro: "Não foi possível confirmar o acesso às competições." })
+  }
+}
+
+app.route("/competicoes/:turmaId")
+  .all(verificarToken, verificarAcessoTurma, verificarAdminCompeticao)
+  .get(async (req, res) => {
+    const { turmaId, pronta } = req.competicoes
+    if(!pronta) return res.json([])
+
+    try {
+      const totalAtletas = req.competicoes.elencoPronto
+        ? `(SELECT COUNT(*)::int FROM competicao_atletas ca
+            JOIN jogadores j ON j.id = ca.jogador_id
+            WHERE ca.competicao_id = c.id AND j.turma_id = c.turma_id AND j.status = 'ativo')`
+        : "0"
+      const resultado = await pool.query(
+        `SELECT c.id, c.nome, c.temporada, c.organizador, ${totalAtletas} AS total_atletas
+         FROM competicoes c WHERE c.turma_id = $1 ORDER BY c.id DESC`,
+        [turmaId]
+      )
+      res.json(resultado.rows)
+    } catch(err){
+      console.error("Erro ao consultar competições:", err.code)
+      res.status(500).json({ erro: "Não foi possível consultar as competições." })
+    }
+  })
+  .post(validarDadosCompeticao, async (req, res) => {
+    const { turmaId, pronta } = req.competicoes
+
+    try {
+      if(!pronta) await criarTabelaCompeticoes()
+      const resultado = await pool.query(
+        `INSERT INTO competicoes (turma_id, nome, temporada, organizador)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING
+         RETURNING id, nome, temporada, organizador`,
+      [turmaId, ...req.dadosCompeticao]
+      )
+      if(!resultado.rows.length){
+        return res.status(409).json({ erro: "Esta competição já está cadastrada para a equipe." })
+      }
+      res.status(201).json(resultado.rows[0])
+    } catch(err){
+      console.error("Erro ao cadastrar competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível cadastrar a competição." })
+    }
+  })
+
+function validarDadosCompeticao(req, res, next){
+  const { nome, temporada = "", organizador = "" } = req.body || {}
+  if(typeof nome !== "string" || !nome.trim() || nome.trim().length > 120){
+    return res.status(400).json({ erro: "Informe o nome da competição com até 120 caracteres." })
+  }
+  if(typeof temporada !== "string" || temporada.trim().length > 30 ||
+     typeof organizador !== "string" || organizador.trim().length > 120){
+    return res.status(400).json({ erro: "Confira a temporada e o organizador." })
+  }
+  req.dadosCompeticao = [nome.trim(), temporada.trim(), organizador.trim()]
+  next()
+}
+
+function validarIdCompeticao(req, res, next){
+  const id = Number(req.params.competicaoId)
+  if(!idElencoValido(id)) return res.status(400).json({ erro: "Competição inválida." })
+  if(!req.competicoes.pronta) return res.status(404).json({ erro: "Competição não encontrada." })
+  req.competicoes.id = id
+  next()
+}
+
+app.route("/competicoes/:turmaId/:competicaoId")
+  .all(verificarToken, verificarAcessoTurma, verificarAdminCompeticao, validarIdCompeticao)
+  .put(validarDadosCompeticao, async (req, res) => {
+    const { turmaId, id } = req.competicoes
+    try {
+      const resultado = await pool.query(
+        `UPDATE competicoes SET nome = $3, temporada = $4, organizador = $5
+         WHERE turma_id = $1 AND id = $2
+         RETURNING id, nome, temporada, organizador`,
+        [turmaId, id, ...req.dadosCompeticao]
+      )
+      if(!resultado.rowCount) return res.status(404).json({ erro: "Competição não encontrada." })
+      res.json(resultado.rows[0])
+    } catch(err){
+      if(err.code === "23505"){
+        return res.status(409).json({ erro: "Esta competição já está cadastrada para a equipe." })
+      }
+      console.error("Erro ao editar competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível editar a competição." })
+    }
+  })
+  .delete(async (req, res) => {
+    const { turmaId, id } = req.competicoes
+    try {
+      // A chave estrangeira remove só os vínculos deste elenco. Os jogadores permanecem na equipe.
+      const resultado = await pool.query(
+        "DELETE FROM competicoes WHERE turma_id = $1 AND id = $2 RETURNING id",
+        [turmaId, id]
+      )
+      if(!resultado.rowCount) return res.status(404).json({ erro: "Competição não encontrada." })
+      res.json({ ok: true })
+    } catch(err){
+      console.error("Erro ao excluir competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível excluir a competição." })
+    }
+  })
+
+// ================= ATLETAS POR COMPETIÇÃO =================
+function idElencoValido(id){
+  return Number.isSafeInteger(id) && id > 0 && id <= 2147483647
+}
+
+app.route("/competicoes/:turmaId/:competicaoId/atletas")
+  .all(verificarToken, verificarAcessoTurma, verificarAdminCompeticao, validarIdCompeticao)
+  .get(async (req, res) => {
+    const { turmaId, id, elencoPronto } = req.competicoes
+    try {
+      const competicao = await pool.query(
+        "SELECT id FROM competicoes WHERE turma_id = $1 AND id = $2", [turmaId, id]
+      )
+      if(!competicao.rowCount) return res.status(404).json({ erro: "Competição não encontrada." })
+
+      const atletas = await pool.query(
+        `SELECT j.id, j.nome, j.posicao, j.numero_camisa
+         FROM jogadores j WHERE j.turma_id = $1 AND j.status = 'ativo'
+         ORDER BY j.nome, j.id`,
+        [turmaId]
+      )
+      const inscritos = new Set()
+      if(elencoPronto){
+        const vinculos = await pool.query(
+          "SELECT jogador_id FROM competicao_atletas WHERE competicao_id = $1", [id]
+        )
+        for(const linha of vinculos.rows) inscritos.add(Number(linha.jogador_id))
+      }
+      res.json(atletas.rows.map(atleta => ({
+        ...atleta, vinculado: inscritos.has(Number(atleta.id))
+      })))
+    } catch(err){
+      console.error("Erro ao consultar elenco da competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível consultar o elenco." })
+    }
+  })
+  .put(async (req, res) => {
+    const { turmaId, id, elencoPronto } = req.competicoes
+    const { adicionar, remover } = req.body || {}
+    if(!Array.isArray(adicionar) || !Array.isArray(remover)){
+      return res.status(400).json({ erro: "Informe os atletas a vincular ou desvincular." })
+    }
+    const ids = [...adicionar, ...remover]
+    if(!ids.length || !ids.every(idElencoValido) || new Set(ids).size !== ids.length){
+      return res.status(400).json({ erro: "Confira a seleção de atletas." })
+    }
+
+    let client
+    try {
+      client = await pool.connect()
+      await client.query("BEGIN")
+      const competicao = await client.query(
+        "SELECT id FROM competicoes WHERE turma_id = $1 AND id = $2 FOR UPDATE", [turmaId, id]
+      )
+      if(!competicao.rowCount){
+        await client.query("ROLLBACK")
+        return res.status(404).json({ erro: "Competição não encontrada." })
+      }
+      const atletas = await client.query(
+        `SELECT id FROM jogadores
+         WHERE turma_id = $1 AND status = 'ativo' AND id = ANY($2::int[]) FOR SHARE`,
+        [turmaId, ids]
+      )
+      if(atletas.rowCount !== ids.length){
+        await client.query("ROLLBACK")
+        return res.status(409).json({ erro: "Use apenas atletas ativos desta equipe. Reabra o elenco para atualizar a lista." })
+      }
+
+      if(!elencoPronto){
+        // Serializa a criação inicial da tabela entre competições diferentes.
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('syngest.competicao_atletas'))")
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS competicao_atletas (
+            competicao_id INTEGER NOT NULL REFERENCES competicoes(id) ON DELETE CASCADE,
+            jogador_id INTEGER NOT NULL REFERENCES jogadores(id) ON DELETE CASCADE,
+            PRIMARY KEY (competicao_id, jogador_id)
+          )
+        `)
+      }
+      // Altera apenas as marcações feitas nesta edição, preservando os demais vínculos.
+      if(remover.length){
+        await client.query(
+          "DELETE FROM competicao_atletas WHERE competicao_id = $1 AND jogador_id = ANY($2::int[])",
+          [id, remover]
+        )
+      }
+      if(adicionar.length){
+        await client.query(
+          `INSERT INTO competicao_atletas (competicao_id, jogador_id)
+           SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`,
+          [id, adicionar]
+        )
+      }
+      await client.query("COMMIT")
+      res.json({ ok: true })
+    } catch(err){
+      if(client) await client.query("ROLLBACK").catch(() => {})
+      console.error("Erro ao salvar elenco da competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível salvar o elenco." })
+    } finally {
+      if(client) client.release()
+    }
+  })
+
+// O cadastro de atletas e a edição de elencos usam a mesma linha do jogador como trava.
+async function alterarAtletaSemVinculos(req, res, turmaId, acao){
+  const id = req.params.id
+  let client
+  try {
+    client = await pool.connect()
+    await client.query("BEGIN")
+    const jogador = await client.query(
+      "SELECT status FROM jogadores WHERE id = $1 AND turma_id = $2 FOR UPDATE",
+      [id, turmaId]
+    )
+    if(!jogador.rowCount){
+      await client.query("ROLLBACK")
+      return res.status(404).json({ erro: "Jogador não encontrado." })
+    }
+
+    // A tabela só existe depois do primeiro elenco salvo.
+    const estrutura = await client.query("SELECT to_regclass('competicao_atletas') IS NOT NULL AS pronta")
+    if(estrutura.rows[0].pronta){
+      const vinculos = await client.query(
+        `SELECT c.nome, c.temporada, c.organizador,
+                EXISTS (SELECT 1 FROM usuarios_turmas ut
+                        WHERE ut.turma_id = c.turma_id AND ut.usuario_id = $3 AND ut.perfil = 'ADMIN') AS admin
+         FROM competicao_atletas ca
+         JOIN competicoes c ON c.id = ca.competicao_id
+         WHERE ca.jogador_id = $1 AND c.turma_id = $2
+         ORDER BY c.nome, c.temporada, c.organizador`,
+        [id, turmaId, req.usuario.id]
+      )
+      if(vinculos.rowCount){
+        await client.query("ROLLBACK")
+        const cabecalho = "Não é possível " + acao + " este atleta enquanto ele fizer parte de uma competição."
+        if(!vinculos.rows[0].admin){
+          return res.status(409).json({ erro: cabecalho + " Peça ao administrador para retirá-lo dos elencos." })
+        }
+        const lista = vinculos.rows.map(c =>
+          "• " + [c.nome, c.temporada, c.organizador].filter(Boolean).join(" · ")
+        ).join("\n")
+        const reativar = jogador.rows[0].status === "ativo" ? "" : "Reative o atleta primeiro. "
+        return res.status(409).json({
+          erro: cabecalho + "\n\n" + lista + "\n\n" + reativar +
+            "Na aba Competição, abra cada elenco, desmarque o atleta e clique em Salvar elenco."
+        })
+      }
+    }
+
+    if(acao === "inativar"){
+      await client.query("UPDATE jogadores SET status = 'inativo' WHERE id = $1 AND turma_id = $2", [id, turmaId])
+    } else if(acao === "excluir"){
+      await client.query("DELETE FROM jogadores WHERE id = $1 AND turma_id = $2", [id, turmaId])
+    } else {
+      throw new Error("Ação inválida")
+    }
+    await client.query("COMMIT")
+    res.json({ ok: true })
+  } catch(err){
+    if(client) await client.query("ROLLBACK").catch(() => {})
+    console.error("Erro ao alterar atleta:", err.code)
+    res.status(500).json({ erro: "Não foi possível " + acao + " o atleta." })
+  } finally {
+    if(client) client.release()
+  }
+}
 
 // ================= START =================
 const PORT = process.env.PORT || 3000

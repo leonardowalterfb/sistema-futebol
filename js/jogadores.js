@@ -848,8 +848,7 @@ function atualizarSelectJogadores(){
 
 async function inativarJogador(id){
 
-  console.log("ID RECEBIDO:", id)
-
+  // A verificação de vínculos é feita pelo servidor no momento da alteração.
   if(!id){
     mostrarToast("Erro: ID inválido")
     return
@@ -865,8 +864,7 @@ async function inativarJogador(id){
     await carregarJogadores()
 
   } catch(e){
-    console.error("Erro:", e)
-    mostrarToast("Erro ao inativar jogador")
+    alert(e?.erro || e?.message || "Não foi possível inativar o atleta.")
   }
 }
 
@@ -883,11 +881,13 @@ async function excluirJogador(id){
 
   if(!confirm("Deseja excluir esse jogador?")) return
 
-  await apiDelete(`/jogadores/${id}`)
-
-  mostrarToast("Jogador excluído com sucesso")
-
-  await carregarJogadores()
+  try {
+    await apiDelete(`/jogadores/${id}`)
+    mostrarToast("Jogador excluído com sucesso")
+    await carregarJogadores()
+  } catch(e){
+    alert(e?.erro || e?.message || "Não foi possível excluir o atleta.")
+  }
 }
 
 function editarJogador(id){

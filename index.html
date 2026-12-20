@@ -5,6 +5,199 @@
 <title>Sistema Para controle de Turmas Esportivas</title>
 <meta charset="UTF-8">
 <link rel="stylesheet" href="style.css">
+<style>
+  /* A mesma seção atende aos dois cadastros. O menu só aparece após a seleção. */
+  body:not([data-tipo-gestao="mensalistas"]) #painel [data-painel="mensalistas"],
+  body:not([data-tipo-gestao="equipe_amadora"]) #painel [data-painel="equipe_amadora"],
+  body:not([data-tipo-gestao="mensalistas"]):not([data-tipo-gestao="equipe_amadora"])
+    :is(#menuPainel, #menuPainelMobile, #painel) {
+    display: none !important;
+  }
+
+  body[data-tipo-gestao="equipe_amadora"] #painel .painel-conteudo > * {
+    grid-row: auto;
+    margin-top: 0;
+  }
+  #painel #equipeTotal { color: #2563eb; }
+  #painel #equipeAtivos { color: #047857; }
+  @media (max-width: 600px) {
+    #painel #painelEquipe { grid-template-columns: 1fr; }
+  }
+
+  /* Financeiro: a área de mensalidades só pertence ao cadastro de mensalistas. */
+  body:not([data-tipo-gestao="mensalistas"]) #financeiroMensalistas,
+  body:not([data-tipo-gestao="equipe_amadora"]) #tituloListaEntradas,
+  body:not([data-tipo-gestao="mensalistas"]):not([data-tipo-gestao="equipe_amadora"])
+    :is(#financeiro, #menuFinanceiro, #menuFinanceiroMobile) {
+    display: none !important;
+  }
+  body[data-tipo-gestao="equipe_amadora"] #financeiro {
+    width: 100% !important;
+    min-height: auto;
+    margin: 0 !important;
+  }
+  body[data-tipo-gestao="equipe_amadora"] #tituloEntradas { margin-top: 0; }
+  body[data-tipo-gestao="equipe_amadora"] #tituloSaidas {
+    border-top: 1px solid var(--border);
+    padding-top: 22px;
+  }
+  body[data-tipo-gestao="equipe_amadora"] .campos-movimento {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(140px, 22%) auto;
+    gap: 12px;
+    max-width: 980px;
+  }
+  body[data-tipo-gestao="equipe_amadora"] .campos-movimento > * {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+  @media (max-width: 900px) {
+    body[data-tipo-gestao="equipe_amadora"] .campos-movimento {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  body:not([data-tipo-gestao="mensalistas"]) #relatorios [data-relatorio="mensalistas"],
+  body:not([data-tipo-gestao="equipe_amadora"]) #relatorios [data-relatorio="equipe_amadora"],
+  body:not([data-tipo-gestao="mensalistas"]):not([data-tipo-gestao="equipe_amadora"])
+    :is(#menuRelatorios, #relatorios) {
+    display: none !important;
+  }
+
+  /* Competição */
+  body:not([data-competicao="admin"]) :is(#menuCompeticao, #menuCompeticaoMobile, #competicao) {
+    display: none !important;
+  }
+  #tituloCompeticao { margin: 0 0 4px; }
+  #equipeCompeticao, #estadoCompeticoes { color: var(--text-dim); overflow-wrap: anywhere; }
+  #cadastroCompeticao {
+    margin: 22px 0 28px;
+    padding: 18px 20px 20px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  #camposCompeticao { border: 0; min-width: 0; }
+  #camposCompeticao legend { font-size: 1rem; font-weight: 700; margin-bottom: 14px; }
+  #competicao .dados-competicao {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(168px, .75fr) minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: end;
+  }
+  #camposCompeticao label { min-width: 0; font-size: .86rem; font-weight: 600; color: var(--text-2); }
+  #camposCompeticao small { font-size: .78rem; font-weight: 400; color: var(--text-dim); }
+  #camposCompeticao input { display: block; margin: 6px 0 0; min-width: 0; width: 100%; height: 44px; }
+  #salvarCompeticao { margin: 0; height: 44px; }
+  #erroCompeticao:not(:empty) { margin-top: 12px; color: var(--danger-2); }
+  #listaCompeticoes { display: grid; gap: 12px; list-style: none; }
+  #listaCompeticoes li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; overflow-wrap: anywhere; }
+  #listaCompeticoes strong { flex: 1 1 240px; font-size: 1rem; }
+  #listaCompeticoes span { color: var(--text-dim); }
+  #listaCompeticoes .temporada { padding: 4px 10px; border-radius: 8px; color: var(--primary-2); background: var(--primary-soft); font-weight: 600; }
+  @media (max-width: 1180px) {
+    #competicao .dados-competicao { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 620px) {
+    #competicao .dados-competicao { grid-template-columns: minmax(0, 1fr); }
+    #listaCompeticoes li { flex-direction: column; align-items: flex-start; }
+    #listaCompeticoes strong { flex: auto; }
+    #listaCompeticoes li > * { max-width: 100%; }
+    #cadastroCompeticao { padding: 14px; }
+  }
+
+  /* Elenco de cada competição */
+  #listaCompeticoes button { margin: 0; }
+#listaCompeticoes .acoes-competicao { display: flex; flex-wrap: wrap; gap: 8px; }
+#listaCompeticoes .editar-competicao, #cancelarEdicaoCompeticao {
+  color: var(--primary-2); background: var(--primary-soft); box-shadow: none;
+}
+#cancelarEdicaoCompeticao { margin: 12px 0 0; }
+#cancelarEdicaoCompeticao[hidden] { display: none; }
+#listaCompeticoes .excluir-competicao { color: #b91c1c; background: #fef2f2; box-shadow: none; }
+#listaCompeticoes .excluir-competicao:hover { background: #fee2e2; }
+#elencoCompeticao .ajuda-elenco { margin: 8px 0 0; font-size: .85rem; color: var(--text-2); }
+  #elencoCompeticao {
+    width: min(570px, 94vw);
+    max-height: 90vh;
+    max-height: 90dvh;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+  }
+  #elencoCompeticao[open] { display: flex; flex-direction: column; }
+  #elencoCompeticao::backdrop { background: rgba(15, 23, 42, .56); }
+  #elencoCompeticao header { padding: 20px 22px 14px; }
+  #tituloElenco { margin: 0 0 4px; }
+  #edicaoElenco { color: var(--text-dim); overflow-wrap: anywhere; }
+  #buscaElenco { padding: 0 22px; }
+  #filtroElenco { width: 100%; margin: 0; }
+  #elencoCompeticao label, .acoes-elenco {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #elencoCompeticao label { cursor: pointer; min-height: 44px; }
+  #elencoCompeticao input[type="checkbox"] {
+    width: 18px; height: 18px; min-width: 18px; margin: 0; padding: 0;
+    accent-color: var(--primary); cursor: pointer;
+  }
+  .acoes-elenco { justify-content: space-between; font-size: .86rem; }
+  #totalElenco { color: var(--primary-2); text-align: right; }
+  #atletasElenco { overflow-y: auto; overscroll-behavior: contain; max-height: 43vh; }
+  #atletasElenco label { padding: 10px 22px; border-top: 1px solid var(--border-soft); }
+  #atletasElenco label[hidden] { display: none; }
+  #atletasElenco label:hover { background: var(--surface-2); }
+  #atletasElenco label:has(:checked) { background: #eff6ff; }
+  #atletasElenco strong { font-size: .94rem; overflow-wrap: anywhere; }
+  #atletasElenco small { display: block; font-size: .81rem; color: var(--text-dim); }
+  #estadoElenco:not(:empty), #erroElenco:not(:empty) { padding: 12px 22px; }
+  #erroElenco { color: var(--danger-2); }
+  #elencoCompeticao footer {
+    display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px;
+    border-top: 1px solid var(--border);
+  }
+  #elencoCompeticao button { margin: 0; min-height: 42px; }
+  #cancelarElenco { background: var(--surface-3); color: var(--text-2); box-shadow: none; }
+  @media (max-width: 620px) {
+  #listaCompeticoes .acoes-competicao, #listaCompeticoes button, #cancelarEdicaoCompeticao { width: 100%; }
+    #elencoCompeticao header, #buscaElenco, #atletasElenco label, #elencoCompeticao footer { padding-inline: 14px; }
+    #elencoCompeticao button { padding-inline: 10px; flex: 1; }
+  }
+
+/* Exclusão de competição */
+#exclusaoCompeticao {
+  margin: auto;
+  width: min(448px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+#exclusaoCompeticao::backdrop { background: rgba(15, 23, 42, .55); backdrop-filter: blur(3px); }
+#exclusaoCompeticao .modal-confirmacao-icone { color: var(--danger-2); }
+#exclusaoCompeticao .resumo-exclusao {
+  margin: 16px 0; padding: 12px 14px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+#nomeExclusaoCompeticao { font-size: 1rem; }
+#dadosExclusaoCompeticao:not(:empty) { display: block; margin-top: 3px; color: var(--text-dim); font-size: .86rem; }
+#exclusaoCompeticao #erroExclusaoCompeticao { margin: 0; color: var(--danger-2); }
+#exclusaoCompeticao #erroExclusaoCompeticao:not(:empty) { margin-bottom: 16px; }
+#exclusaoCompeticao button { flex: 1 0 auto; min-height: 44px; margin: 0; box-shadow: none; }
+#exclusaoCompeticao button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#confirmarExclusaoCompeticao { background: var(--danger-2); border-color: var(--danger-2); }
+#confirmarExclusaoCompeticao:hover { background: #b91c1c; border-color: #b91c1c; }
+@media (max-width: 440px) {
+  #exclusaoCompeticao { padding: 22px 18px; }
+  #exclusaoCompeticao .modal-confirmacao-acoes { flex-direction: column; }
+}
+</style>
 
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f172a">
@@ -71,6 +264,7 @@
 <button id="menuJogadores" onclick="mostrarSecao('jogadores')">👥 Jogadores</button>
 <button id="menuFinanceiro" onclick="mostrarSecao('financeiro')">💰 Financeiro</button>
 <button id="menuJogos" onclick="mostrarSecao('jogos')">⚽ Jogos</button>
+    <button id="menuCompeticao" onclick="mostrarSecao('competicao')">🏅 Competição</button>
 <button id="menuRanking" onclick="mostrarSecao('ranking')">🏆 Ranking</button>
 <button id="menuHistorico" onclick="mostrarSecao('historico')">📜 Histórico</button>
 <button onclick="logout()">🚪 Sair</button>
@@ -91,14 +285,42 @@
     <div>
       <h1 id="tituloSistema">⚽ SYNGEST</h1>
       <h2>Visão geral</h2>
-      <p class="painel-descricao">
+      <p class="painel-descricao" data-painel="mensalistas">
         Acompanhe a situação da sua turma em um só lugar.
+      </p>
+      <p class="painel-descricao" data-painel="equipe_amadora">
+        Acompanhe o elenco e os jogos da sua equipe.
       </p>
     </div>
   </div>
 
-  <!-- INDICADORES PRINCIPAIS -->
-  <div class="cards painel-indicadores">
+  <!-- INDICADORES DA EQUIPE -->
+  <div id="painelEquipe" class="cards painel-indicadores" data-painel="equipe_amadora">
+    <div class="card">
+      <h3>Elenco</h3>
+      <p>
+        <span id="equipeTotal" class="indicador-valor">—</span>
+        <span class="indicador-detalhe">Atletas cadastrados</span>
+      </p>
+    </div>
+    <div class="card">
+      <h3>Atletas ativos</h3>
+      <p>
+        <span id="equipeAtivos" class="indicador-valor">—</span>
+        <span id="equipeInativos" class="indicador-detalhe"></span>
+      </p>
+    </div>
+    <div class="card">
+      <h3>Jogos realizados</h3>
+      <p>
+        <span id="equipeJogos" class="indicador-valor">—</span>
+        <span class="indicador-detalhe">Partidas finalizadas</span>
+      </p>
+    </div>
+  </div>
+
+  <!-- INDICADORES DOS MENSALISTAS -->
+  <div id="painelMensalistas" class="cards painel-indicadores" data-painel="mensalistas">
 
     <div class="card">
       <h3>Elenco</h3>
@@ -139,7 +361,7 @@
     <!-- ÁREA DE DESTAQUE E ALERTAS -->
 
 <!-- CARD DE SITUAÇÃO DAS MENSALIDADES -->
-<div class="card card-grande painel-destaques card-grafico-individual">
+<div class="card card-grande painel-destaques card-grafico-individual" data-painel="mensalistas">
 
   <div class="painel-destaques-cabecalho">
     <div>
@@ -186,7 +408,7 @@
 </div>
 
 <!-- CARD DE PARTICIPAÇÕES NOS JOGOS -->
-<div class="card card-grande painel-destaques card-grafico-individual">
+<div class="card card-grande painel-destaques card-grafico-individual" data-painel="mensalistas">
 
   <div class="painel-destaques-cabecalho">
     <div>
@@ -236,7 +458,8 @@
 <div class="painel-proximos-jogos">
   <div class="painel-bloco-titulo">
     <h3>Próximos jogos</h3>
-    <p>Confira os próximos confrontos da sua turma.</p>
+    <p data-painel="mensalistas">Confira os próximos confrontos da sua turma.</p>
+    <p data-painel="equipe_amadora">Confira os próximos jogos da sua equipe.</p>
   </div>
 
   <div id="painelProximosJogos">
@@ -530,7 +753,7 @@
 <!-- ======================= -->
 
 <div id="financeiro" class="secao">
-
+<div id="financeiroMensalistas">
 <h2>💰 Controle de Mensalidades</h2>
 
 <select id="jogadorPagamento"></select>
@@ -589,25 +812,26 @@
     <tbody id="listaInadimplentes"></tbody>
   </table>
 </div>
+</div>
 
-<h2>Outras Entradas</h2>
+<h2 id="tituloEntradas">Outras Entradas</h2>
+<div class="campos-movimento">
+  <input type="text" id="descricaoReceita" placeholder="Descrição" aria-label="Descrição da entrada">
+  <input type="number" id="valorReceita" placeholder="Valor" aria-label="Valor da entrada em reais" step="0.01">
+  <button id="btnEntrada" onclick="registrarReceita()">Adicionar Entrada</button>
+</div>
 
-<input type="text" id="descricaoReceita" placeholder="Descrição">
-
-<input type="number" id="valorReceita" placeholder="Valor">
-
-<button onclick="registrarReceita()">Adicionar Entrada</button>
-
+<h3 id="tituloListaEntradas" onclick="toggleGrupo('listaReceitas', this)">▶ Lista de entradas</h3>
 <div id="listaReceitas"></div>
 
-<h2>💸 Controle de Despesas</h2>
+<h2 id="tituloSaidas">💸 Controle de Despesas</h2>
+<div class="campos-movimento">
+  <input type="text" id="descricaoDespesa" placeholder="Descrição da despesa" aria-label="Descrição da saída">
+  <input type="number" id="valorDespesa" placeholder="Valor" aria-label="Valor da saída em reais" step="0.01">
+  <button id="btnSaida" onclick="registrarDespesa()">Registrar Despesa</button>
+</div>
 
-<input type="text" id="descricaoDespesa" placeholder="Descrição da despesa">
-<input type="number" id="valorDespesa" placeholder="Valor">
-
-<button onclick="registrarDespesa()">Registrar Despesa</button>
-
-<h3 onclick="toggleGrupo('grupoDespesas', this)" style="cursor:pointer">
+<h3 id="tituloListaSaidas" onclick="toggleGrupo('grupoDespesas', this)" style="cursor:pointer">
   ▶ Lista de Despesas
 </h3>
 
@@ -695,6 +919,82 @@
 
 </div>
 
+<!-- COMPETIÇÃO -->
+<div id="competicao" class="secao" aria-labelledby="tituloCompeticao">
+  <h2 id="tituloCompeticao">🏅 Competição</h2>
+  <p id="equipeCompeticao"></p>
+
+  <form id="cadastroCompeticao">
+    <fieldset id="camposCompeticao">
+      <legend id="tituloCadastroCompeticao">Nova competição</legend>
+      <div class="dados-competicao">
+        <label for="nomeCompeticao">Nome da competição
+          <input type="text" id="nomeCompeticao" placeholder="Ex. Copa Regional" required maxlength="120">
+        </label>
+        <label for="temporadaCompeticao">Temporada <small>(opcional)</small>
+          <input type="text" id="temporadaCompeticao" placeholder="Ex. 2026" maxlength="30">
+        </label>
+        <label for="organizadorCompeticao">Organizador <small>(opcional)</small>
+          <input type="text" id="organizadorCompeticao" placeholder="Ex. Liga Municipal" maxlength="120">
+        </label>
+        <button type="submit" id="salvarCompeticao">Cadastrar competição</button>
+      </div>
+      <button type="button" id="cancelarEdicaoCompeticao" hidden>Cancelar edição</button>
+    </fieldset>
+    <p id="erroCompeticao" role="alert"></p>
+  </form>
+
+  <h3>Competições cadastradas</h3>
+  <p id="estadoCompeticoes" role="status"></p>
+  <ul id="listaCompeticoes" aria-label="Competições cadastradas"></ul>
+
+  <dialog id="elencoCompeticao" aria-labelledby="tituloElenco" aria-describedby="edicaoElenco">
+    <header>
+      <h2 id="tituloElenco">Vincular atletas</h2>
+      <p id="edicaoElenco"></p>
+      <p class="ajuda-elenco">Marque para incluir ou desmarque para retirar um atleta. Depois, salve o elenco.</p>
+    </header>
+    <div id="buscaElenco">
+      <input id="filtroElenco" type="search" autocomplete="off" aria-label="Buscar por nome, posição ou camisa"
+             placeholder="Buscar por nome, posição ou camisa">
+      <div class="acoes-elenco">
+        <label><input type="checkbox" id="todosElenco"><span id="textoTodosElenco">Marcar todos</span></label>
+        <strong id="totalElenco" aria-live="polite"></strong>
+      </div>
+    </div>
+    <p id="estadoElenco" role="status"></p>
+    <div id="atletasElenco" role="group" aria-label="Atletas ativos da equipe"></div>
+    <p id="erroElenco" role="alert"></p>
+    <footer>
+      <button type="button" id="cancelarElenco">Cancelar</button>
+      <button type="button" id="salvarElenco">Salvar elenco</button>
+    </footer>
+  </dialog>
+
+  <dialog id="exclusaoCompeticao" class="modal-confirmacao-box"
+    aria-labelledby="tituloExclusaoCompeticao"
+    aria-describedby="nomeExclusaoCompeticao dadosExclusaoCompeticao efeitoExclusaoCompeticao avisoExclusaoCompeticao">
+    <div class="modal-confirmacao-icone" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7M14 10v7"/>
+      </svg>
+    </div>
+    <h3 id="tituloExclusaoCompeticao">Excluir competição?</h3>
+    <div class="resumo-exclusao">
+      <strong id="nomeExclusaoCompeticao"></strong>
+      <small id="dadosExclusaoCompeticao"></small>
+    </div>
+    <p id="efeitoExclusaoCompeticao">As inscrições nesta competição serão removidas. Os atletas continuarão na equipe e nas demais competições.</p>
+    <span id="avisoExclusaoCompeticao">Esta ação não pode ser desfeita.</span>
+    <p id="erroExclusaoCompeticao" role="alert"></p>
+    <div class="modal-confirmacao-acoes">
+      <button type="button" id="cancelarExclusaoCompeticao" class="btn-cancelar-confirmacao" autofocus>Cancelar</button>
+      <button type="button" id="confirmarExclusaoCompeticao" class="btn-excluir-confirmacao">Excluir competição</button>
+    </div>
+  </dialog>
+</div>
+
 <!-- ======================= -->
 <!-- RANKING -->
 <!-- ======================= -->
@@ -730,7 +1030,7 @@
   <h2>📈 Relatórios</h2>
 
   <!-- AVALIAÇÃO INDIVIDUAL -->
-  <div class="card relatorio-card">
+  <div class="card relatorio-card" data-relatorio="mensalistas">
 
     <div
       class="relatorio-cabecalho"
@@ -767,7 +1067,7 @@
 
 
   <!-- RANKING DOS JOGOS -->
-  <div class="card relatorio-card">
+  <div class="card relatorio-card" data-relatorio="mensalistas">
 
     <div
       class="relatorio-cabecalho"
@@ -828,8 +1128,9 @@
       onclick="toggleFiltrosRelatorio('filtrosReceitas', 'setaReceitas')"
     >
       <div>
-        <h3>💰 Receitas por periodo</h3>
-        <p>Consulte mensalidades recebidas e outras entradas.</p>
+        <h3>💰 Receitas por período</h3>
+        <p data-relatorio="mensalistas">Consulte mensalidades recebidas e outras entradas.</p>
+        <p data-relatorio="equipe_amadora">Consulte as entradas da equipe em um período.</p>
       </div>
 
       <span id="setaReceitas">▼</span>
@@ -866,7 +1167,7 @@
 
   
 <!-- RELATÓRIO DE ADIMPLÊNCIA MENSAL -->
-<div class="card relatorio-card">
+<div class="card relatorio-card" data-relatorio="mensalistas">
 
   <div
     class="relatorio-cabecalho"
@@ -933,7 +1234,7 @@
 
 </div>
   
-  <!-- RELATÓRIO FINANCEIRO: DESPESAS POR MÊS -->
+  <!-- RELATÓRIO FINANCEIRO: DESPESAS POR PERÍODO -->
   <div class="card relatorio-card">
 
     <div
@@ -941,7 +1242,7 @@
       onclick="toggleFiltrosRelatorio('filtrosDespesasRelatorio', 'setaDespesasRelatorio')"
     >
       <div>
-        <h3>💸 Despesas por mês</h3>
+        <h3>💸 Despesas por período</h3>
         <p>Consulte as despesas realizadas em um período.</p>
       </div>
 
@@ -1041,7 +1342,8 @@
     >
       <div>
         <h3>⚽ Relatório de Participações</h3>
-        <p>Consulte as participações de mensalistas e convidados em um período.</p>
+        <p data-relatorio="mensalistas">Consulte as participações de mensalistas e convidados em um período.</p>
+        <p data-relatorio="equipe_amadora">Consulte as participações de atletas e convidados em um período.</p>
       </div>
 
       <span id="setaParticipacoes">▼</span>
@@ -1093,6 +1395,382 @@
 <script src="js/jogos.js"></script>
 <script src="js/relatorios.js"></script>
 <script src="js/dashboard.js"></script>
+
+<script>
+const abaCompeticao = (() => {
+  const campo = id => document.getElementById(id)
+  const secao = campo("competicao")
+  const formulario = campo("cadastroCompeticao")
+  const nome = campo("nomeCompeticao")
+  const temporada = campo("temporadaCompeticao")
+  const organizador = campo("organizadorCompeticao")
+  const lista = campo("listaCompeticoes")
+  const estado = campo("estadoCompeticoes")
+  const erro = campo("erroCompeticao")
+  const selecionada = () => JSON.parse(localStorage.getItem("turmaSelecionada"))
+  let equipe = null
+
+  const modal = campo("elencoCompeticao")
+  const atletasElenco = campo("atletasElenco")
+  const busca = campo("filtroElenco")
+  const todos = campo("todosElenco")
+  const cancelar = campo("cancelarElenco")
+  const salvar = campo("salvarElenco")
+  const aviso = campo("estadoElenco")
+  const falha = campo("erroElenco")
+  let edicao = null
+
+  function fecharElenco(){
+    edicao = null
+    if(modal.open) modal.close()
+    atletasElenco.textContent = ""
+    campo("edicaoElenco").textContent = ""
+    busca.value = ""
+    aviso.textContent = ""
+    falha.textContent = ""
+  }
+
+  function normalizarBusca(valor){
+    return valor.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()
+  }
+
+  function atualizarSelecao(){
+    if(!edicao) return
+    const termo = normalizarBusca(busca.value)
+    let visiveis = 0, marcados = 0, total = 0, mudou = false
+    for(const atleta of edicao.atletas){
+      const { linha, caixa, inicial, chave } = atleta
+      linha.hidden = !chave.includes(termo)
+      if(caixa.checked) total++
+      if(caixa.checked !== inicial) mudou = true
+      if(!linha.hidden){
+        visiveis++
+        if(caixa.checked) marcados++
+      }
+    }
+    campo("totalElenco").textContent = total === 1 ? "1 selecionado" : total + " selecionados"
+    campo("textoTodosElenco").textContent = termo ? "Marcar visíveis" : "Marcar todos"
+    todos.checked = visiveis > 0 && marcados === visiveis
+    todos.indeterminate = marcados > 0 && marcados < visiveis
+    todos.disabled = !visiveis || edicao.salvando
+    salvar.disabled = !mudou || edicao.salvando
+    aviso.textContent = !edicao.atletas.length
+      ? "Cadastre ou ative os atletas na aba Jogadores para montar o elenco."
+      : visiveis ? "" : "Nenhum atleta encontrado para esta busca."
+  }
+
+  function criarOpcao(atleta){
+    const linha = document.createElement("label")
+    const caixa = document.createElement("input")
+    caixa.type = "checkbox"
+    caixa.checked = atleta.vinculado
+    caixa.onchange = atualizarSelecao
+    const info = document.createElement("span")
+    const titulo = document.createElement("strong")
+    titulo.textContent = atleta.nome
+    info.appendChild(titulo)
+    const camisa = atleta.numero_camisa == null || atleta.numero_camisa === "" ? "" : "Camisa " + atleta.numero_camisa
+    const detalhes = [atleta.posicao, camisa].filter(Boolean).join(" · ")
+    if(detalhes){
+      const detalhe = document.createElement("small")
+      detalhe.textContent = detalhes
+      info.appendChild(detalhe)
+    }
+    linha.appendChild(caixa)
+    linha.appendChild(info)
+    atletasElenco.appendChild(linha)
+    return {
+      id: Number(atleta.id), linha, caixa, inicial: caixa.checked,
+      chave: normalizarBusca(atleta.nome + " " + detalhes)
+    }
+  }
+
+  async function abrirElenco(competicao){
+    if(!permitida() || !competicao.id || edicao) return
+    const atual = {
+      equipe, atletas: [], salvando: false,
+      url: "/competicoes/" + equipe.id + "/" + competicao.id + "/atletas"
+    }
+    edicao = atual
+    campo("tituloElenco").textContent = Number(competicao.total_atletas) ? "Editar elenco" : "Vincular atletas"
+    campo("edicaoElenco").textContent = [competicao.nome, competicao.temporada, competicao.organizador]
+      .filter(Boolean).join(" · ")
+    campo("buscaElenco").hidden = true
+    aviso.textContent = "Carregando atletas ativos…"
+    salvar.disabled = true
+    salvar.textContent = "Salvar elenco"
+    cancelar.disabled = false
+    busca.disabled = false
+    modal.showModal()
+    try {
+      const dados = await apiGet(atual.url)
+      if(atual !== edicao || !permitida(atual.equipe)) return
+      if(!Array.isArray(dados)) throw new Error("Resposta inválida")
+      atual.atletas = dados.map(criarOpcao)
+      campo("buscaElenco").hidden = !dados.length
+      atualizarSelecao()
+    } catch(e){
+      if(atual !== edicao) return
+      aviso.textContent = ""
+      falha.textContent = e?.erro || "Não foi possível carregar os atletas. Feche e abra o elenco novamente."
+    }
+  }
+
+  busca.oninput = atualizarSelecao
+  todos.onchange = () => {
+    if(!edicao || edicao.salvando) return
+    for(const { linha, caixa } of edicao.atletas){
+      if(!linha.hidden) caixa.checked = todos.checked
+    }
+    atualizarSelecao()
+  }
+  cancelar.onclick = fecharElenco
+  modal.addEventListener("cancel", evento => {
+    evento.preventDefault()
+    if(!edicao?.salvando) fecharElenco()
+  })
+
+  salvar.onclick = async () => {
+    const atual = edicao
+    if(!atual || atual.salvando || salvar.disabled || !permitida(atual.equipe)) return
+    const adicionar = [], remover = []
+    for(const { id, caixa, inicial } of atual.atletas){
+      if(caixa.checked && !inicial) adicionar.push(id)
+      if(!caixa.checked && inicial) remover.push(id)
+    }
+    atual.salvando = true
+    salvar.disabled = cancelar.disabled = busca.disabled = todos.disabled = true
+    salvar.textContent = "Salvando…"
+    falha.textContent = ""
+    for(const { caixa } of atual.atletas) caixa.disabled = true
+    try {
+      await apiPut(atual.url, { adicionar, remover })
+      if(atual !== edicao || !permitida(atual.equipe)) return
+      fecharElenco()
+      mostrarToast("Elenco salvo com sucesso!", "success")
+      await carregar()
+    } catch(e){
+      if(atual !== edicao) return
+      atual.salvando = false
+      cancelar.disabled = busca.disabled = false
+      salvar.textContent = "Salvar elenco"
+      for(const { caixa } of atual.atletas) caixa.disabled = false
+      falha.textContent = e?.erro || (e instanceof TypeError ? "Confira a conexão e tente novamente." : e?.message) || "Não foi possível salvar o elenco."
+      atualizarSelecao()
+    }
+  }
+
+
+  function permitida(atual = equipe){
+    const turma = selecionada()
+    return !!atual && atual === equipe && document.body.dataset.tipoGestao === "equipe_amadora" &&
+      turma?.perfil === "ADMIN" && Number(turma.turma_id) === atual.id
+  }
+
+  let idEmEdicao = null
+  const cancelarEdicao = campo("cancelarEdicaoCompeticao")
+
+  function salvando(ativo){
+    campo("camposCompeticao").disabled = ativo
+    lista.inert = ativo
+    campo("salvarCompeticao").textContent = ativo ? "Salvando…" :
+      idEmEdicao ? "Salvar alterações" : "Cadastrar competição"
+  }
+
+  function preencherFormulario(dados){
+    idEmEdicao = dados?.id || null
+    campo("tituloCadastroCompeticao").textContent = idEmEdicao ? "Editar competição" : "Nova competição"
+    cancelarEdicao.hidden = !idEmEdicao
+    nome.value = dados?.nome || ""
+    temporada.value = dados?.temporada || ""
+    organizador.value = dados?.organizador || ""
+    erro.textContent = ""
+    salvando(campo("camposCompeticao").disabled)
+  }
+
+  cancelarEdicao.onclick = () => {
+    preencherFormulario()
+    nome.focus()
+  }
+
+  function editarCompeticao(dados){
+    if(!permitida() || campo("camposCompeticao").disabled) return
+    preencherFormulario(dados)
+    formulario.scrollIntoView({ block: "nearest" })
+    nome.focus()
+  }
+
+  const confirmacao = campo("exclusaoCompeticao")
+  const cancelarExclusao = campo("cancelarExclusaoCompeticao")
+  const confirmarExclusao = campo("confirmarExclusaoCompeticao")
+  const erroExclusao = campo("erroExclusaoCompeticao")
+  let exclusao = null
+
+  function fecharExclusao(){
+    exclusao = null
+    if(confirmacao.open) confirmacao.close()
+  }
+
+  function excluirCompeticao(dados){
+    if(!permitida() || !dados.id || exclusao || campo("camposCompeticao").disabled) return
+    exclusao = { equipe, id: dados.id }
+    campo("nomeExclusaoCompeticao").textContent = dados.nome
+    campo("dadosExclusaoCompeticao").textContent = [
+      dados.temporada && "Temporada " + dados.temporada, dados.organizador
+    ].filter(Boolean).join(" · ")
+    erroExclusao.textContent = ""
+    cancelarExclusao.disabled = confirmarExclusao.disabled = false
+    confirmarExclusao.textContent = "Excluir competição"
+    confirmacao.showModal()
+  }
+
+  cancelarExclusao.onclick = fecharExclusao
+  confirmacao.oncancel = evento => {
+    evento.preventDefault()
+    if(!cancelarExclusao.disabled) fecharExclusao()
+  }
+
+  confirmarExclusao.onclick = async () => {
+    const pedido = exclusao
+    if(!pedido || confirmarExclusao.disabled || !permitida(pedido.equipe)) return
+    cancelarExclusao.disabled = confirmarExclusao.disabled = true
+    confirmarExclusao.textContent = "Excluindo…"
+    erroExclusao.textContent = ""
+    try {
+      await apiDelete("/competicoes/" + pedido.equipe.id + "/" + pedido.id)
+      if(pedido !== exclusao || !permitida(pedido.equipe)) return
+      fecharExclusao()
+      if(idEmEdicao === pedido.id) preencherFormulario()
+      salvando(true)
+      mostrarToast("Competição excluída com sucesso!", "success")
+      await carregar()
+    } catch(e){
+      if(pedido !== exclusao || !permitida(pedido.equipe)) return
+      erroExclusao.textContent = e?.erro || "Não foi possível excluir a competição. Tente novamente."
+      cancelarExclusao.disabled = confirmarExclusao.disabled = false
+      confirmarExclusao.textContent = "Excluir competição"
+      cancelarExclusao.focus()
+    } finally {
+      if(pedido.equipe === equipe) salvando(false)
+    }
+  }
+
+  function configurar(modo, cadastro){
+    fecharElenco()
+    fecharExclusao()
+    const turma = selecionada()
+    const id = Number(cadastro?.id)
+    const liberar = modo === "equipe_amadora" && turma?.perfil === "ADMIN" &&
+      Number.isSafeInteger(id) && id > 0 && id === Number(turma.turma_id)
+    equipe = liberar ? { id, consulta: 0 } : null
+    document.body.dataset.competicao = liberar ? "admin" : ""
+    campo("equipeCompeticao").textContent = liberar ? cadastro.nome : ""
+    secao.classList.remove("ativa")
+    secao.style.display = "none"
+    lista.textContent = ""
+    estado.textContent = ""
+    preencherFormulario()
+    salvando(false)
+  }
+
+  function itemCompeticao(dados){
+    const item = document.createElement("li")
+    item.className = "card"
+    const titulo = document.createElement("strong")
+    titulo.textContent = dados.nome
+    item.appendChild(titulo)
+    if(dados.organizador){
+      const entidade = document.createElement("span")
+      entidade.textContent = dados.organizador
+      item.appendChild(entidade)
+    }
+    if(dados.temporada){
+      const edicao = document.createElement("span")
+      edicao.className = "temporada"
+      edicao.textContent = "Temporada " + dados.temporada
+      item.appendChild(edicao)
+    }
+    const total = Number(dados.total_atletas) || 0
+    const quantidade = document.createElement("span")
+    quantidade.textContent = total === 1 ? "1 atleta ativo" : total + " atletas ativos"
+    item.appendChild(quantidade)
+
+    const acoes = document.createElement("div")
+    acoes.className = "acoes-competicao"
+    function botao(texto, classe, executar){
+      const acao = document.createElement("button")
+      acao.type = "button"
+      acao.className = classe
+      acao.textContent = texto
+      acao.setAttribute("aria-label", texto + " — " + dados.nome)
+      acao.onclick = () => executar(dados)
+      acoes.appendChild(acao)
+    }
+    botao(total ? "Editar elenco" : "Vincular atletas", "editar-elenco", abrirElenco)
+    botao("Editar competição", "editar-competicao", editarCompeticao)
+    botao("Excluir competição", "excluir-competicao", excluirCompeticao)
+    item.appendChild(acoes)
+    return item
+  }
+
+  async function carregar(){
+    const atual = equipe
+    if(!permitida(atual)) return
+    const consulta = ++atual.consulta
+    estado.textContent = "Carregando competições…"
+    try {
+      const dados = await apiGet("/competicoes/" + atual.id)
+      if(!permitida(atual) || consulta !== atual.consulta) return
+      if(!Array.isArray(dados)) throw new Error("Resposta inválida")
+      lista.textContent = ""
+      dados.forEach(item => lista.appendChild(itemCompeticao(item)))
+      estado.textContent = dados.length ? "" : "Nenhuma competição cadastrada para esta equipe."
+    } catch(e){
+      if(!permitida(atual) || consulta !== atual.consulta) return
+      lista.textContent = ""
+      estado.textContent = "Não foi possível carregar as competições. Abra a aba novamente para tentar de novo."
+    }
+  }
+
+  formulario.addEventListener("submit", async evento => {
+    evento.preventDefault()
+    const atual = equipe
+    if(!permitida(atual) || campo("camposCompeticao").disabled) return
+    if(!nome.value.trim()){
+      erro.textContent = "Informe o nome da competição."
+      nome.focus()
+      return
+    }
+
+    erro.textContent = ""
+    salvando(true)
+    try {
+      const id = idEmEdicao
+      const url = "/competicoes/" + atual.id
+      const dados = {
+        nome: nome.value.trim(),
+        temporada: temporada.value.trim(),
+        organizador: organizador.value.trim()
+      }
+      const resultado = id ? await apiPut(url + "/" + id, dados) : await apiPost(url, dados)
+      if(!permitida(atual)) return
+      preencherFormulario()
+      mostrarToast(id ? "Competição atualizada com sucesso!" : "Competição cadastrada com sucesso!", "success")
+      await carregar()
+      if(!id && resultado?.id && permitida(atual) && secao.classList.contains("ativa")){
+        await abrirElenco(resultado)
+      }
+    } catch(e){
+      if(permitida(atual)) erro.textContent = e?.erro || e?.message || "Não foi possível salvar a competição. Tente novamente."
+    } finally {
+      if(atual === equipe) salvando(false)
+    }
+  })
+
+  return { configurar, permitida, carregar }
+})()
+</script>
+
 
 <!-- ======================= -->
 <!-- JAVASCRIPT -->
@@ -1189,6 +1867,7 @@ async function fazerLogin(){
       "turmasUsuario",
       JSON.stringify(dados.turmas || [])
     )
+    localStorage.removeItem("turmaSelecionada")
 
     // 🔥 SE POSSUI APENAS UMA TURMA,
     // podemos selecioná-la automaticamente
@@ -1260,8 +1939,9 @@ function carregarNomeTurma(){
   let turmaId = Number(turmaSelecionada.turma_id)
 
   // 🔥 BUSCA DO BACKEND
-  apiGet(`/turmas/${turmaId}`)
+  return apiGet(`/turmas/${turmaId}`)
   .then(turma => {
+    if(!turma) return null
 
     let input = document.getElementById("nomeSistema")
 
@@ -1275,7 +1955,21 @@ function carregarNomeTurma(){
       titulo.innerText = "⚽ " + (turma.nome || "Sistema")
     }
 
+    return turma
   })
+}
+
+function configurarModoGestao(turma){
+  const tipo = turma?.tipo_gestao
+  const modo = tipo === "mensalistas" || tipo === "equipe_amadora" ? tipo : ""
+  document.body.dataset.tipoGestao = modo
+  configurarFinanceiro(modo)
+  abaCompeticao.configurar(modo, turma)
+  if(!modo){
+    limparRelatorios()
+    fecharModalAvaliacao()
+  }
+  return modo
 }
 
 async function iniciarSistema(){
@@ -1288,6 +1982,7 @@ async function iniciarSistema(){
     turmaSelecionada = JSON.parse(turmaSelecionada)
   }
 
+  configurarModoGestao(null)
   document.getElementById("telaLogin").style.display = "none"
   document.getElementById("sistema").style.display = "flex"
 
@@ -1317,7 +2012,9 @@ await carregarJogadores()
 
 mostrarSecao("jogadores")
 
-await verificarAvaliacoesPendentes()
+  if(turmaSelecionada.tipo_gestao === "mensalistas"){
+    await verificarAvaliacoesPendentes()
+  }
 
 return
 
@@ -1339,36 +2036,45 @@ return
 
 }
 
-// 🔥 CARREGA DASHBOARD NORMAL PARA ADMIN
-let dashboard = await carregarDashboard()
+  // Use o cadastro atual mesmo que a sessão tenha sido salva antes da troca de tipo.
+  const cadastro = await carregarNomeTurma()
+  const mensalistas = cadastro?.tipo_gestao === "mensalistas"
 
-  document.getElementById("totalJogadores").innerText = dashboard.totalJogadores
-  document.getElementById("totalPagamentos").innerText = dashboard.totalPagamentos
-  document.getElementById("totalMesAtual").innerText = formatarMoeda(dashboard.totalMesAtual)
-  document.getElementById("totalAno").innerText = formatarMoeda(dashboard.totalAno)
-  document.getElementById("totalDespesas").innerText = formatarMoeda(dashboard.totalDespesas)
-  document.getElementById("saldoTurma").innerText = formatarMoeda(dashboard.saldo)
+  if(mensalistas){
+    const dashboard = await carregarDashboard()
+    document.getElementById("totalJogadores").innerText = dashboard.totalJogadores
+    document.getElementById("totalPagamentos").innerText = dashboard.totalPagamentos
+    document.getElementById("totalMesAtual").innerText = formatarMoeda(dashboard.totalMesAtual)
+    document.getElementById("totalAno").innerText = formatarMoeda(dashboard.totalAno)
+    document.getElementById("totalDespesas").innerText = formatarMoeda(dashboard.totalDespesas)
+    document.getElementById("saldoTurma").innerText = formatarMoeda(dashboard.saldo)
+  }
 
-await Promise.all([
-  carregarPagamentos(),
-  carregarDespesas(),
-  carregarReceitas(),
-  carregarJogadores(),
-  carregarRanking(),
-  carregarModalidade(),
-  carregarNomeTurma()
-])
+  // carregarRanking também carrega o histórico de jogos finalizados desta turma.
+  historicoJogos = []
+  await Promise.all([
+    carregarJogadores(),
+    carregarRanking(),
+    cadastro && carregarModalidade(cadastro),
+    ...(mensalistas ? [carregarPagamentos(), carregarDespesas(), carregarReceitas()] : [])
+  ])
 
-mostrarSecao("painel")
+  // Ative o painel só depois dos carregamentos que também chamam atualizarPainel().
+  const modo = configurarModoGestao(cadastro)
+  if(!modo){
+    mostrarToast("Confira o tipo de gestão no cadastro da turma.", "error")
+    mostrarSecao("jogadores")
+  }else{
+    if(mensalistas){
+      mostrarInadimplentes()
+      atualizarPainel()
+    }
+    mostrarSecao("painel")
+  }
 
-setTimeout(() => {
-  mostrarInadimplentes()
-  atualizarPainel()
   mostrarAniversarios()
   mostrarRanking()
   carregarJogosAgendados()
-    .then(() => mostrarProximosJogosPainel())
-}, 50)
 
 let dataSalva = localStorage.getItem("dataJogo")
 let localSalvo = localStorage.getItem("localJogo")
@@ -1393,21 +2099,22 @@ document.getElementById("localJogo").addEventListener("input", function(){
 
 
 
+function turmaDoJogadorMensalista(){
+  const turma = JSON.parse(localStorage.getItem("turmaSelecionada"))
+  if(turma?.perfil !== "JOGADOR" || turma.tipo_gestao !== "mensalistas") return null
+  return Number(turma.turma_id) || null
+}
+
 async function verificarAvaliacoesPendentes(){
 
   try {
-
-    const turma = JSON.parse(
-      localStorage.getItem("turmaSelecionada")
-    )
-
-    if(!turma || !turma.turma_id){
-      return
-    }
+    const turmaId = turmaDoJogadorMensalista()
+    if(!turmaId) return
 
     const avaliacoes = await apiGet(
-      `/avaliacoes/pendentes/${turma.turma_id}`
+      `/avaliacoes/pendentes/${turmaId}`
     )
+    if(turmaId !== turmaDoJogadorMensalista()) return
 
     if(!Array.isArray(avaliacoes) || avaliacoes.length === 0){
       return
@@ -1415,7 +2122,7 @@ async function verificarAvaliacoesPendentes(){
 
     const jogo = avaliacoes[0]
 
-    window.jogoPendenteAvaliacao = jogo
+    window.jogoPendenteAvaliacao = { ...jogo, turma_id: turmaId }
 
     const dataJogo = jogo.data
       ? new Date(jogo.data).toLocaleDateString("pt-BR")
@@ -1440,11 +2147,20 @@ async function verificarAvaliacoesPendentes(){
 function fecharModalAvaliacao(){
 
   document.getElementById("modalAvaliacaoJogo").style.display = "none"
+  window.jogoPendenteAvaliacao = null
+  document.getElementById("introducaoAvaliacao").style.display = ""
+  document.getElementById("formularioAvaliacao").style.display = "none"
+  document.getElementById("comentarioAvaliacao").value = ""
+  document.querySelectorAll(".estrelas-avaliacao").forEach(container => {
+    container.dataset.nota = "0"
+    container.querySelectorAll("button").forEach(botao => botao.style.color = "#ccc")
+  })
 
 }
 
 
 function abrirFormularioAvaliacao(){
+  if(window.jogoPendenteAvaliacao?.turma_id !== turmaDoJogadorMensalista()) return
 
   document.getElementById("introducaoAvaliacao").style.display = "none"
 
@@ -1501,10 +2217,7 @@ async function salvarAvaliacaoJogo(){
 
   const jogo = window.jogoPendenteAvaliacao
 
-  if(!jogo || !jogo.jogo_id){
-    alert("Não foi possível identificar o jogo.")
-    return
-  }
+  if(!jogo?.jogo_id || jogo.turma_id !== turmaDoJogadorMensalista()) return
 
   const notas = {}
 
@@ -1539,6 +2252,7 @@ async function salvarAvaliacaoJogo(){
       ...notas,
       comentario: document.getElementById("comentarioAvaliacao").value.trim()
     })
+    if(jogo !== window.jogoPendenteAvaliacao) return
 
     if(resposta && resposta.erro){
       throw new Error(resposta.erro)
@@ -1787,6 +2501,8 @@ mostrarToast("Links gerados! Veja no console (F12).")
 }
 
 function atualizarPainel(){
+  const modo = document.body.dataset.tipoGestao
+  if(!modo) return
 
   let mesAtual = new Date().toLocaleString('pt-BR', {
     month: 'long'
@@ -1808,6 +2524,14 @@ function atualizarPainel(){
     } else {
       inativos++;
     }
+  }
+
+  if(modo === "equipe_amadora"){
+    document.getElementById("equipeTotal").textContent = total
+    document.getElementById("equipeAtivos").textContent = ativos
+    document.getElementById("equipeInativos").textContent = "Inativos: " + inativos
+    document.getElementById("equipeJogos").textContent = historicoJogos.length
+    return
   }
 
   document.getElementById("totalJogadores").innerHTML = `
@@ -2198,6 +2922,7 @@ function toggleMesPagamento(mes){
 //Jogadores Inadimplentes //
 
 function mostrarInadimplentes(){
+  if(document.body.dataset.tipoGestao !== "mensalistas") return
 
 let lista = document.getElementById("listaInadimplentes")
 lista.innerHTML=""
@@ -2698,53 +3423,8 @@ function confirmarTurma(){
     JSON.stringify(turma)
   )
 
-  // 🔐 Ajusta os menus conforme o perfil
-
-const menuPainel = document.getElementById("menuPainel")
-const menuRelatorios = document.getElementById("menuRelatorios")
-const menuFinanceiro = document.getElementById("menuFinanceiro")
-const btnConfiguracoes = document.getElementById("btnConfiguracoes")
-
-
-
-if(turma.perfil === "JOGADOR"){
-
-  menuPainel.style.display = "none"
-  menuRelatorios.style.display = "none"
-  menuFinanceiro.style.display = "none"
-  btnConfiguracoes.style.display = "none"
-
-}else{
-
-  menuPainel.style.display = ""
-  menuRelatorios.style.display = ""
-  menuFinanceiro.style.display = ""
-  btnConfiguracoes.style.display = ""
-
+  location.reload()
 }
-
-
-  console.log("✅ Turma selecionada:", turma)
-
-  document.getElementById("modalTurma").style.display = "none"
-
-
-  // Carrega o sistema
-  carregarJogadores()
-  carregarPagamentos()
-  carregarDespesas()
-  carregarReceitas()
-  carregarRanking()
-  atualizarPainel()
-  renderPagamentos()
-  mostrarDespesas()
-
-  // Verifica avaliações pendentes para jogadores
-  if(turma.perfil === "JOGADOR"){
-    verificarAvaliacoesPendentes()
-  }
-}
-
 
 async function salvarConfiguracoesSistema(){
 
@@ -2823,7 +3503,7 @@ async function salvarModalidade(){
   carregarModalidade()
 }
 
-async function carregarModalidade(){
+async function carregarModalidade(cadastro){
 
   let turmaSelecionada = JSON.parse(
     localStorage.getItem("turmaSelecionada")
@@ -2836,7 +3516,7 @@ async function carregarModalidade(){
 
   let turmaId = Number(turmaSelecionada.turma_id)
 
-  let turma = await apiGet(`/turmas/${turmaId}`)
+  let turma = cadastro || await apiGet(`/turmas/${turmaId}`)
 
   document.getElementById("modalidadeTurma").value = turma.modalidade
 
@@ -2892,6 +3572,13 @@ function mostrarPagina(pagina){
 }
 
 async function mostrarSecao(id){
+  if(id === "competicao" && !abaCompeticao.permitida()) return
+  if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
+  if(id === "painel"){
+    const modo = document.body.dataset.tipoGestao
+    if(!modo) return
+    if(modo === "equipe_amadora") atualizarPainel()
+  }
 
   document.querySelectorAll(".secao").forEach(sec => {
     sec.classList.remove("ativa")
@@ -2909,24 +3596,21 @@ async function mostrarSecao(id){
   el.style.display = "block"
 
   if(id === "financeiro"){
-    await carregarPagamentos()
-    await carregarReceitas()
-    await carregarDespesas()
-    renderPagamentos()
-    mostrarDespesas()
-    mostrarReceitaPorMes()
-    mostrarDespesasPorMes()
-    mostrarInadimplentes()
-    atualizarPainel()
-    atualizarBotaoPagamento()
+    await atualizarFinanceiro()
   }
 
   if(id === "jogos"){
     await carregarJogosAgendados()
   }
 
+  if(id === "competicao") await abaCompeticao.carregar()
+
 if(id === "relatorios"){
-  await carregarJogosRelatorioAvaliacao()
+    if(relatoriosMensalistas()){
+      await carregarJogosRelatorioAvaliacao()
+    }else{
+      await atualizarFinanceiro()
+    }
 }
 
 }
@@ -3019,7 +3703,9 @@ function logout(){
   //  LIMPA TURMA
   localStorage.removeItem("turmaSelecionada")
 
-  //  VOLTA PRO LOGIN
+  configurarModoGestao(null)
+  document.getElementById("painel").classList.remove("ativa")
+  document.getElementById("painel").style.display = "none"
   document.getElementById("sistema").style.display = "none"
   document.getElementById("telaLogin").style.display = "flex"
 
@@ -3101,8 +3787,7 @@ if(jogoAbertoStorage){
 
   mostrarPresenca()
 }
-atualizarBotaoPagamento()
-atualizarBotaoPagamento()
+  if(document.body.dataset.tipoGestao === "mensalistas") atualizarBotaoPagamento()
 
   // 🔥 DAQUI PRA BAIXO SÓ EXECUTA COM TURMA DEFINIDA
 
@@ -3137,10 +3822,11 @@ if ("serviceWorker" in navigator) {
 
 <div class="bottom-nav">
 
-  <button onclick="mostrarSecao('painel')">🏠</button>
+  <button id="menuPainelMobile" onclick="mostrarSecao('painel')">🏠</button>
   <button onclick="mostrarSecao('jogadores')">👥</button>
-  <button onclick="mostrarSecao('financeiro')">💰</button>
+  <button id="menuFinanceiroMobile" aria-label="Financeiro" onclick="mostrarSecao('financeiro')">💰</button>
   <button onclick="mostrarSecao('jogos')">⚽</button>
+  <button id="menuCompeticaoMobile" aria-label="Competição" title="Competição" onclick="mostrarSecao('competicao')">🏅</button>
   <button onclick="mostrarSecao('ranking')">🏆</button>
   <button onclick="mostrarSecao('historico')">📜</button>
   <button onclick="logout()">🚪</button>

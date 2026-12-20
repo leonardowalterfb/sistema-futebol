@@ -1,5 +1,26 @@
+function relatoriosMensalistas(){
+  return document.body.dataset.tipoGestao === "mensalistas"
+}
+
+function limparRelatorios(){
+  const secao = document.getElementById("relatorios")
+  secao.classList.remove("ativa")
+  secao.style.display = "none"
+  secao.querySelectorAll('[id^="resultadoRelatorio"], #rankingAvaliacoes, #selectJogoAvaliacao')
+    .forEach(el => el.textContent = "")
+  secao.querySelectorAll('.relatorio-filtros').forEach(el => el.style.display = "none")
+  secao.querySelectorAll('[id^="seta"]').forEach(el => el.textContent = "▼")
+  window.avaliacoesRelatorioPDF = null
+  window.rankingJogosRelatorioPDF = null
+  window.filtrosRankingRelatorioPDF = null
+  window.adimplenciaRelatorioPDF = null
+  window.receitasRelatorioPDF = null
+  window.despesasRelatorioPDF = null
+  window.resultadoPeriodoRelatorioPDF = null
+}
 
 async function carregarJogosRelatorioAvaliacao(){
+  if(!relatoriosMensalistas()) return
 
   const turmaSelecionada = JSON.parse(
     localStorage.getItem("turmaSelecionada")
@@ -19,6 +40,7 @@ async function carregarJogosRelatorioAvaliacao(){
 
     const turmaId = Number(turmaSelecionada.turma_id)
     const jogos = await apiGet(`/jogos/${turmaId}`)
+    if(!relatoriosMensalistas() || !turmaFinanceiraAtual(turmaId)) return
 
     const jogosFinalizados = jogos
       .filter(jogo => jogo.status === "FINALIZADO")
@@ -58,6 +80,9 @@ async function carregarJogosRelatorioAvaliacao(){
 }
 
 async function carregarRelatorioAvaliacao(){
+  if(!relatoriosMensalistas()) return
+  const turmaId = Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)
+  if(!turmaId) return
 
   const jogoId = document.getElementById("selectJogoAvaliacao").value
   const resultado = document.getElementById("resultadoRelatorioAvaliacao")
@@ -72,6 +97,7 @@ async function carregarRelatorioAvaliacao(){
   try {
 
     const avaliacoes = await apiGet(`/avaliacoes/${jogoId}`)
+    if(!relatoriosMensalistas() || !turmaFinanceiraAtual(turmaId)) return
     window.avaliacoesRelatorioPDF = avaliacoes
 
     if(!Array.isArray(avaliacoes)){
@@ -360,6 +386,7 @@ async function carregarRelatorioAvaliacao(){
 }
 
 function exportarAvaliacaoPDF() {
+  if(!relatoriosMensalistas()) return
   const avaliacoes = window.avaliacoesRelatorioPDF;
 
   if (!Array.isArray(avaliacoes) || avaliacoes.length === 0) {
@@ -606,6 +633,7 @@ doc.text("SYNGEST - Gestão Esportiva | Avaliação dos jogos", margem, 26);
 }
 
 async function carregarRankingAvaliacoes(){
+  if(!relatoriosMensalistas()) return
 
   const turmaSelecionada = JSON.parse(
     localStorage.getItem("turmaSelecionada")
@@ -635,6 +663,7 @@ async function carregarRankingAvaliacoes(){
     const jogos = await apiGet(
       `/avaliacoes/ranking/${turmaId}`
     )
+    if(!relatoriosMensalistas() || !turmaFinanceiraAtual(turmaId)) return
 
     if(!Array.isArray(jogos)){
       throw new Error(
@@ -821,18 +850,20 @@ function gerarRelatorioReceitas() {
     });
   }
 
-  pagamentos.forEach(p => {
-    adicionarMovimento(
-      p,
-      "Mensalidade",
-      p.jogador_nome || p.jogador || "Pagamento"
-    );
-  });
+  if(relatoriosMensalistas()){
+    pagamentos.forEach(p => {
+      adicionarMovimento(
+        p,
+        "Mensalidade",
+        p.jogador_nome || p.jogador || "Pagamento"
+      );
+    });
+  }
 
   receitas.forEach(r => {
     adicionarMovimento(
       r,
-      "Outra receita",
+      relatoriosMensalistas() ? "Outra receita" : "Entrada",
       r.descricao || "Receita"
     );
   });
@@ -1169,13 +1200,15 @@ function gerarRelatorioResultadoPeriodo() {
   }
 
   // Mensalidades recebidas
-  pagamentos.forEach(p => {
-    adicionarMovimento(
-      p,
-      "Receita",
-      p.jogador_nome || p.jogador || "Mensalidade"
-    );
-  });
+  if(relatoriosMensalistas()){
+    pagamentos.forEach(p => {
+      adicionarMovimento(
+        p,
+        "Receita",
+        p.jogador_nome || p.jogador || "Mensalidade"
+      );
+    });
+  }
 
   // Outras receitas
   receitas.forEach(r => {
@@ -1341,6 +1374,7 @@ function toggleAvaliacaoJogador(index) {
 }
 
 function exportarRankingJogosPDF() {
+  if(!relatoriosMensalistas()) return
   const jogos = window.rankingJogosRelatorioPDF;
   const filtros = window.filtrosRankingRelatorioPDF || {};
 
@@ -2290,6 +2324,7 @@ async function gerarRelatorioParticipacoes() {
     const dados = await apiGet(
       `/relatorios/${turmaId}/participacoes?dataInicial=${dataInicial}&dataFinal=${dataFinal}`
     );
+    if(!turmaFinanceiraAtual(turmaId)) return
 
     const mensalistas = Number(dados.totalMensalistas) || 0;
     const convidados = Number(dados.totalConvidados) || 0;
@@ -2392,7 +2427,7 @@ function criarIndicador(titulo, quantidade, percentual, cor) {
 }
 
 indicadores.append(
-  criarIndicador("Mensalistas", mensalistas, percentualMensalistas, "#3478f6"),
+  criarIndicador(relatoriosMensalistas() ? "Mensalistas" : "Atletas", mensalistas, percentualMensalistas, "#3478f6"),
   criarIndicador("Convidados", convidados, percentualConvidados, "#8b5cf6")
 );
 
@@ -2435,6 +2470,7 @@ resultado.appendChild(resumo);
 
 
 async function gerarRelatorioAdimplencia() {
+  if(!relatoriosMensalistas()) return
   const resultado = document.getElementById("resultadoRelatorioAdimplencia");
   const mes = document.getElementById("mesReferenciaAdimplencia").value;
   const filtro = document.getElementById("filtroSituacaoAdimplencia").value;
@@ -2458,6 +2494,7 @@ async function gerarRelatorioAdimplencia() {
       apiGet(`/jogadores/${turmaId}`),
       apiGet(`/pagamentos/${turmaId}`)
     ]);
+    if(!relatoriosMensalistas() || !turmaFinanceiraAtual(turmaId)) return
 
     if (!Array.isArray(jogadores) || !Array.isArray(pagamentosTurma)) {
       throw new Error("Não foi possível carregar jogadores e pagamentos.");
@@ -2611,6 +2648,7 @@ async function gerarRelatorioAdimplencia() {
 
 
 function exportarAdimplenciaPDF() {
+  if(!relatoriosMensalistas()) return
   const relatorio = window.adimplenciaRelatorioPDF;
 
   if (!relatorio || !Array.isArray(relatorio.jogadores)) {

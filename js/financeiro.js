@@ -2,6 +2,43 @@ let pagamentos = []
 let despesas = []
 let receitas = []
 
+function configurarFinanceiro(modo){
+  const equipe = modo === "equipe_amadora"
+  const campo = id => document.getElementById(id)
+
+  if(!modo){
+    // Evita reaproveitar lançamentos da sessão anterior.
+    pagamentos = []
+    receitas = []
+    despesas = []
+    campo("financeiro").classList.remove("ativa")
+    campo("financeiro").style.display = "none"
+    for(const id of ["listaReceitas", "listaDespesas", "listaPagamentos", "listaPagamentosMobile", "listaInadimplentes"]){
+      campo(id).textContent = ""
+    }
+    for(const id of ["descricaoReceita", "valorReceita", "descricaoDespesa", "valorDespesa"]){
+      campo(id).value = ""
+    }
+    return
+  }
+
+  campo("tituloEntradas").textContent = equipe ? "Controle de entradas" : "Outras Entradas"
+  campo("tituloSaidas").textContent = equipe ? "Controle de saídas" : "💸 Controle de Despesas"
+  campo("descricaoReceita").placeholder = equipe ? "Descrição da entrada" : "Descrição"
+  campo("descricaoDespesa").placeholder = equipe ? "Descrição da saída" : "Descrição da despesa"
+  campo("btnEntrada").textContent = equipe ? "Registrar entrada" : "Adicionar Entrada"
+  campo("btnSaida").textContent = equipe ? "Registrar saída" : "Registrar Despesa"
+  campo("tituloListaEntradas").textContent = "▶ Lista de entradas"
+  campo("tituloListaSaidas").textContent = equipe ? "▶ Lista de saídas" : "▶ Lista de Despesas"
+  campo("listaReceitas").style.display = equipe ? "none" : ""
+  campo("grupoDespesas").style.display = "none"
+}
+
+function turmaFinanceiraAtual(turmaId){
+  const turma = JSON.parse(localStorage.getItem("turmaSelecionada"))
+  return Number(turma?.turma_id) === turmaId
+}
+
 function normalizarMes(mes){
   return mes
     .toLowerCase()
@@ -13,6 +50,7 @@ function normalizarMes(mes){
 
 
 async function registrarPagamento(){
+  if(document.body.dataset.tipoGestao !== "mensalistas") return
 
   console.log("Clicou em registrar pagamento")
 
@@ -101,6 +139,8 @@ function selecionarMesAtual() {
 }
 
 async function carregarPagamentos(){
+  // Durante a inicialização, o modo só é ativado depois da primeira carga.
+  if(document.body.dataset.tipoGestao === "equipe_amadora") return
 
     selecionarMesAtual();
 
@@ -115,7 +155,9 @@ async function carregarPagamentos(){
 
   let turmaId = Number(turmaSelecionada.turma_id)
 
-  pagamentos = await apiGet(`/pagamentos/${turmaId}`)
+  const dados = await apiGet(`/pagamentos/${turmaId}`)
+  if(!turmaFinanceiraAtual(turmaId)) return
+  pagamentos = dados
 
   console.log("Pagamentos carregados:", pagamentos)
 
@@ -228,6 +270,7 @@ if(!chave) return
 }
 
 async function removerPagamento(id){
+  if(document.body.dataset.tipoGestao !== "mensalistas") return
 
   let confirmar = confirm("Deseja remover esse pagamento?")
 
@@ -323,7 +366,9 @@ async function carregarDespesas(){
 
   let turmaId = Number(turmaSelecionada.turma_id)
 
-  despesas = await apiGet(`/despesas/${turmaId}`)
+  const dados = await apiGet(`/despesas/${turmaId}`)
+  if(!turmaFinanceiraAtual(turmaId)) return
+  despesas = dados
 
   console.log("Despesas carregadas:", despesas)
 
@@ -338,6 +383,10 @@ function mostrarDespesas(){
   if(!lista) return
 
 lista.innerHTML = ""
+  if(!despesas.length && document.body.dataset.tipoGestao === "equipe_amadora"){
+    lista.innerHTML = '<tr><td colspan="4">Nenhuma saída registrada.</td></tr>'
+    return
+  }
 
 let despesasPorMes = {}
 
@@ -597,7 +646,7 @@ await apiPost("/receitas", {
   document.getElementById("descricaoReceita").value = ""
   document.getElementById("valorReceita").value = ""
 
-  carregarReceitas()
+  await carregarReceitas()
 }
 
 async function carregarReceitas(){
@@ -613,10 +662,16 @@ if(!turmaSelecionada){
 
 let turmaId = Number(turmaSelecionada.turma_id)
 
-receitas = await apiGet(`/receitas/${turmaId}`)
+  const dados = await apiGet(`/receitas/${turmaId}`)
+  if(!turmaFinanceiraAtual(turmaId)) return
+  receitas = dados
 
   let lista = document.getElementById("listaReceitas")
   lista.innerHTML = ""
+  if(!receitas.length && document.body.dataset.tipoGestao === "equipe_amadora"){
+    lista.textContent = "Nenhuma entrada registrada."
+    return
+  }
 
   const meses = [
     "Janeiro","Fevereiro","Março","Abril","Maio","Junho",
@@ -871,8 +926,7 @@ async function excluirReceita(id){
 
   mostrarToast("Entrada removida!")
 
-  carregarReceitas()
-  atualizarPainel()
+  await carregarReceitas()
 }
 
 function mostrarPagamentosMobile(){
@@ -984,20 +1038,19 @@ function toggleMesInad(id){
 }
 
 async function atualizarFinanceiro(){
+  const modo = document.body.dataset.tipoGestao
+  if(!modo) return
 
-  await Promise.all([
-    carregarPagamentos(),
-    carregarDespesas(),
-    carregarReceitas()
-  ])
-
-  mostrarReceitaPorMes()
-  mostrarDespesasPorMes()
-  mostrarResultadoFinanceiroPorMes()
-  atualizarPainel()
+  const cargas = [carregarReceitas(), carregarDespesas()]
+  if(modo === "mensalistas"){
+    cargas.push(carregarPagamentos())
+    atualizarBotaoPagamento()
+  }
+  await Promise.all(cargas)
 }
 
 function renderizarPainelCompleto(){
+  if(document.body.dataset.tipoGestao !== "mensalistas") return
 
   mostrarReceitaPorMes()
   mostrarDespesasPorMes()
