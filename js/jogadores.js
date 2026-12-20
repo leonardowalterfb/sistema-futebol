@@ -172,7 +172,7 @@ let turmaId = Number(turmaSelecionada.turma_id)
   jogadores = await apiGet(`/jogadores/${turmaId}`)
 
   console.log("Jogadores carregados:", jogadores)
-  renderJogadores()
+  // Uma única lista por perfil mantém edição e foto ao girar a tela.
   mostrarJogadores()
   atualizarSelectJogadores()
   atualizarPainel()
@@ -252,41 +252,29 @@ function mostrarJogadores(){
   // JOGADOR
   if(turmaSelecionada?.perfil === "JOGADOR"){
 
-    let tabela = document.getElementById("tabelaJogadores")
+    // No perfil de jogador, os dois grupos exibem apenas nome e posição.
+    for(const [destino, tabelaId, ativos] of [
+      [lista, "tabelaJogadores", true],
+      [listaInativos, "tabelaJogadoresInativos", false]
+    ]){
+      if(!destino) continue
+      const cabecalho = document.getElementById(tabelaId)?.querySelector("thead")
+      if(cabecalho) cabecalho.innerHTML = "<tr><th>N°</th><th>Nome</th><th>Posição</th></tr>"
+      const grupo = jogadores
+        .filter(j => ((j.status || "ativo") === "ativo") === ativos)
+        .sort((a, b) => (a.nome || "").localeCompare(b.nome || ""))
 
-    if(tabela){
-      let cabecalho = tabela.querySelector("thead")
-
-      if(cabecalho){
-        cabecalho.innerHTML = `
-          <tr>
-            <th>N°</th>
-            <th>Nome</th>
-            <th>Posição</th>
-          </tr>
-        `
-      }
+      destino.replaceChildren()
+      grupo.forEach((j, i) => {
+        const tr = document.createElement("tr")
+        for(const dado of [i + 1, j.nome || "-", j.posicao || "-"]){
+          const td = document.createElement("td")
+          td.textContent = dado
+          tr.appendChild(td)
+        }
+        destino.appendChild(tr)
+      })
     }
-
-    lista.innerHTML = ""
-
-    if(listaInativos){
-      listaInativos.innerHTML = ""
-    }
-
-    jogadores.sort((a, b) =>
-      (a.nome || "").localeCompare(b.nome || "")
-    )
-
-    jogadores.forEach((j, i) => {
-      lista.innerHTML += `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${j.nome || "-"}</td>
-          <td>${j.posicao || "-"}</td>
-        </tr>
-      `
-    })
 
     return
   }
@@ -469,316 +457,6 @@ function previsualizarFotoJogador(input, previewId = "previewFotoJogador") {
   input.dataset.previewUrl = URL.createObjectURL(arquivo)
   preview.src = input.dataset.previewUrl
   preview.hidden = false
-}
-
-function mostrarJogadoresMobile(){
-
-  let container = document.getElementById("listaJogadoresMobile")
-  if(!container) return
-
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  let ativos = jogadores.filter(j => j.status === "ativo")
-
-  // =========================
-  // 👤 JOGADOR
-  // =========================
-
-  if(turmaSelecionada?.perfil === "JOGADOR"){
-
-    container.innerHTML = ativos.map(j => `
-      <div class="card-jogador">
-
-        👤 ${j.nome}
-
-        <div>
-          ⚽ ${j.posicao || "-"} <br>
-          📞 ${j.telefone || "-"} <br>
-          🎂 ${j.nascimento ? formatarDataBR(j.nascimento) : "-"}
-        </div>
-
-      </div>
-    `).join("")
-
-    return
-  }
-
-  // =========================
-  // 👑 ADMIN
-  // =========================
-
-  container.innerHTML = ativos.map(j => `
-    <div class="card-jogador" onclick="toggleJogadorMobile(${j.id})">
-      👤 ${getMedalha(j.nivel)} ${j.nome}
-    </div>
-
-    <div id="detalhe_mobile_${j.id}" class="detalhe-jogador" style="display:none">
-
-      📞 ${j.telefone || "-"} <br>
-      📄 ${j.cpf || "-"} <br>
-      ⚽ ${j.posicao || "-"} <br>
-      🎂 ${j.nascimento ? formatarDataBR(j.nascimento) : "-"} <br>
-      👤 ${j.nascimento ? calcularIdade(j.nascimento) + " anos" : "-"} <br><br>
-
-      <button onclick="editarJogadorMobile(${j.id})">✏️</button>
-      <button onclick="inativarJogador(${j.id})">🚫</button>
-      <button onclick="excluirJogador(${j.id})">🗑️</button>
-
-    </div>
-  `).join("")
-}
-
-function editarJogadorMobile(id){
-
-  let jogador = jogadores.find(j => j.id == id)
-
-  if(!jogador){
-
-    console.error("Jogador não encontrado:", id)
-
-    return
-  }
-
-  let detalhe = document.getElementById("detalhe_mobile_" + id)
-
-  if(!detalhe){
-
-    console.error("Detalhe do jogador não encontrado:", id)
-
-    return
-  }
-
-  detalhe.style.display = "block"
-
-  detalhe.onclick = function(event){
-    event.stopPropagation()
-  }
-
-  detalhe.innerHTML = `
-
-    <div class="edicao-jogador-mobile">
-
-      <label>Nome</label>
-      <input
-        type="text"
-        id="editar_mobile_nome_${id}"
-        value="${jogador.nome || ""}"
-      >
-
-      <label>Telefone</label>
-      <input
-        type="text"
-        id="editar_mobile_telefone_${id}"
-        value="${jogador.telefone || ""}"
-      >
-
-      <label>CPF</label>
-      <input
-        type="text"
-        id="editar_mobile_cpf_${id}"
-        value="${jogador.cpf || ""}"
-      >
-
-      <label>E-mail</label>
-      <input
-        type="email"
-        id="editar_mobile_email_${id}"
-        value="${jogador.email || ""}"
-      >
-
-      <label>Nascimento</label>
-      <input
-        type="date"
-        id="editar_mobile_nascimento_${id}"
-        value="${jogador.nascimento ? jogador.nascimento.split("T")[0] : ""}"
-      >
-
-      <label>Posição</label>
-      <select id="editar_mobile_posicao_${id}">
-        <option value="">Posição</option>
-        <option ${jogador.posicao === "Goleiro" ? "selected" : ""}>Goleiro</option>
-        <option ${jogador.posicao === "Zagueiro" ? "selected" : ""}>Zagueiro</option>
-        <option ${jogador.posicao === "Lateral" ? "selected" : ""}>Lateral</option>
-        <option ${jogador.posicao === "Meia" ? "selected" : ""}>Meia</option>
-        <option ${jogador.posicao === "Atacante" ? "selected" : ""}>Atacante</option>
-      </select>
-
-      <label>Nº Camiseta</label>
-      <input
-        type="number"
-        id="editar_mobile_numeroCamisa_${id}"
-        value="${jogador.numero_camisa || ""}"
-        min="0"
-        max="999"
-      >
-
-      <label>Nível</label>
-      <select id="editar_mobile_nivel_${id}">
-        <option value="ouro" ${jogador.nivel === "ouro" ? "selected" : ""}>
-          🥇 Ouro
-        </option>
-        <option value="prata" ${jogador.nivel === "prata" ? "selected" : ""}>
-          🥈 Prata
-        </option>
-        <option value="bronze" ${jogador.nivel === "bronze" ? "selected" : ""}>
-          🥉 Bronze
-        </option>
-      </select>
-
-    </div>
-
-    <div class="campo-foto-jogador">
-  <label for="editar_foto_ID">Foto do jogador</label>
-  <input
-    type="file"
-    id="editar_foto_ID"
-    accept="image/jpeg,image/png,image/webp"
-    onchange="previsualizarFotoJogador(this, 'preview_foto_ID')"
-  >
-  <small>JPEG, PNG ou WebP — até 5 MB.</small>
-  <img id="preview_foto_ID" alt="Prévia da nova foto" hidden>
-</div>
-
-    <div class="jogador-acoes-mobile">
-
-      <button
-        onclick="event.stopPropagation(); salvarEdicaoJogadorMobile(${id})"
-      >
-        💾 Salvar
-      </button>
-
-      <button
-        onclick="event.stopPropagation(); cancelarEdicaoJogadorMobile(${id})"
-      >
-        ✕ Cancelar
-      </button>
-
-    </div>
-
-  `
-}
-
-async function salvarEdicaoJogadorMobile(id){
-
-  let jogador = jogadores.find(j => j.id == id)
-
-  if(!jogador){
-    mostrarToast("Jogador não encontrado")
-    return
-  }
-
-  let dados = {
-
-    nome: document.getElementById(`editar_mobile_nome_${id}`).value,
-    telefone: document.getElementById(`editar_mobile_telefone_${id}`).value,
-    cpf: document.getElementById(`editar_mobile_cpf_${id}`).value,
-    email: document.getElementById(`editar_mobile_email_${id}`).value,
-    nascimento: document.getElementById(`editar_mobile_nascimento_${id}`).value,
-    posicao: document.getElementById(`editar_mobile_posicao_${id}`).value,
-    numero_camisa: document.getElementById(`editar_mobile_numeroCamisa_${id}`).value,
-    nivel: document.getElementById(`editar_mobile_nivel_${id}`).value,
-    status: jogador.status,
-    turma_id: jogador.turma_id
-
-  }
-
-  if(dados.nome.trim() === ""){
-    mostrarToast("Digite o nome do jogador")
-    return
-  }
-
-  try {
-
-    await apiPut(`/jogadores/${id}`, dados)
-
-    mostrarToast("Jogador atualizado com sucesso!")
-
-    await carregarJogadores()
-
-  } catch(erro) {
-
-    console.error("Erro ao atualizar jogador:", erro)
-
-    mostrarToast(
-      erro.erro || "Erro ao atualizar jogador"
-    )
-
-  }
-
-}
-
-function cancelarEdicaoJogadorMobile(id){
-
-  let detalhe = document.getElementById("detalhe_mobile_" + id)
-
-  if(detalhe){
-
-    detalhe.style.display = "none"
-    detalhe.onclick = null
-
-  }
-
-}
-  
-function mostrarJogadoresInativosMobile(){
-
-  let container = document.getElementById("listaJogadoresInativosMobile")
-  if(!container) return
-
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  let inativos = jogadores.filter(j => j.status !== "ativo")
-
-  // =========================
-  // 👤 JOGADOR
-  // =========================
-
-  if(turmaSelecionada?.perfil === "JOGADOR"){
-
-    container.innerHTML = inativos.map(j => `
-      <div class="card-jogador">
-
-        👤 ${j.nome}
-
-        <div>
-          ⚽ ${j.posicao || "-"} <br>
-          📞 ${j.telefone || "-"} <br>
-          🎂 ${j.nascimento ? formatarDataBR(j.nascimento) : "-"}
-        </div>
-
-      </div>
-    `).join("")
-
-    return
-  }
-
-  // =========================
-  // 👑 ADMIN
-  // =========================
-
-  container.innerHTML = inativos.map(j => `
-    <div class="card-jogador" onclick="toggleJogadorMobile(${j.id})">
-      👤 ${getMedalha(j.nivel)} ${j.nome}
-    </div>
-
-    <div id="detalhe_mobile_${j.id}" class="detalhe-jogador" style="display:none">
-
-      📞 ${j.telefone || "-"} <br>
-      📄 ${j.cpf || "-"} <br>
-      ⚽ ${j.posicao || "-"} <br>
-      🎂 ${j.nascimento ? formatarDataBR(j.nascimento) : "-"} <br>
-      👤 ${j.nascimento ? calcularIdade(j.nascimento) + " anos" : "-"} <br><br>
-
-      <button onclick="editarJogadorMobile(${j.id})">✏️</button>
-      <button onclick="ativarJogador(${j.id})">✅</button>
-      <button onclick="excluirJogador(${j.id})">🗑️</button>
-
-    </div>
-  `).join("")
 }
 
 function atualizarSelectJogadores(){
@@ -1190,34 +868,6 @@ function criarCardJogador(j){
   `
 }
 
-function renderJogadores(){
-
-  let mobile = window.matchMedia("(max-width: 768px)").matches
-
-  if(mobile){
-
-    // ATIVOS
-    document.getElementById("tabelaJogadores").style.display = "none"
-    document.getElementById("listaJogadoresMobile").style.display = "block"
-    mostrarJogadoresMobile()
-
-    // INATIVOS
-    document.getElementById("tabelaJogadoresInativos").style.display = "none"
-    document.getElementById("listaJogadoresInativosMobile").style.display = "block"
-    mostrarJogadoresInativosMobile()
-
-   } else {
-
-    document.getElementById("tabelaJogadores").style.display = "table"
-    document.getElementById("listaJogadoresMobile").style.display = "none"
-
-    document.getElementById("tabelaJogadoresInativos").style.display = "table"
-    document.getElementById("listaJogadoresInativosMobile").style.display = "none"
-
-  mostrarJogadores()
-   }
-}
-
 function toggleJogador(id){
 
   let el = document.getElementById("detalhe_" + id)
@@ -1241,15 +891,3 @@ function getMedalha(nivel){
   if(nivel === "bronze") return "🥉"
   return ""
 }
-
-function toggleJogadorMobile(id){
-
-  let el = document.getElementById("detalhe_mobile_" + id)
-
-  if(!el) return
-
-  let aberto = el.style.display === "block"
-
-  el.style.display = aberto ? "none" : "block"
-}
-

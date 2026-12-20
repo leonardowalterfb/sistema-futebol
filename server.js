@@ -1659,6 +1659,7 @@ app.get("/jogos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res
       [turmaId]
     )
 
+    await incluirCompeticoes(pool, result.rows)
     res.json(result.rows)
 
   } catch (err) {
@@ -1740,6 +1741,7 @@ app.get("/jogos/:id/presencas", verificarToken, async (req, res) => {
     // ADMIN vê todos
     if(isMaster || acesso.rows[0].perfil === "ADMIN"){
 
+      await incluirCompeticoes(pool, jogo.rows)
 const presencas = await pool.query(
   `SELECT
      p.id,
@@ -2211,7 +2213,7 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
 })
 
 
-app.put("/jogos/:jogoId/finalizar", verificarToken, async (req, res) => {
+app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, res) => {
 
   const client = await pool.connect()
 
@@ -2253,7 +2255,7 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, async (req, res) => {
     const jogoResult = await client.query(
       `SELECT
          id,
-         data,
+         data::text AS data,
          hora,
          turma_id,
          status
@@ -2548,6 +2550,7 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, async (req, res) => {
     await client.query("BEGIN")
     transacaoIniciada = true
 
+    await salvarSumula(client, req, jogoId, jogo.turma_id)
     const nomesPresentes = []
     const nomesFaltaram = []
 
@@ -2720,6 +2723,7 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, async (req, res) => {
       await client.query("ROLLBACK")
     }
 
+    if(err.statusSumula) return res.status(err.statusSumula).json({ erro: err.message })
     console.error(
       "ERRO AO FINALIZAR JOGO:",
       err
@@ -2824,6 +2828,11 @@ app.post("/jogos/:jogoId/convidados", verificarToken, async (req, res) => {
       return res.status(403).json({
         erro: "Sem permissão para adicionar convidados"
       });
+    }
+
+    await incluirCompeticoes(client, [jogo])
+    if(jogo.competicao){
+      return res.status(400).json({erro:"Jogos de competição aceitam apenas atletas inscritos."})
     }
 
     await client.query("BEGIN");
@@ -2980,25 +2989,29 @@ app.post("/jogos", verificarToken, async (req, res) => {
 
     const jogoId = result.rows[0].id
 
+      if(req.body.competicao_id != null){
+      await vincularCompeticao(client, req, turmaId, jogoId, tipoJogo)
+    } else {
     // Cria uma presença pendente para cada jogador ativo da turma
-    await client.query(
-      `INSERT INTO presencas (
-        jogo_id,
-        jogador_id,
-        resposta
+      await client.query(
+        `INSERT INTO presencas (
+          jogo_id,
+          jogador_id,
+          resposta
+        )
+        SELECT
+          $1,
+          j.id,
+          'PENDENTE'
+        FROM jogadores j
+        WHERE j.turma_id = $2
+          AND j.status = 'ativo'`,
+        [
+          jogoId,
+          turmaId
+        ]
       )
-      SELECT
-        $1,
-        j.id,
-        'PENDENTE'
-      FROM jogadores j
-      WHERE j.turma_id = $2
-        AND j.status = 'ativo'`,
-      [
-        jogoId,
-        turmaId
-      ]
-    )
+    }
 
     await client.query("COMMIT")
 
@@ -3011,6 +3024,7 @@ app.post("/jogos", verificarToken, async (req, res) => {
 
     await client.query("ROLLBACK")
 
+    if(err.statusSumula) return res.status(err.statusSumula).json({ erro: err.message })
     console.error("ERRO AO CRIAR JOGO:", err)
 
     res.status(500).json({
@@ -3120,6 +3134,9 @@ app.delete("/jogos/:id", verificarToken, async (req, res) => {
 
   } catch(err) {
 
+    if(err.code==="23503" && err.table==="sumulas_jogos"){
+      return res.status(409).json({erro:"Este jogo possui uma súmula finalizada e não pode ser excluído."})
+    }
     console.error("ERRO AO EXCLUIR JOGO:", err)
 
     res.status(500).json({
@@ -3929,6 +3946,7 @@ app.route("/competicoes/:turmaId/:competicaoId")
       if(!resultado.rowCount) return res.status(404).json({ erro: "Competição não encontrada." })
       res.json({ ok: true })
     } catch(err){
+    if(err.code==="23503") return res.status(409).json({erro:"Esta competição tem jogos vinculados e não pode ser excluída."})
       console.error("Erro ao excluir competição:", err.code)
       res.status(500).json({ erro: "Não foi possível excluir a competição." })
     }
@@ -4100,6 +4118,392 @@ async function alterarAtletaSemVinculos(req, res, turmaId, acao){
   } finally {
     if(client) client.release()
   }
+}
+
+// ================= REGULAMENTO DA COMPETIÇÃO =================
+// Um PDF por competição. A versão muda ao substituir o arquivo ou confirmar as regras.
+let preparandoRegulamentos
+function prepararRegulamentos(){
+  if(!preparandoRegulamentos){
+    preparandoRegulamentos = pool.query(`
+      CREATE TABLE IF NOT EXISTS competicao_regulamentos (
+        competicao_id INTEGER PRIMARY KEY REFERENCES competicoes(id) ON DELETE CASCADE,
+        nome TEXT NOT NULL,
+        pdf BYTEA NOT NULL,
+        versao INTEGER NOT NULL DEFAULT 1,
+        atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        regras JSONB,
+        confirmado_por INTEGER,
+        confirmado_em TIMESTAMPTZ
+      )
+    `).catch(err => {
+      preparandoRegulamentos = null
+      throw err
+    })
+  }
+  return preparandoRegulamentos
+}
+
+const acessoRegulamento = [
+  verificarToken, verificarAcessoTurma, verificarAdminCompeticao, validarIdCompeticao,
+  async (req, res, next) => {
+    res.set("Cache-Control", "private, no-store")
+    const { turmaId, id } = req.competicoes
+    try {
+      const acesso = await pool.query(
+        "SELECT id FROM competicoes WHERE id = $1 AND turma_id = $2", [id, turmaId]
+      )
+      if(!acesso.rowCount) return res.status(404).json({ erro: "Competição não encontrada." })
+      await prepararRegulamentos()
+      next()
+    } catch(err){
+      console.error("Erro ao consultar competição:", err.code)
+      res.status(500).json({ erro: "Não foi possível acessar o regulamento." })
+    }
+  }
+]
+
+const camposRegulamento = "nome, versao, octet_length(pdf) AS tamanho, atualizado_em, regras, confirmado_em"
+const rotaRegulamento = "/competicoes/:turmaId/:competicaoId/regulamento"
+function responderRegulamento(res, resultado){
+  if(!resultado.rowCount){
+    return res.status(409).json({ erro: "O regulamento mudou. Feche e abra novamente para revisar a versão atual." })
+  }
+  res.json(resultado.rows[0])
+}
+
+app.route(rotaRegulamento)
+  .all(...acessoRegulamento)
+  .get(async (req, res) => {
+    try {
+      const resultado = await pool.query(
+        "SELECT " + camposRegulamento + " FROM competicao_regulamentos WHERE competicao_id = $1",
+        [req.competicoes.id]
+      )
+      res.json({ regulamento: resultado.rows[0] || null })
+    } catch(err){
+      console.error("Erro ao buscar regulamento:", err.code)
+      res.status(500).json({ erro: "Não foi possível carregar o regulamento." })
+    }
+  })
+  .put((req, res, next) => {
+    if(!req.is("application/pdf")) return res.status(415).json({ erro: "Selecione um arquivo PDF." })
+    express.raw({ type: "application/pdf", limit: "8mb", inflate: false })(req, res, err => {
+      if(!err) return next()
+      if(err.type === "entity.too.large") return res.status(413).json({ erro: "O PDF deve ter até 8 MB." })
+      res.status(400).json({ erro: "Não foi possível receber o arquivo." })
+    })
+  }, async (req, res) => {
+    const { id, turmaId } = req.competicoes
+    const { nome, versao } = req.query
+    const pdf = req.body
+    if(typeof nome !== "string" || !/^[^\/\\\x00-\x1f\x7f]{1,176}\.pdf$/i.test(nome) ||
+       typeof versao !== "string" || !/^(0|[1-9]\d{0,8})$/.test(versao)){
+      return res.status(400).json({ erro: "Confira o nome e a versão do arquivo." })
+    }
+    if(!Buffer.isBuffer(pdf) || !pdf.subarray(0, 5).equals(Buffer.from("%PDF-")) ||
+       !pdf.subarray(-2048).includes("%%EOF")){
+      return res.status(400).json({ erro: "O arquivo não parece ser um PDF completo." })
+    }
+    try {
+      const valores = [id, turmaId, nome, pdf]
+      // Uma substituição é atômica e invalida toda a conferência do documento anterior.
+      const resultado = versao === "0"
+        ? await pool.query(`
+            INSERT INTO competicao_regulamentos (competicao_id, nome, pdf)
+            SELECT id, $3, $4 FROM competicoes WHERE id = $1 AND turma_id = $2
+            ON CONFLICT (competicao_id) DO NOTHING RETURNING ` + camposRegulamento, valores)
+        : await pool.query(`
+            UPDATE competicao_regulamentos SET nome = $3, pdf = $4,
+              versao = versao + 1, atualizado_em = NOW(), regras = NULL,
+              confirmado_por = NULL, confirmado_em = NULL
+            WHERE competicao_id = $1 AND versao = $5
+              AND EXISTS (SELECT 1 FROM competicoes WHERE id = $1 AND turma_id = $2)
+            RETURNING ` + camposRegulamento, [...valores, Number(versao)])
+      responderRegulamento(res, resultado)
+    } catch(err){
+      console.error("Erro ao salvar regulamento:", err.code)
+      res.status(500).json({ erro: "Não foi possível salvar o regulamento." })
+    }
+  })
+
+app.get(rotaRegulamento + "/pdf", ...acessoRegulamento, async (req, res) => {
+  const versao = Number(req.query.versao)
+  if(!Number.isSafeInteger(versao) || versao < 1 || versao > 2147483647){
+    return res.status(400).json({ erro: "Versão inválida." })
+  }
+  try {
+    const resultado = await pool.query(
+      "SELECT pdf FROM competicao_regulamentos WHERE competicao_id = $1 AND versao = $2",
+      [req.competicoes.id, versao]
+    )
+    if(!resultado.rowCount) return res.status(409).json({ erro: "Reabra o regulamento para carregar a versão atual." })
+    res.set("X-Content-Type-Options", "nosniff")
+    res.set("Content-Disposition", 'attachment; filename="regulamento.pdf"')
+    res.type("application/pdf").send(resultado.rows[0].pdf)
+  } catch(err){
+    console.error("Erro ao baixar regulamento:", err.code)
+    res.status(500).json({ erro: "Não foi possível abrir o PDF." })
+  }
+})
+
+app.put(rotaRegulamento + "/regras", ...acessoRegulamento, async (req, res) => {
+  const { versao, regras } = req.body || {}
+  const inteiro = n => Number.isInteger(n) && n >= 0 && n <= 99
+  if(!Number.isInteger(versao) || versao < 1 || versao > 2147483647 ||
+     !regras || !inteiro(regras.limiteAmarelos) || !inteiro(regras.jogosAmarelo) ||
+     !inteiro(regras.jogosVermelho) || (regras.limiteAmarelos === 0) !== (regras.jogosAmarelo === 0) ||
+     !["somar", "maior", "revisar"].includes(regras.simultaneos) ||
+     !["sem_reset", "fase", "revisar"].includes(regras.zerar) ||
+     typeof regras.observacoes !== "string" || regras.observacoes.length > 2000 ||
+     (regras.zerar === "fase" && !regras.observacoes.trim())){
+    return res.status(400).json({ erro: "Confira as regras, a fase e as observações." })
+  }
+  const { limiteAmarelos, jogosAmarelo, jogosVermelho, simultaneos, zerar, observacoes } = regras
+  try {
+    const resultado = await pool.query(`
+      UPDATE competicao_regulamentos SET regras = $3, confirmado_por = $4,
+             confirmado_em = NOW(), versao = versao + 1
+      WHERE competicao_id = $1 AND versao = $2
+      RETURNING ` + camposRegulamento,
+      [req.competicoes.id, versao, { limiteAmarelos, jogosAmarelo, jogosVermelho,
+        simultaneos, zerar, observacoes: observacoes.trim() }, req.usuario.id]
+    )
+    responderRegulamento(res, resultado)
+  } catch(err){
+    console.error("Erro ao confirmar regras:", err.code)
+    res.status(500).json({ erro: "Não foi possível salvar as regras." })
+  }
+})
+
+// ================= JOGOS DE COMPETIÇÃO E SÚMULAS =================
+function exigirSumula(ok, mensagem, status = 400){
+  if(!ok) throw Object.assign(new Error(mensagem), { statusSumula: status })
+}
+
+async function estruturaJogos(db){
+  const { rows } = await db.query("SELECT to_regclass('jogos_competicoes') IS NOT NULL AS pronta")
+  return rows[0].pronta
+}
+
+async function vincularCompeticao(db, req, turmaId, jogoId, tipo){
+  const { competicao_id: id, rodada, adversario } = req.body
+  exigirSumula(idElencoValido(id) && tipo === "desafio", "Selecione uma competição válida para o desafio.")
+  exigirSumula(typeof rodada === "string" && rodada.trim() && rodada.length <= 60 &&
+    typeof adversario === "string" && adversario.trim() && adversario.length <= 120,
+    "Informe a rodada e o adversário.")
+  const { rows } = await db.query(`
+    SELECT to_regclass('competicao_atletas') IS NOT NULL AS elenco
+    FROM turmas t JOIN usuarios_turmas u ON u.turma_id = t.id
+    WHERE t.id = $1 AND t.tipo_gestao = 'equipe_amadora'
+      AND u.usuario_id = $2 AND u.perfil = 'ADMIN'`, [turmaId, req.usuario.id])
+  exigirSumula(rows.length, "Apenas administradores da equipe podem vincular jogos.", 403)
+  exigirSumula(rows[0].elenco, "Vincule atletas à competição antes de criar o jogo.")
+  const c = await db.query("SELECT id FROM competicoes WHERE id=$1 AND turma_id=$2 FOR UPDATE", [id, turmaId])
+  exigirSumula(c.rowCount, "Competição não encontrada nesta equipe.", 404)
+
+  if(!await estruturaJogos(db)){
+    await db.query("SELECT pg_advisory_xact_lock(71291, 4021)")
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS jogos_competicoes (
+        jogo_id INTEGER PRIMARY KEY REFERENCES jogos(id) ON DELETE CASCADE,
+        competicao_id INTEGER NOT NULL REFERENCES competicoes(id) ON DELETE RESTRICT,
+        rodada VARCHAR(60) NOT NULL, adversario VARCHAR(120) NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS jogos_por_competicao ON jogos_competicoes(competicao_id);
+      CREATE TABLE IF NOT EXISTS sumulas_jogos (
+        jogo_id INTEGER PRIMARY KEY REFERENCES jogos_competicoes(jogo_id) ON DELETE RESTRICT,
+        nome VARCHAR(200), tipo TEXT, arquivo BYTEA,
+        versao INTEGER NOT NULL, regras JSONB NOT NULL, eventos JSONB NOT NULL,
+        zerar BOOLEAN NOT NULL, simultaneos TEXT NOT NULL,
+        revisado_por INTEGER NOT NULL, revisado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`)
+  }
+  const conflito = await db.query(`
+    SELECT 1 FROM jogos_competicoes v JOIN jogos j ON j.id=v.jogo_id
+    JOIN jogos novo ON novo.id=$2 WHERE v.competicao_id=$1
+      AND ((j.data, j.hora) = (novo.data, novo.hora) OR
+        (j.status='FINALIZADO' AND (j.data, j.hora) > (novo.data, novo.hora)))`, [id, jogoId])
+  exigirSumula(!conflito.rowCount, "Já há jogo nesse horário ou uma súmula posterior finalizada nesta competição.", 409)
+  await db.query(`INSERT INTO jogos_competicoes(jogo_id,competicao_id,rodada,adversario)
+    VALUES($1,$2,$3,$4)`, [jogoId,id,rodada.trim(),adversario.trim()])
+  const atletas = await db.query(`INSERT INTO presencas(jogo_id,jogador_id,resposta)
+    SELECT $1,j.id,'PENDENTE' FROM jogadores j JOIN competicao_atletas a ON a.jogador_id=j.id
+    WHERE j.turma_id=$2 AND a.competicao_id=$3 AND j.status='ativo'`, [jogoId,turmaId,id])
+  exigirSumula(atletas.rowCount, "Vincule atletas ativos à competição antes de criar o jogo.", 409)
+}
+
+async function incluirCompeticoes(db, jogos){
+  if(!jogos.length || !await estruturaJogos(db)) return
+  const { rows } = await db.query(`
+    SELECT v.jogo_id, c.id, c.nome, c.temporada, v.rodada, v.adversario
+    FROM jogos_competicoes v JOIN competicoes c ON c.id=v.competicao_id
+    JOIN jogos j ON j.id=v.jogo_id AND j.turma_id=c.turma_id
+    WHERE v.jogo_id=ANY($1::int[])`, [jogos.map(j => j.id)])
+  const porJogo = new Map(rows.map(r => [Number(r.jogo_id), r]))
+  for(const j of jogos){
+    const vinculo = porJogo.get(Number(j.id))
+    if(vinculo) j.competicao = vinculo
+  }
+}
+
+// Cada jogo consome uma suspensão apenas nesta competição. As regras ficam
+// congeladas na súmula, inclusive a decisão da equipe sobre virada de fase.
+function calcularDisciplina(partidas){
+  const atletas = new Map()
+  for(const jogo of partidas){
+    if(!jogo.eventos) continue
+    const presentes = new Set(jogo.eventos.map(e => e.id))
+    jogo.suspensos = []
+    for(const a of atletas.values()){
+      if(jogo.zerar) a.ciclo = 0
+      if(a.suspensao > 0){
+        jogo.suspensos.push({ id:a.id, nome:a.nome, participou:presentes.has(a.id) })
+        if(!presentes.has(a.id)) a.suspensao--
+      }
+    }
+    const r = jogo.regras
+    for(const evento of jogo.eventos){
+      const { id, nome, gols, amarelos, vermelhos } = evento
+      const a = atletas.get(id) || { id, jogos:0, gols:0, amarelos:0, vermelhos:0, ciclo:0, suspensao:0 }
+      a.nome = nome
+      a.jogos++
+      a.gols += gols
+      a.amarelos += amarelos
+      a.vermelhos += vermelhos
+      a.ciclo += amarelos
+      const limites = r.limiteAmarelos ? Math.floor(a.ciclo / r.limiteAmarelos) : 0
+      a.ciclo -= limites * r.limiteAmarelos
+      const porAmarelo = limites * r.jogosAmarelo
+      const porVermelho = vermelhos * r.jogosVermelho
+      a.suspensao += jogo.simultaneos === "maior"
+        ? Math.max(porAmarelo, porVermelho) : porAmarelo + porVermelho
+      atletas.set(id, a)
+    }
+  }
+  return Array.from(atletas.values()).sort((a,b) => b.suspensao-a.suspensao || a.nome.localeCompare(b.nome,"pt-BR"))
+}
+
+async function consultarSumulas(db, turma, id){
+  if(!await estruturaJogos(db)) return []
+  const { rows } = await db.query(`
+    SELECT j.id, j.data::text AS data, j.status, v.rodada, v.adversario,
+      s.nome, (s.arquivo IS NOT NULL) AS tem_anexo, s.eventos, s.zerar, s.simultaneos, s.regras, s.versao
+    FROM jogos_competicoes v JOIN jogos j ON j.id=v.jogo_id
+    LEFT JOIN sumulas_jogos s ON s.jogo_id=j.id
+    WHERE v.competicao_id=$1 AND j.turma_id=$2 ORDER BY j.data,j.hora,j.id`, [id,turma])
+  return rows
+}
+
+const rotaSumulas = "/competicoes/:turmaId/:competicaoId/sumulas"
+app.get(rotaSumulas, ...acessoRegulamento, async (req,res) => {
+  try {
+    const { turmaId, id } = req.competicoes
+    const jogos = await consultarSumulas(pool,turmaId,id)
+    const atletas = calcularDisciplina(jogos)
+    const reg = await pool.query("SELECT versao,regras FROM competicao_regulamentos WHERE competicao_id=$1", [id])
+    res.json({ jogos, atletas, regulamento:reg.rows[0] || null })
+  } catch(err){
+    console.error("Erro ao carregar súmulas:", err.code)
+    res.status(500).json({erro:"Não foi possível carregar as súmulas."})
+  }
+})
+
+app.get(rotaSumulas + "/:jogoId/arquivo", ...acessoRegulamento, async (req,res) => {
+  try {
+    const { turmaId,id } = req.competicoes
+    const jogoId = Number(req.params.jogoId)
+    if(idElencoValido(jogoId) && await estruturaJogos(pool)){
+      const { rows } = await pool.query(`SELECT s.arquivo,s.tipo FROM sumulas_jogos s
+        JOIN jogos_competicoes v ON v.jogo_id=s.jogo_id JOIN jogos j ON j.id=s.jogo_id
+        WHERE v.competicao_id=$1 AND j.turma_id=$2 AND j.id=$3 AND s.arquivo IS NOT NULL`, [id,turmaId,jogoId])
+      if(rows.length) return res.set("X-Content-Type-Options","nosniff").type(rows[0].tipo).send(rows[0].arquivo)
+    }
+    res.status(404).json({erro:"Arquivo não encontrado nesta competição."})
+  } catch(err){
+    res.status(500).json({erro:"Não foi possível abrir o arquivo."})
+  }
+})
+
+// Clientes antigos não podem enviar anexos ao finalizar a partida.
+function receberSumula(req,res,next){
+  if(req.is("application/vnd.syngest.sumula+json")){
+    return res.status(415).json({erro:"Atualize a página e lance a súmula manualmente, sem anexos."})
+  }
+  next()
+}
+
+// Nas instalações anteriores, retire apenas a obrigatoriedade do arquivo.
+// Os anexos históricos continuam disponíveis nas respectivas partidas.
+async function prepararSumulaManual(db){
+  const antigas=await db.query(`SELECT 1 FROM pg_attribute
+    WHERE attrelid='sumulas_jogos'::regclass AND attnotnull
+      AND attname IN ('nome','tipo','arquivo') LIMIT 1`)
+  if(!antigas.rowCount) return
+  await db.query("SELECT pg_advisory_xact_lock(71291,4021)")
+  await db.query(`ALTER TABLE sumulas_jogos
+    ALTER COLUMN nome DROP NOT NULL,
+    ALTER COLUMN tipo DROP NOT NULL,
+    ALTER COLUMN arquivo DROP NOT NULL`)
+}
+
+async function salvarSumula(db,req,jogoId,turmaId){
+  const s = req.body.sumula
+  const jogo = {id:jogoId}
+  await incluirCompeticoes(db,[jogo])
+  if(!jogo.competicao){
+    exigirSumula(s === undefined, "Este jogo não está vinculado a uma competição.")
+    return
+  }
+  const id = jogo.competicao.id
+  const campos=["origem","competicaoId","versao","conferida","eventos","semOcorrencias","cienteSuspensos","zerar","simultaneos"]
+  exigirSumula(s?.origem==="manual" && s.conferida===true && s.competicaoId===id &&
+    Array.isArray(s.eventos) && Object.keys(s).every(k=>campos.includes(k)),
+    "Lance e confira a súmula manualmente, sem anexos, antes de finalizar.")
+  const acesso = await db.query(`SELECT c.id FROM competicoes c JOIN turmas t ON t.id=c.turma_id
+    JOIN usuarios_turmas u ON u.turma_id=c.turma_id
+    WHERE c.id=$1 AND t.id=$2 AND t.tipo_gestao='equipe_amadora'
+      AND u.usuario_id=$3 AND u.perfil='ADMIN' FOR UPDATE OF c`, [id,turmaId,req.usuario.id])
+  exigirSumula(acesso.rowCount, "Apenas um administrador da equipe pode finalizar a súmula.",403)
+  const agenda = await db.query("SELECT status FROM jogos WHERE id=$1 FOR UPDATE", [jogoId])
+  exigirSumula(agenda.rows[0]?.status==="AGENDADO", "Este jogo já foi finalizado ou excluído.",409)
+  await prepararSumulaManual(db)
+  const jogos = await consultarSumulas(db,turmaId,id)
+  const proximo = jogos.find(j => !j.eventos)
+  exigirSumula(proximo?.id===jogoId, "Finalize primeiro o jogo anterior desta competição.",409)
+  const reg = await db.query("SELECT versao,regras FROM competicao_regulamentos WHERE competicao_id=$1 FOR SHARE",[id])
+  const regras = reg.rows[0]?.regras
+  exigirSumula(regras && s.versao===reg.rows[0].versao,
+    "Confira o regulamento atualizado e reabra a súmula.",409)
+  exigirSumula(typeof s.zerar==="boolean" && (!s.zerar || regras.zerar!=="sem_reset") &&
+    ["somar","maior"].includes(s.simultaneos) &&
+    (regras.simultaneos==="revisar" || s.simultaneos===regras.simultaneos),
+    "Confira como aplicar o regulamento nesta rodada.")
+  const presencas = await db.query(`SELECT p.jogador_id AS id,p.resposta,j.nome
+    FROM presencas p JOIN jogadores j ON j.id=p.jogador_id
+    WHERE p.jogo_id=$1 AND j.turma_id=$2 FOR UPDATE OF p`,[jogoId,turmaId])
+  const confirmados = new Map(presencas.rows.filter(p=>p.resposta==="CONFIRMADO").map(p=>[p.id,p.nome]))
+  const mesmos = ids => Array.isArray(ids) && ids.length===confirmados.size &&
+    new Set(ids).size===ids.length && ids.every(i=>confirmados.has(i))
+  exigirSumula(!presencas.rows.some(p=>p.resposta==="PENDENTE") && confirmados.size &&
+    mesmos(req.body.presentesReais) && mesmos(req.body.composicao.equipes[1]) &&
+    Object.keys(req.body.composicao.equipes).length===1 && mesmos(s.eventos.map(e=>e?.id)),
+    "A lista de confirmados mudou. Atualize as presenças e confira a súmula.",409)
+  const suspensos = calcularDisciplina(jogos).filter(a=>a.suspensao && confirmados.has(a.id))
+  exigirSumula(!suspensos.length || s.cienteSuspensos===true,
+    "Há atleta suspenso entre os confirmados. Confira a participação antes de finalizar.",409)
+  const quantidade = (n,max) => Number.isInteger(n) && n>=0 && n<=max
+  const eventos = s.eventos.map(({id,gols,amarelos,vermelhos}) => {
+    exigirSumula(quantidade(gols,99) && quantidade(amarelos,2) && quantidade(vermelhos,1),
+      "Confira todos os gols e cartões. Use zero quando não houver ocorrência.")
+    return { id, nome:confirmados.get(id), gols, amarelos, vermelhos }
+  })
+  const semOcorrencias = eventos.every(e=>!e.gols && !e.amarelos && !e.vermelhos)
+  exigirSumula(s.semOcorrencias===semOcorrencias, "Confira se a equipe teve gols ou cartões nesta partida.")
+  await db.query(`INSERT INTO sumulas_jogos
+    (jogo_id,versao,regras,eventos,zerar,simultaneos,revisado_por)
+    VALUES($1,$2,$3,$4,$5,$6,$7)`,
+    [jogoId,s.versao,regras,JSON.stringify(eventos),s.zerar,s.simultaneos,req.usuario.id])
 }
 
 // ================= START =================

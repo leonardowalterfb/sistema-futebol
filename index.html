@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
 <title>Sistema Para controle de Turmas Esportivas</title>
@@ -197,14 +197,197 @@
   #exclusaoCompeticao { padding: 22px 18px; }
   #exclusaoCompeticao .modal-confirmacao-acoes { flex-direction: column; }
 }
+
+/* Regulamento por competição */
+#listaCompeticoes .abrir-regulamento { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); box-shadow: none; }
+#regulamentoCompeticao {
+  width: min(680px, 94vw); max-height: 90vh; max-height: 90dvh; margin: auto; padding: 0;
+  color: var(--text); border: 0; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-lg);
+}
+#regulamentoCompeticao[open] { display: flex; flex-direction: column; }
+#regulamentoCompeticao [hidden] { display: none; }
+#regulamentoCompeticao::backdrop { background: rgba(15, 23, 42, .56); backdrop-filter: blur(3px); }
+#regulamentoCompeticao header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+#tituloRegulamento { margin: 0; }
+#regulamentoCompeticao .reg-conteudo { padding: 20px 22px; overflow-y: auto; }
+#regulamentoCompeticao p { font-size: .87rem; color: var(--text-dim); line-height: 1.5; }
+#regulamentoCompeticao :is(p, strong) { overflow-wrap: anywhere; }
+#regulamentoCompeticao [role="alert"]:not(:empty), #regulamentoCompeticao #avisoTrocaRegulamento { color: #b91c1c; margin: 8px 0; }
+#statusRegulamento:not(:empty) { margin-bottom: 12px; }
+#documentoRegulamento { border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; background: var(--surface-2); }
+#regulamentoCompeticao .reg-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+#regulamentoCompeticao :is(a, button) { display: inline-flex; justify-content: center; align-items: center; margin: 0; padding: 10px 14px; font-size: .88rem; min-height: 42px; font-weight: 600; border-radius: var(--radius-sm); }
+#regulamentoCompeticao a { background: var(--primary); color: white; }
+#regulamentoCompeticao .reg-secundario { color: var(--text-2); background: var(--surface); border: 1px solid var(--border); box-shadow: none; }
+#regulamentoCompeticao label, #camposRegulamento legend { display: block; font-size: .87rem; font-weight: 600; color: var(--text-2); }
+#regulamentoCompeticao :is(input,select,textarea) { display: block; width: 100%; margin: 6px 0; min-width: 0; padding: 10px; font-size: .9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+#regulamentoCompeticao textarea { resize: vertical; }
+#regrasRegulamento { margin-top: 20px; }
+#regrasRegulamento h3 { margin: 0 0 4px; }
+#fontesRegulamento { margin-top: 12px; background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); }
+#fontesRegulamento summary { cursor: pointer; color: var(--primary-2); font-weight: 600; }
+#trechosRegulamento { max-height: 230px; overflow-y: auto; }
+#trechosRegulamento p { color: var(--text-2); margin-top: 10px; }
+#camposRegulamento { border: 0; min-width: 0; margin: 18px 0 0; }
+#camposRegulamento > label, #regulamentoCompeticao #salvarRegrasRegulamento { margin-top: 12px; }
+#regulamentoCompeticao .reg-numeros { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+@media (max-width: 560px) {
+  #regulamentoCompeticao header, #regulamentoCompeticao .reg-conteudo { padding: 14px; }
+  #regulamentoCompeticao .reg-numeros { grid-template-columns: 1fr; gap: 4px; }
+  #regulamentoCompeticao .reg-acoes > *, #salvarRegrasRegulamento { width: 100%; }
+}
+.identificacao-copa{margin:8px 0 0;color:#1d4ed8;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#dadosCopaJogo:not([hidden]){display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:12px 0}
+#dadosCopaJogo label{display:grid;gap:6px;flex:1 1 165px;color:#334155;font-size:13px;font-weight:600}
+#dadosCopaJogo label:first-child{flex:2 1 250px}
+#dadosCopaJogo :is(input,select){width:100%;min-width:0;box-sizing:border-box;margin:0}
+#dadosCopaJogo [hidden],#modalSumula [hidden]{display:none!important}
+#modalSumula{padding:0;border:0;border-radius:16px;width:min(920px,95vw);max-height:92vh;overflow:auto;color:#0f172a;text-align:left;background:white;box-shadow:0 22px 72px #0f172a33}
+#modalSumula::backdrop{background:#0f172a80}
+#modalSumula header,.rodape-sumula{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff}
+#modalSumula header{position:sticky;top:0;z-index:1;padding:18px 24px;border-bottom:1px solid #e2e8f0}
+#modalSumula h2{font-size:20px;margin:3px 0}
+#modalSumula h3{font-size:16px;margin:14px 0 8px}
+#modalSumula small,#modalSumula a{color:#1d4ed8;font-weight:600}
+#conteudoSumula{padding:14px 24px 24px;font-size:14px;overflow-wrap:anywhere}
+#modalSumula :is(p,summary){color:#475569;line-height:1.5;margin:8px 0}
+#modalSumula summary{cursor:pointer;font-weight:600}
+#modalSumula fieldset{margin:0;padding:0;min-width:0;border:0}
+#modalSumula label{display:block;font-size:14px;font-weight:600;margin:14px 0 8px}
+#modalSumula button{background:#2563eb;color:white;cursor:pointer;padding:10px 14px;font-size:14px;font-weight:600;border-radius:9px;border:0;width:auto;margin:0}
+#modalSumula button:disabled{opacity:.55;cursor:not-allowed}
+#modalSumula .incluir-atleta{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0}
+#modalSumula .incluir-atleta label{flex:1 1 230px;margin:0;min-width:0}
+#modalSumula .incluir-atleta select{display:block;margin:6px 0 0}
+#modalSumula #linhasSumula td:first-child{white-space:normal;min-width:125px;font-weight:600}
+#modalSumula #linhasSumula select{width:66px}
+#modalSumula #linhasSumula button{background:#fff1f2;color:#b91c1c;padding:8px 10px}
+#modalSumula #erroLancamento{display:block;color:#b91c1c}
+#modalSumula .coluna-amarela::before,#modalSumula .coluna-vermelha::before{content:"";display:inline-block;width:9px;height:13px;margin-right:6px;border-radius:2px;background:#eab308;vertical-align:middle}
+#modalSumula .coluna-vermelha::before{background:#dc2626}
+#modalSumula #edicaoSumula .rolagem-sumula{max-height:42vh}
+#modalSumula #edicaoSumula th{position:sticky;top:0;z-index:1}
+@media(max-width:540px){
+  #modalSumula .incluir-atleta button{width:100%}
+  #modalSumula #edicaoSumula :is(table,tbody){display:block}
+  #modalSumula #edicaoSumula thead{display:none}
+  #modalSumula #linhasSumula tr{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #e2e8f0;border-radius:10px;padding:8px;margin-bottom:10px}
+  #modalSumula #linhasSumula td{border:0;padding:6px 2px}
+  #modalSumula #linhasSumula td:first-child{grid-column:1/3;align-self:center}
+  #modalSumula #linhasSumula td:last-child{grid-column:3;grid-row:1}
+  #modalSumula #linhasSumula td[data-campo]::before{display:block;content:attr(data-campo);font-size:12px;font-weight:600;color:#475569}
+}
+#modalSumula button.secundario{background:#eff6ff;color:#1d4ed8}
+#modalSumula :is(select,input){padding:9px;border:1px solid #cbd5e1;border-radius:7px;box-sizing:border-box;max-width:100%;width:100%;margin:5px 0;background:white;color:#0f172a}
+#modalSumula input[type=number]{width:65px;margin:0}
+#modalSumula input[type=checkbox]{width:18px;height:18px;accent-color:#2563eb;margin-right:10px;vertical-align:middle}
+#modalSumula .conferencia{padding:10px 14px;background:#f1f5f9;border-radius:10px}
+#modalSumula :is(.alerta,#rotuloSuspenso){color:#92400e;background:#fffbeb;padding:10px 14px;border-radius:10px}
+#modalSumula #erroSumula{color:#b91c1c}
+#modalSumula #avisoValidacao{border-left:4px solid #d97706;background:#fffbeb;padding:12px 14px;border-radius:8px;color:#78350f;line-height:1.55}
+#modalSumula #avisoValidacao strong{display:block;margin-bottom:4px}
+#modalSumula .rodape-sumula{margin-top:14px;flex-wrap:wrap}
+#modalSumula #revisarSumula{margin-left:auto}
+#modalSumula .titulo-etapa{scroll-margin-top:105px;outline:none}
+#modalSumula #resumoConferencia tr:last-child td{font-weight:700;background:#eff6ff}
+#modalSumula #resumoConferencia td:first-child{white-space:normal;min-width:110px}
+#modalSumula #confirmacaoSumula .conferencia{cursor:pointer;line-height:1.5}
+@media(max-width:540px){#modalSumula .rodape-sumula button{width:100%}}
+.rolagem-sumula{overflow:auto;margin:10px 0 15px}
+#modalSumula table{display:table;width:100%;border-collapse:collapse;font-size:13px}
+#modalSumula :is(td,th){padding:9px 6px;text-align:center;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+#modalSumula :is(td,th):first-child{text-align:left}
+#modalSumula th{background:#f1f5f9;color:#334155}
+#modalSumula .suspenso{color:#b91c1c;font-weight:700}
+@media(max-width:900px){#conteudoSumula,#modalSumula header{padding:12px}.rodape-sumula{flex-wrap:wrap}}
 </style>
 
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f172a">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 
 <body> 
+<dialog id="modalSumula" aria-labelledby="tituloSumula">
+  <header>
+    <div>
+      <small id="copaSumula"></small>
+      <h2 id="tituloSumula">Súmula do jogo</h2>
+    </div>
+    <button type="button" class="secundario" id="fecharSumula">Fechar</button>
+  </header>
+  <div id="conteudoSumula">
+    <div id="avisoSumula" role="status"></div>
+    <div id="boletimSumula"></div>
+    <form id="formSumula" hidden>
+      <fieldset id="dadosSumula">
+          <div id="edicaoSumula">
+            <h3 id="tituloEdicaoSumula" class="titulo-etapa" tabindex="-1">Lançar gols e cartões</h3>
+            <p>Adicione os atletas que marcaram gols ou receberam cartões. Os demais confirmados ficam com zero. Para alterar a lista de atletas, ajuste as presenças no jogo.</p>
+            <div class="incluir-atleta">
+              <label>Atleta
+                <select id="atletaSumula" aria-describedby="erroLancamento"></select>
+              </label>
+              <button type="button" id="adicionarAtletaSumula">Adicionar atleta</button>
+            </div>
+            <div class="rolagem-sumula" id="tabelaLancamentos" hidden>
+              <table aria-label="Gols e cartões por atleta">
+                <thead><tr>
+                  <th>Atleta</th><th>Gols</th>
+                  <th class="coluna-amarela">Amarelos</th><th class="coluna-vermelha">Vermelhos</th><th>Ação</th>
+                </tr></thead>
+                <tbody id="linhasSumula"></tbody>
+              </table>
+            </div>
+            <label class="conferencia" id="rotuloSemOcorrencias">
+              <input type="checkbox" id="semOcorrenciasSumula">A equipe não marcou gols nem recebeu cartões nesta partida.
+            </label>
+            <strong id="erroLancamento" role="alert"></strong>
+            <h3>Regulamento da competição</h3>
+            <p id="regrasSumula"></p>
+            <label id="rotuloZerar">Acúmulo de amarelos antes deste jogo
+              <select id="zerarSumula" required>
+                <option value="">Selecione conforme a fase</option>
+                <option value="manter">Manter o acúmulo</option>
+                <option value="zerar">Zerar antes desta partida</option>
+              </select>
+            </label>
+            <label id="rotuloSoma">Limite de amarelos e vermelho no mesmo jogo
+              <select id="somaSumula" required>
+                <option value="">Selecione a regra</option>
+                <option value="somar">Somar as suspensões</option>
+                <option value="maior">Aplicar apenas a maior suspensão</option>
+              </select>
+            </label>
+            <div class="rodape-sumula">
+              <button type="button" id="revisarSumula">Revisar lançamento</button>
+            </div>
+          </div>
+          <fieldset id="confirmacaoSumula" hidden disabled aria-labelledby="tituloConfirmacaoSumula">
+            <h3 id="tituloConfirmacaoSumula" class="titulo-etapa" tabindex="-1">Conferência final da súmula</h3>
+            <div id="avisoValidacao" role="note">
+              <strong>Validação manual obrigatória</strong>
+              Confira os atletas, os gols e os cartões com a súmula original. Os cartões lançados serão usados para calcular as suspensões desta competição.
+            </div>
+            <div id="resumoConferencia"></div>
+            <p id="criteriosConferencia"></p>
+            <label class="conferencia" id="rotuloSuspenso" hidden>
+              <input type="checkbox" id="cienteSuspenso">Conferi a participação de atleta suspenso. A suspensão permanecerá pendente.
+            </label>
+            <label class="conferencia">
+              <input required type="checkbox" id="conferiSumula" aria-describedby="avisoValidacao">Conferi os dados acima com a súmula original e confirmo o lançamento.
+            </label>
+            <strong role="alert" id="erroSumula"></strong>
+            <div class="rodape-sumula">
+              <button type="button" id="ajustarSumula" class="secundario">Voltar e ajustar</button>
+              <button type="submit" id="finalizarSumula">Confirmar e finalizar</button>
+            </div>
+          </fieldset>
+      </fieldset>
+    </form>
+  </div>
+</dialog>
+
 
 <div id="telaLogin" class="login-container">
 
@@ -212,9 +395,9 @@
 
     <h2>🔐 Login</h2>
 
-    <input type="text" id="login" name="login" placeholder="Usuário">
-    <input type="password" id="senha" name="senha" placeholder="Senha">
-    <div style="margin-top:10px;">
+    <input type="text" id="login" name="login" autocomplete="username" autocapitalize="none" placeholder="Usuário">
+    <input type="password" id="senha" name="senha" autocomplete="current-password" placeholder="Senha">
+    <div class="aceite-privacidade" style="margin-top:10px;">
   <input type="checkbox" id="aceiteLgpd">
   <label for="aceiteLgpd">
     Aceito os <a href="privacidade.html" target="_blank">termos de privacidade</a>
@@ -267,9 +450,24 @@
     <button id="menuCompeticao" onclick="mostrarSecao('competicao')">🏅 Competição</button>
 <button id="menuRanking" onclick="mostrarSecao('ranking')">🏆 Ranking</button>
 <button id="menuHistorico" onclick="mostrarSecao('historico')">📜 Histórico</button>
-<button onclick="logout()">🚪 Sair</button>
+<button id="menuSair" onclick="logout()">🚪 Sair</button>
 
 </div>
+
+<!-- A barra e o menu Mais usam os mesmos comandos da lateral. -->
+<nav id="navegacaoMobile" class="bottom-nav" aria-label="Navegação principal" hidden>
+  <button id="maisMobile" type="button" aria-haspopup="dialog" aria-controls="opcoesMobile" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    Mais
+  </button>
+</nav>
+<dialog id="opcoesMobile" aria-labelledby="tituloMaisMobile">
+  <header>
+    <h2 id="tituloMaisMobile">Mais opções</h2>
+    <button type="button" id="fecharMaisMobile" aria-label="Fechar menu" autofocus>×</button>
+  </header>
+  <div id="atalhosMobile"></div>
+</dialog>
 
 <!-- CONTEÚDO DO SISTEMA -->
 
@@ -713,8 +911,6 @@
 
 </table>
 
-<div id="listaJogadoresMobile" style="display:none"></div>
-
 </div>
 
 <h2 class="toggle-title" onclick="toggleSecao('inativos')">
@@ -741,8 +937,6 @@
   </thead>
   <tbody id="listaInativos"></tbody>
 </table>
-
-<div id="listaJogadoresInativosMobile" style="display:none"></div>
 
 </div>
 
@@ -817,7 +1011,7 @@
 <h2 id="tituloEntradas">Outras Entradas</h2>
 <div class="campos-movimento">
   <input type="text" id="descricaoReceita" placeholder="Descrição" aria-label="Descrição da entrada">
-  <input type="number" id="valorReceita" placeholder="Valor" aria-label="Valor da entrada em reais" step="0.01">
+  <input type="number" inputmode="decimal" id="valorReceita" placeholder="Valor" aria-label="Valor da entrada em reais" step="0.01">
   <button id="btnEntrada" onclick="registrarReceita()">Adicionar Entrada</button>
 </div>
 
@@ -827,7 +1021,7 @@
 <h2 id="tituloSaidas">💸 Controle de Despesas</h2>
 <div class="campos-movimento">
   <input type="text" id="descricaoDespesa" placeholder="Descrição da despesa" aria-label="Descrição da saída">
-  <input type="number" id="valorDespesa" placeholder="Valor" aria-label="Valor da saída em reais" step="0.01">
+  <input type="number" inputmode="decimal" id="valorDespesa" placeholder="Valor" aria-label="Valor da saída em reais" step="0.01">
   <button id="btnSaida" onclick="registrarDespesa()">Registrar Despesa</button>
 </div>
 
@@ -877,9 +1071,9 @@
   style="display:none"
 >
 
-  <input type="date" id="dataJogo">
+  <input type="date" aria-label="Data do jogo" id="dataJogo">
 
-  <input type="time" id="horaJogo">
+  <input type="time" aria-label="Horário do jogo" id="horaJogo">
 
   <input
     type="text"
@@ -887,6 +1081,19 @@
     placeholder="Local do jogo"
   >
 
+<div id="dadosCopaJogo" hidden>
+  <label>Competição
+    <select id="competicaoJogo" onchange="sumulas.selecionar()">
+      <option value="">Sem competição</option>
+    </select>
+  </label>
+  <label hidden>Rodada ou fase
+    <input id="rodadaJogo" maxlength="60" placeholder="Ex. 3ª rodada">
+  </label>
+  <label hidden>Adversário
+    <input id="adversarioJogo" maxlength="120" placeholder="Nome da equipe adversária">
+  </label>
+</div>
   <select id="tipoJogo">
     <option value="rachao">Rachão</option>
     <option value="desafio">Desafio</option>
@@ -985,12 +1192,83 @@
       <strong id="nomeExclusaoCompeticao"></strong>
       <small id="dadosExclusaoCompeticao"></small>
     </div>
-    <p id="efeitoExclusaoCompeticao">As inscrições nesta competição serão removidas. Os atletas continuarão na equipe e nas demais competições.</p>
+    <p id="efeitoExclusaoCompeticao">O regulamento e as inscrições desta competição serão removidos. Os atletas continuarão na equipe e nas demais competições.</p>
     <span id="avisoExclusaoCompeticao">Esta ação não pode ser desfeita.</span>
     <p id="erroExclusaoCompeticao" role="alert"></p>
     <div class="modal-confirmacao-acoes">
       <button type="button" id="cancelarExclusaoCompeticao" class="btn-cancelar-confirmacao" autofocus>Cancelar</button>
       <button type="button" id="confirmarExclusaoCompeticao" class="btn-excluir-confirmacao">Excluir competição</button>
+    </div>
+  </dialog>
+
+  <dialog id="regulamentoCompeticao" aria-labelledby="tituloRegulamento" aria-describedby="edicaoRegulamento">
+    <header>
+      <div>
+        <h2 id="tituloRegulamento">Regulamento</h2>
+        <p id="edicaoRegulamento"></p>
+      </div>
+      <button type="button" class="reg-secundario" id="fecharRegulamento">Fechar</button>
+    </header>
+    <div class="reg-conteudo">
+      <p role="status" id="statusRegulamento"></p>
+      <p role="alert" id="erroRegulamento"></p>
+      <section id="documentoRegulamento" hidden>
+        <div id="arquivoAtualRegulamento" hidden>
+          <strong id="nomeArquivoRegulamento"></strong>
+          <p id="detalhesRegulamento"></p>
+          <div class="reg-acoes">
+            <a id="verRegulamento" target="_blank" rel="noopener noreferrer" hidden>Abrir PDF</a>
+            <button type="button" class="reg-secundario" id="lerRegulamento">Ler regulamento</button>
+            <button type="button" class="reg-secundario" id="trocarRegulamento">Substituir PDF</button>
+          </div>
+        </div>
+        <div id="envioRegulamento">
+          <label for="pdfRegulamento">Selecione o regulamento em PDF</label>
+          <p>Até 8 MB. A leitura automática funciona com texto selecionável em até 120 páginas.</p>
+          <p id="avisoTrocaRegulamento" hidden>O novo PDF substituirá o atual e apagará a revisão anterior. Confira o arquivo antes de substituir.</p>
+          <input type="file" id="pdfRegulamento" accept="application/pdf,.pdf">
+          <div class="reg-acoes">
+            <button type="button" id="enviarRegulamento" disabled>Anexar e ler PDF</button>
+            <button type="button" class="reg-secundario" id="cancelarTrocaRegulamento" hidden>Cancelar</button>
+          </div>
+        </div>
+      </section>
+      <form id="regrasRegulamento" hidden>
+        <h3>Regras de suspensão</h3>
+        <p id="revisaoRegulamento"></p>
+        <details id="fontesRegulamento" hidden>
+          <summary>Conferir trechos do PDF</summary>
+          <div id="trechosRegulamento"></div>
+        </details>
+        <fieldset id="camposRegulamento">
+          <legend>Cartões e partidas de suspensão</legend>
+          <div class="reg-numeros">
+            <label>Limite de amarelos<input id="regLimite" type="number" min="0" max="99" required></label>
+            <label>Jogos por acúmulo<input id="regAcumulo" type="number" min="0" max="99" required></label>
+            <label>Jogos por vermelho<input id="regVermelho" type="number" min="0" max="99" required></label>
+          </div>
+          <p>Use 0 somente se não houver punição automática.</p>
+          <label>Limite de amarelos e vermelho no mesmo jogo
+            <select id="regJuntos" required>
+              <option value="revisar">Conferir caso a caso</option>
+              <option value="somar">Somar as suspensões</option>
+              <option value="maior">Aplicar apenas a maior suspensão</option>
+            </select>
+          </label>
+          <label>Quando zerar os amarelos?
+            <select id="regZerar" required>
+              <option value="revisar">A confirmar com a organização</option>
+              <option value="sem_reset">Manter durante toda a competição</option>
+              <option value="fase">Na fase indicada nas observações</option>
+            </select>
+          </label>
+          <label>Observações e exceções
+            <textarea id="regNotas" rows="3" maxlength="2000" placeholder="Fase, punições adicionais e decisões da organização"></textarea>
+          </label>
+          <p id="erroRegrasRegulamento" role="alert"></p>
+          <button type="submit" id="salvarRegrasRegulamento">Salvar revisão</button>
+        </fieldset>
+      </form>
     </div>
   </dialog>
 </div>
@@ -1655,14 +1933,345 @@ const abaCompeticao = (() => {
     }
   }
 
+  // Gera sugestões somente para padrões reconhecidos. Não aplica punições.
+  function interpretarRegulamento(paginas){
+    const normalizar = texto => texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[\u00aa\u00ba°]/g, "").replace(/\s+/g, " ").trim()
+    const trechos = []
+    const textos = paginas.map((pagina, indice) => {
+      const original = pagina.replace(/\s+/g, " ").trim()
+      const texto = normalizar(original)
+      const tema = /cart(?:ao|oes)|amarel[oa]s?|vermelh[oa]s?|suspensao automatica|suspens[oa]s? preventivamente|expuls[oa]s? (?:pelo|pela)/g
+      let fim = 0
+      for(const marca of texto.matchAll(tema)){
+        if(marca.index < fim - 60 || trechos.length >= 24) continue
+        const inicio = Math.max(0, marca.index - 110)
+        fim = marca.index + 320
+        trechos.push("Pág. " + (indice + 1) + " · " + (inicio ? "…" : "") +
+          original.slice(inicio, fim) + (fim < original.length ? "…" : ""))
+      }
+      return texto
+    })
+    const texto = textos.join(" ")
+    const regras = { limiteAmarelos: "", jogosAmarelo: "", jogosVermelho: "", simultaneos: "revisar", zerar: "revisar" }
+    const limites = new Set()
+    const padrao = /\b(?:tres|dois|quatro|cinco|terceiro|segundo|quarto|quinto|0?[1-9])(?:\s*\(\s*(?:0?[1-9]|dois|tres|quatro|cinco)\s*\))?\s+(?:cartao|cartoes)(?: de cor)? amarel[oa]s?\b/g
+    const palavras = { um:1, uma:1, dois:2, duas:2, segundo:2, tres:3, terceiro:3, quatro:4, quarto:4, cinco:5, quinto:5 }
+    for(const marca of texto.matchAll(padrao)){
+      const antes = texto.slice(Math.max(0, marca.index-200), marca.index)
+      const depois = texto.slice(marca.index+marca[0].length, marca.index+marca[0].length+140)
+      if(!/suspensao|suspenso|suspensa|suspender|advertencia|acumulo|punicao/.test(antes+" "+depois)) continue
+      if(/mesm[ao] (?:jogo|partida)[^.;]{0,55}$/.test(antes) || /zerados?[^.;]{0,90}$/.test(antes)) continue
+      const n = marca[0].split(/\s/)[0]
+      limites.add(palavras[n] || Number(n))
+    }
+    if(limites.size === 1) regras.limiteAmarelos = [...limites][0]
+    const penas = { amarelo:new Set(), vermelho:new Set() }
+    for(const bloco of texto.split(/\.\s+|\bart(?:igo)?\.?\s*\d+|paragrafo unico/)){
+      if(!/suspens(?:ao|o|a)/.test(bloco) || /mesm[oa] (?:jogo|partida)|nao (?:gera|havera|sera)|preventiv/.test(bloco)) continue
+      const prazo = bloco.match(/suspens(?:ao|o|a) (?:automatica )?(?:de|por) (?:0?)(\d{1,2}|um|uma|dois|duas|tres|quatro|cinco)(?: \(\w+\))? (?:partida|jogo)/)?.[1]
+      const jogos = /(?:partida|jogo) (?:imediatamente )?(?:seguinte|subsequente)|proxim[ao] (?:partida|jogo)/.test(bloco)
+        ? 1 : palavras[prazo] || Number(prazo)
+      if(!jogos || /(?:jogos?|partidas?) (?:adicionais|a mais)/.test(bloco)) continue
+      if(/amarel[oa]/.test(bloco) && regras.limiteAmarelos) penas.amarelo.add(jogos)
+      if(/vermelh[oa]/.test(bloco)) penas.vermelho.add(jogos)
+    }
+    if(penas.amarelo.size === 1) regras.jogosAmarelo = [...penas.amarelo][0]
+    if(penas.vermelho.size === 1) regras.jogosVermelho = [...penas.vermelho][0]
+    if(/mesm[oa] (?:partida|jogo)[^.]{0,90}amarelo[^.]{0,60}vermelho[^.]{0,70}(?:duas|2) (?:\(2\) )?partidas/.test(texto)
+       && regras.jogosAmarelo === 1 && regras.jogosVermelho === 1) regras.simultaneos = "somar"
+    return { regras, trechos, temTexto: texto.trim().length > 0 }
+  }
+
+  async function extrairPaginasRegulamento(pdf, sessao){
+    const base = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/"
+    const leitor = await import(base + "pdf.min.mjs")
+    leitor.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs"
+    if(sessao !== regulamento) return []
+    const tarefa = leitor.getDocument({ data: await pdf.arrayBuffer(), isEvalSupported: false })
+    sessao.tarefa = tarefa
+    try {
+      const doc = await tarefa.promise
+      if(doc.numPages > 120) throw new Error("limite")
+      const paginas = []
+      for(let n = 1; n <= doc.numPages && sessao === regulamento; n++){
+        statusReg.textContent = "Lendo página " + n + " de " + doc.numPages + "…"
+        const pagina = await doc.getPage(n)
+        const conteudo = await pagina.getTextContent()
+        paginas.push(conteudo.items.map(item => item.str || "").join(" "))
+        pagina.cleanup()
+      }
+      return paginas
+    } finally {
+      if(sessao.tarefa === tarefa){
+        sessao.tarefa = null
+        await tarefa.destroy()
+      }
+    }
+  }
+
+  const janelaReg = campo("regulamentoCompeticao")
+  const statusReg = campo("statusRegulamento")
+  const erroReg = campo("erroRegulamento")
+  const formReg = campo("regrasRegulamento")
+  const arquivoReg = campo("pdfRegulamento")
+  const enviarReg = campo("enviarRegulamento")
+  const lerReg = campo("lerRegulamento")
+  const trocarReg = campo("trocarRegulamento")
+  const linkReg = campo("verRegulamento")
+  const fecharReg = campo("fecharRegulamento")
+  const entradasReg = {
+    limiteAmarelos: campo("regLimite"), jogosAmarelo: campo("regAcumulo"),
+    jogosVermelho: campo("regVermelho"), simultaneos: campo("regJuntos"),
+    zerar: campo("regZerar"), observacoes: campo("regNotas")
+  }
+  let regulamento = null
+
+  function regAtual(s){
+    return !!s && s === regulamento && permitida(s.equipe)
+  }
+
+  function liberarPdfReg(){
+    if(regulamento?.link) URL.revokeObjectURL(regulamento.link)
+    linkReg.hidden = true
+    linkReg.removeAttribute("href")
+  }
+
+  function fecharRegulamento(){
+    if(!regulamento) return
+    liberarPdfReg()
+    regulamento.tarefa?.destroy().catch(() => {})
+    regulamento = null
+    if(janelaReg.open) janelaReg.close()
+    arquivoReg.value = ""
+    campo("trechosRegulamento").textContent = ""
+    campo("nomeArquivoRegulamento").textContent = ""
+    campo("edicaoRegulamento").textContent = ""
+    for(const entrada of Object.values(entradasReg)) entrada.value = ""
+  }
+
+  fecharReg.onclick = fecharRegulamento
+  janelaReg.oncancel = evento => {
+    evento.preventDefault()
+    if(!fecharReg.disabled) fecharRegulamento()
+  }
+
+  function ocuparReg(s, mensagem = "", gravando = false){
+    if(!regAtual(s)) return
+    s.ocupado = !!mensagem
+    statusReg.textContent = mensagem
+    fecharReg.disabled = gravando
+    lerReg.disabled = trocarReg.disabled = arquivoReg.disabled = s.ocupado
+    campo("cancelarTrocaRegulamento").disabled = s.ocupado
+    campo("camposRegulamento").disabled = s.ocupado
+    enviarReg.disabled = s.ocupado || !arquivoReg.files?.length
+  }
+
+  function modoEnvioReg(enviar){
+    const existe = !!regulamento.meta
+    arquivoReg.value = ""
+    enviarReg.disabled = true
+    erroReg.textContent = ""
+    campo("erroRegrasRegulamento").textContent = ""
+    campo("arquivoAtualRegulamento").hidden = enviar
+    campo("envioRegulamento").hidden = !enviar
+    campo("cancelarTrocaRegulamento").hidden = campo("avisoTrocaRegulamento").hidden = !existe
+    enviarReg.textContent = existe ? "Substituir e ler PDF" : "Anexar e ler PDF"
+    formReg.hidden = enviar
+  }
+
+  trocarReg.onclick = () => modoEnvioReg(true)
+  campo("cancelarTrocaRegulamento").onclick = () => modoEnvioReg(false)
+  arquivoReg.onchange = () => {
+    const pdf = arquivoReg.files[0]
+    erroReg.textContent = ""
+    if(pdf && (!/\.pdf$/i.test(pdf.name) || (pdf.type && pdf.type !== "application/pdf") || !pdf.size || pdf.size > 8388608)){
+      erroReg.textContent = "Selecione um PDF válido de até 8 MB."
+      arquivoReg.value = ""
+    }
+    enviarReg.disabled = !arquivoReg.files.length
+  }
+
+  function mostrarReg(s, meta){
+    s.meta = meta
+    campo("documentoRegulamento").hidden = false
+    modoEnvioReg(!meta)
+    campo("fontesRegulamento").hidden = true
+    campo("fontesRegulamento").open = false
+    campo("trechosRegulamento").textContent = ""
+    if(!meta) return
+    campo("nomeArquivoRegulamento").textContent = meta.nome
+    campo("detalhesRegulamento").textContent = Math.ceil(meta.tamanho / 1024) + " KB · Enviado em " +
+      new Date(meta.atualizado_em).toLocaleDateString("pt-BR")
+    for(const [chave, entrada] of Object.entries(entradasReg)){
+      entrada.value = meta.regras?.[chave] ?? (["zerar","simultaneos"].includes(chave) ? "revisar" : "")
+    }
+    situacaoRegrasReg(meta)
+  }
+
+  function situacaoRegrasReg(meta){
+    const pendente = meta.regras?.zerar === "revisar" || meta.regras?.simultaneos === "revisar"
+    campo("revisaoRegulamento").textContent = meta.regras ?
+      "Revisão salva em " + new Date(meta.confirmado_em).toLocaleDateString("pt-BR") +
+        (pendente ? " · Há regras pendentes de confirmação." : ".") :
+      "Confira as sugestões no documento antes de salvar. Nenhuma suspensão será aplicada nesta etapa."
+  }
+
+  function vincularPdfReg(s, pdf){
+    liberarPdfReg()
+    s.pdf = pdf
+    s.link = URL.createObjectURL(pdf)
+    linkReg.href = s.link
+    linkReg.hidden = false
+  }
+
+  async function buscarPdfReg(s){
+    const resposta = await fetch(API + s.url + "/pdf?versao=" + s.meta.versao, {
+      headers: { Authorization: "Bearer " + localStorage.getItem("token") },
+      cache: "no-store"
+    })
+    if(!resposta.ok){
+      const dados = await resposta.json().catch(() => ({}))
+      throw new Error(dados.erro || "Não foi possível abrir o PDF. Tente novamente.")
+    }
+    const arquivo = await resposta.blob()
+    if(regAtual(s)) vincularPdfReg(s, arquivo)
+  }
+
+  async function abrirRegulamento(dados){
+    if(!permitida() || !dados.id || regulamento || campo("camposCompeticao").disabled) return
+    const s = regulamento = { equipe, url: "/competicoes/" + equipe.id + "/" + dados.id + "/regulamento" }
+    campo("edicaoRegulamento").textContent = [dados.nome, dados.temporada, dados.organizador].filter(Boolean).join(" · ")
+    campo("documentoRegulamento").hidden = formReg.hidden = true
+    erroReg.textContent = ""
+    ocuparReg(s, "Carregando regulamento…")
+    janelaReg.showModal()
+    try {
+      const dados = await apiGet(s.url)
+      if(!regAtual(s)) return
+      mostrarReg(s, dados.regulamento)
+      if(s.meta){
+        await buscarPdfReg(s)
+        if(regAtual(s) && !s.meta.regras){
+          campo("revisaoRegulamento").textContent = "Clique em Ler regulamento para buscar sugestões ou preencha os campos manualmente."
+        }
+      }
+    } catch(e){
+      if(regAtual(s)) erroReg.textContent = e?.erro || e?.message || "Não foi possível carregar o regulamento."
+    } finally {
+      ocuparReg(s)
+    }
+  }
+
+  enviarReg.onclick = async () => {
+    const s = regulamento
+    const pdf = arquivoReg.files[0]
+    if(!regAtual(s) || s.ocupado || !pdf || enviarReg.disabled) return
+    erroReg.textContent = ""
+    ocuparReg(s, "Salvando o PDF…", true)
+    try {
+      const url = s.url + "?versao=" + (s.meta?.versao || 0) + "&nome=" + encodeURIComponent(pdf.name)
+      const arquivo = pdf.type ? pdf : pdf.slice(0, pdf.size, "application/pdf")
+      const meta = await apiPutArquivo(url, arquivo)
+      if(!regAtual(s)) return
+      mostrarReg(s, meta)
+      vincularPdfReg(s, arquivo)
+      mostrarToast("Regulamento anexado.", "success")
+    } catch(e){
+      if(regAtual(s)) erroReg.textContent = e?.erro || (e?.message?.includes("foto") ? "" : e?.message) || "Não foi possível enviar o PDF."
+      ocuparReg(s)
+      return
+    }
+    await lerDocumentoReg(s)
+  }
+
+  async function lerDocumentoReg(s){
+    ocuparReg(s, "Lendo regulamento…")
+    erroReg.textContent = ""
+    try {
+      if(!s.pdf) await buscarPdfReg(s)
+      if(!regAtual(s)) return
+      const paginas = await extrairPaginasRegulamento(s.pdf, s)
+      if(!regAtual(s)) return
+      const leitura = interpretarRegulamento(paginas)
+      const trechos = campo("trechosRegulamento")
+      trechos.textContent = ""
+      for(const texto of leitura.trechos){
+        const p = document.createElement("p")
+        p.textContent = texto
+        trechos.appendChild(p)
+      }
+      campo("fontesRegulamento").hidden = !leitura.trechos.length
+      if(!s.meta.regras){
+        situacaoRegrasReg(s.meta)
+        for(const [chave, valor] of Object.entries(leitura.regras)){
+          const entrada = entradasReg[chave]
+          if(entrada.value === "" || entrada.value === "revisar") entrada.value = valor
+        }
+        if([entradasReg.limiteAmarelos, entradasReg.jogosAmarelo, entradasReg.jogosVermelho].some(c => !c.value)){
+          campo("revisaoRegulamento").textContent = "Leitura parcial. Confira o documento e complete os campos em branco antes de salvar."
+        }
+      }
+      if(!leitura.temTexto) erroReg.textContent = "PDF sem texto legível. Confira o arquivo e preencha as regras manualmente."
+      else if(!leitura.trechos.length) erroReg.textContent = "Não localizei trechos sobre cartões. Confira o PDF e preencha os campos."
+      else if(s.meta.regras) campo("fontesRegulamento").open = true
+    } catch(e){
+      if(regAtual(s)) erroReg.textContent = s.pdf ?
+        "PDF salvo. A leitura automática não foi possível. Abra o documento e preencha as regras manualmente ou tente ler de novo." :
+        (e?.message || "Não foi possível abrir o arquivo.")
+    } finally {
+      ocuparReg(s)
+    }
+  }
+
+  lerReg.onclick = () => {
+    if(regAtual(regulamento) && !regulamento.ocupado) return lerDocumentoReg(regulamento)
+  }
+
+  formReg.onsubmit = async evento => {
+    evento.preventDefault()
+    const s = regulamento
+    if(!regAtual(s) || s.ocupado || !s.meta || formReg.hidden) return
+    const erro = campo("erroRegrasRegulamento")
+    const regras = {}
+    for(const [chave, entrada] of Object.entries(entradasReg)){
+      regras[chave] = entrada.type === "number" ? entrada.valueAsNumber : entrada.value.trim()
+    }
+    if((regras.limiteAmarelos === 0) !== (regras.jogosAmarelo === 0)){
+      erro.textContent = "Se não houver punição por acúmulo, coloque 0 nos dois campos de amarelos."
+      return
+    }
+    if(regras.zerar === "fase" && !regras.observacoes){
+      erro.textContent = "Indique nas observações em qual fase os amarelos serão zerados."
+      entradasReg.observacoes.focus()
+      return
+    }
+    erro.textContent = ""
+    ocuparReg(s, "Salvando revisão…", true)
+    try {
+      const meta = await apiPut(s.url + "/regras", { versao: s.meta.versao, regras })
+      if(!regAtual(s)) return
+      s.meta = meta
+      situacaoRegrasReg(meta)
+      mostrarToast("Revisão salva.", "success")
+      janelaReg.querySelector(".reg-conteudo").scrollTop = 0
+    } catch(e){
+      if(regAtual(s)) erro.textContent = e?.erro || e?.message || "Não foi possível salvar a revisão."
+    } finally {
+      ocuparReg(s)
+    }
+  }
+
   function configurar(modo, cadastro){
     fecharElenco()
     fecharExclusao()
+    fecharRegulamento()
     const turma = selecionada()
     const id = Number(cadastro?.id)
     const liberar = modo === "equipe_amadora" && turma?.perfil === "ADMIN" &&
       Number.isSafeInteger(id) && id > 0 && id === Number(turma.turma_id)
     equipe = liberar ? { id, consulta: 0 } : null
+    sumulas.reiniciar()
     document.body.dataset.competicao = liberar ? "admin" : ""
     campo("equipeCompeticao").textContent = liberar ? cadastro.nome : ""
     secao.classList.remove("ativa")
@@ -1707,6 +2316,8 @@ const abaCompeticao = (() => {
       acoes.appendChild(acao)
     }
     botao(total ? "Editar elenco" : "Vincular atletas", "editar-elenco", abrirElenco)
+    botao("Regulamento", "abrir-regulamento", abrirRegulamento)
+    botao("Súmulas e suspensões", "abrir-regulamento", dados => sumulas.abrir(dados))
     botao("Editar competição", "editar-competicao", editarCompeticao)
     botao("Excluir competição", "excluir-competicao", excluirCompeticao)
     item.appendChild(acoes)
@@ -1959,6 +2570,109 @@ function carregarNomeTurma(){
   })
 }
 
+// Uma única rota por seção. O perfil e o cadastro determinam os atalhos.
+const navegacaoMobile = (() => {
+  const porId = id => document.getElementById(id)
+  const barra = porId("navegacaoMobile")
+  const mais = porId("maisMobile")
+  const opcoes = porId("opcoesMobile")
+  const extras = porId("atalhosMobile")
+  const tela = window.matchMedia("(max-width: 768px)")
+  const itens = {
+    painel: ["menuPainel", "Painel", "M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"],
+    jogadores: ["menuJogadores", "Elenco", "M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7.5M21 21v-2a6 6 0 0 0-4-5.7"],
+    jogos: ["menuJogos", "Jogos", "M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"],
+    competicao: ["menuCompeticao", "Competição", "M6 3h12v6a6 6 0 0 1-12 0zM6 5H2a7 7 0 0 0 5 7M18 5h4a7 7 0 0 1-5 7M12 15v6M7 21h10"],
+    financeiro: ["menuFinanceiro", "Financeiro", "M4 5h15V2L4 5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h17V6H4M21 11h-6v5h6M17.5 13.5h.1"],
+    relatorios: ["menuRelatorios", "Relatórios", "M5 3h10l4 4v14H5zM9 16v-3m3 3V9m3 7v-5"],
+    ranking: ["menuRanking", "Ranking", "M3 21V10h6v11M9 21V4h6v17m0 0v-7h6v7H3"],
+    historico: ["menuHistorico", "Histórico", "M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"],
+    configuracoes: ["btnConfiguracoes", "Configurações", "M3 7h5m4 0h9M3 17h9m4 0h5M8 5h4v4H8zM12 15h4v4h-4z"],
+    sair: ["menuSair", "Sair", "M10 3H4v18h6M10 12h11m-5-5 5 5-5 5"]
+  }
+  let botoes = []
+  let atual = ""
+
+  function fechar(){
+    if(opcoes.open) opcoes.close()
+    mais.setAttribute("aria-expanded", "false")
+  }
+  mais.onclick = () => {
+    opcoes.showModal()
+    mais.setAttribute("aria-expanded", "true")
+  }
+  porId("fecharMaisMobile").onclick = fechar
+  opcoes.onclose = () => mais.setAttribute("aria-expanded", "false")
+  opcoes.onclick = e => {
+    if(e.target !== opcoes) return
+    const r = opcoes.getBoundingClientRect()
+    if(e.clientY < r.top || e.clientX < r.left || e.clientX > r.right) fechar()
+  }
+
+  function configurar(perfil){
+    fechar()
+    barra.hidden = true
+    document.body.dataset.perfilMenu = perfil || ""
+    botoes.forEach(botao => botao.remove())
+    botoes = []
+    atual = ""
+    mais.classList.remove("selecionado")
+    if(!perfil) return
+
+    const jogador = perfil === "JOGADOR"
+    const modo = document.body.dataset.tipoGestao
+    const competicao = document.body.dataset.competicao === "admin"
+    const principais = jogador
+      ? ["jogadores", "jogos", "ranking", "historico", "sair"]
+      : ["painel", "jogadores", "jogos", competicao ? "competicao" : "financeiro"]
+
+    for(const [secao, [id, nome, desenho]] of Object.entries(itens)){
+      const origem = porId(id)
+      const principal = principais.includes(secao)
+      if(!origem || origem.hidden || origem.style.display === "none") continue
+      if(jogador && !principal) continue
+      if(secao === "competicao" && !competicao) continue
+      if(!modo && ["painel","financeiro","relatorios"].includes(secao)) continue
+      const botao = document.createElement("button")
+      botao.type = "button"
+      botao.id = id + "Mobile"
+      botao.dataset.secao = secao
+      botao.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg>${nome}`
+      botao.onclick = () => {
+        fechar()
+        if(!origem.hidden && origem.style.display !== "none") origem.click()
+      }
+      if(principal) barra.insertBefore(botao, mais)
+      else extras.appendChild(botao)
+      botoes.push(botao)
+    }
+    mais.hidden = jogador
+    barra.hidden = false
+  }
+
+  function selecionar(id){
+    let noMenu = false
+    for(const botao of botoes){
+      if(botao.dataset.secao === id){
+        botao.setAttribute("aria-current", "page")
+        noMenu = botao.parentElement === extras
+      }else botao.removeAttribute("aria-current")
+    }
+    mais.classList.toggle("selecionado", noMenu)
+    if(tela.matches && id !== atual){
+      document.documentElement.scrollTop = 0
+      porId("sistema").querySelector(".content").scrollTop = 0
+    }
+    atual = id
+  }
+
+  tela.addEventListener("change", () => {
+    fechar()
+    if(document.body.dataset.tipoGestao === "mensalistas") renderPagamentos()
+  })
+  return { configurar, selecionar }
+})()
+
 function configurarModoGestao(turma){
   const tipo = turma?.tipo_gestao
   const modo = tipo === "mensalistas" || tipo === "equipe_amadora" ? tipo : ""
@@ -1966,6 +2680,7 @@ function configurarModoGestao(turma){
   configurarFinanceiro(modo)
   abaCompeticao.configurar(modo, turma)
   if(!modo){
+    navegacaoMobile.configurar(null)
     limparRelatorios()
     fecharModalAvaliacao()
   }
@@ -2006,6 +2721,7 @@ if(turmaSelecionada.perfil === "JOGADOR"){
   document.getElementById("menuHistorico").style.display = ""
 
   document.getElementById("cadastroJogador").style.display = "none"
+    navegacaoMobile.configurar("JOGADOR")
 
   
 await carregarJogadores()
@@ -2061,6 +2777,7 @@ return
 
   // Ative o painel só depois dos carregamentos que também chamam atualizarPainel().
   const modo = configurarModoGestao(cadastro)
+  navegacaoMobile.configurar(turmaSelecionada.perfil)
   if(!modo){
     mostrarToast("Confira o tipo de gestão no cadastro da turma.", "error")
     mostrarSecao("jogadores")
@@ -3594,12 +4311,14 @@ async function mostrarSecao(id){
 
   el.classList.add("ativa")
   el.style.display = "block"
+  navegacaoMobile.selecionar(id)
 
   if(id === "financeiro"){
     await atualizarFinanceiro()
   }
 
   if(id === "jogos"){
+  sumulas.carregar()
     await carregarJogosAgendados()
   }
 
@@ -3720,10 +4439,6 @@ function pode(m, a){
 
 document.addEventListener("DOMContentLoaded", async function(){
 
-  if(window.innerWidth <= 768){  
-    document.body.classList.add("modo-mobile")  
-  }
-
   let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
 
   if(!usuario){
@@ -3819,19 +4534,6 @@ if ("serviceWorker" in navigator) {
     .catch(err => console.error("❌ Erro SW:", err))
 }
 </script>
-
-<div class="bottom-nav">
-
-  <button id="menuPainelMobile" onclick="mostrarSecao('painel')">🏠</button>
-  <button onclick="mostrarSecao('jogadores')">👥</button>
-  <button id="menuFinanceiroMobile" aria-label="Financeiro" onclick="mostrarSecao('financeiro')">💰</button>
-  <button onclick="mostrarSecao('jogos')">⚽</button>
-  <button id="menuCompeticaoMobile" aria-label="Competição" title="Competição" onclick="mostrarSecao('competicao')">🏅</button>
-  <button onclick="mostrarSecao('ranking')">🏆</button>
-  <button onclick="mostrarSecao('historico')">📜</button>
-  <button onclick="logout()">🚪</button>
-
-</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     

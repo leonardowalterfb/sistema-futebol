@@ -3,6 +3,403 @@ let jogosAgendados = []
 let ranking = {}
 let mostrarTodosRanking = false
 
+const sumulas = (() => {
+  const el = id => document.getElementById(id)
+  const turma = () => Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)
+  const nomeCopa = c => [c.nome,c.temporada,c.organizador].filter(Boolean).join(" · ")
+  const tituloJogo = j => [j.rodada,"x "+j.adversario].join(" · ")
+  const criar = (tag, texto, classe) => {
+    const no = document.createElement(tag)
+    no.textContent = texto
+    if(classe) no.className = classe
+    return no
+  }
+  const rota = (tid,id) => "/competicoes/"+tid+"/"+id+"/sumulas"
+  let versao = 0
+  let sessao = null
+  const atual = s => s===sessao && s.turma===turma() && abaCompeticao.permitida()
+  function limparCadastro(){
+    versao++
+    el("dadosCopaJogo").hidden = true
+    el("competicaoJogo").value = ""
+    selecionar()
+  }
+  function selecionar(){
+    const ativo = !el("dadosCopaJogo").hidden && !!el("competicaoJogo").value
+    el("tipoJogo").disabled = ativo
+    if(ativo) el("tipoJogo").value="desafio"
+    for(const id of ["rodadaJogo","adversarioJogo"]){
+      el(id).parentElement.hidden = !ativo
+      if(!ativo) el(id).value=""
+    }
+  }
+  async function carregar(){
+    limparCadastro()
+    if(!abaCompeticao.permitida()) return
+    const tid=turma(), v=versao
+    const campo=el("competicaoJogo")
+    campo.replaceChildren(criar("option","Sem competição"))
+    campo.firstChild.value=""
+    el("dadosCopaJogo").hidden=false
+    campo.disabled=true
+    try {
+      const copas=await apiGet("/competicoes/"+tid)
+      if(v!==versao || tid!==turma() || !abaCompeticao.permitida()) return
+      for(const c of copas){
+        const opcao=criar("option",nomeCopa(c)+(c.total_atletas ? "" : " (sem atletas)"))
+        opcao.value=String(c.id)
+        opcao.disabled=!c.total_atletas
+        campo.appendChild(opcao)
+      }
+      campo.disabled=false
+    } catch(e){
+      if(v===versao) mostrarToast("Não foi possível listar as competições. Reabra o cadastro para tentar novamente.","error")
+    }
+  }
+  function vinculo(){
+    if(!abaCompeticao.permitida() || el("dadosCopaJogo").hidden || !el("competicaoJogo").value) return {}
+    const rodada=el("rodadaJogo").value.trim(), adversario=el("adversarioJogo").value.trim()
+    if(!rodada || !adversario){
+      mostrarToast("Informe a rodada e o adversário da competição.","error")
+      return null
+    }
+    return {competicao_id:Number(el("competicaoJogo").value),rodada,adversario}
+  }
+  function identificar(card,c){
+    if(c) card.appendChild(criar("p",nomeCopa(c)+" · "+tituloJogo(c),"identificacao-copa"))
+  }
+  function fechar(){
+    if(!sessao) return
+    sessao=null
+    el("modalSumula").close()
+    for(const id of ["boletimSumula","linhasSumula","atletaSumula","erroLancamento","erroSumula","avisoSumula"]){
+      el(id).textContent=""
+    }
+    el("formSumula").reset()
+    el("resumoConferencia").textContent=""
+    el("criteriosConferencia").textContent=""
+    el("formSumula").hidden=true
+  }
+  function reiniciar(){
+    fechar()
+    limparCadastro()
+  }
+  function tabela(pai,titulos,linhas){
+    const wrap=criar("div","","rolagem-sumula")
+    const t=criar("table",""), cab=criar("tr","")
+    for(const titulo of titulos) cab.appendChild(criar("th",titulo))
+    t.appendChild(cab)
+    for(const linha of linhas){
+      const tr=criar("tr","")
+      linha.forEach((valor, coluna) => {
+        const td = criar("td", valor)
+        td.setAttribute("data-campo", titulos[coluna])
+        tr.appendChild(td)
+      })
+      t.appendChild(tr)
+    }
+    wrap.appendChild(t)
+    pai.appendChild(wrap)
+  }
+  async function baixar(s,jogo,botao){
+    botao.disabled=true
+    try {
+      const res=await fetch(API+s.rota+"/"+jogo.id+"/arquivo",{
+        headers:{Authorization:"Bearer "+localStorage.getItem("token")}
+      })
+      if(!res.ok) throw new Error()
+      const blob=await res.blob()
+      if(!atual(s)) return
+      const link=criar("a","Abrir arquivo")
+      link.href=URL.createObjectURL(blob)
+      link.download=jogo.nome
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    } catch(e){
+      if(atual(s)) mostrarToast("Não foi possível baixar o arquivo da súmula.","error")
+    } finally { botao.disabled=false }
+  }
+  function historico(s,dados){
+    const bloco=el("boletimSumula")
+    if(!dados.atletas.length){
+      bloco.appendChild(criar("p","Nenhuma súmula finalizada. Em Jogos, abra a partida desta competição e clique em Finalizar jogo para lançar os gols e cartões."))
+    } else {
+      bloco.appendChild(criar("h3","Situação para o próximo jogo"))
+      bloco.appendChild(criar("p","O ciclo mostra os amarelos acumulados desde o último limite ou a virada de fase. Confira também eventuais decisões da organização."))
+      tabela(bloco,["Atleta","Jogos","Gols","Amarelos","Vermelhos","Ciclo","Suspensão"],dados.atletas.map(
+        a=>[a.nome,a.jogos,a.gols,a.amarelos,a.vermelhos,a.ciclo,a.suspensao ? a.suspensao+(a.suspensao===1?" jogo":" jogos") : "—"]))
+    }
+    if(dados.jogos.length) bloco.appendChild(criar("h3","Partidas por rodada"))
+    for(const j of dados.jogos){
+      const titulo=formatarDataBR(j.data)+" · "+tituloJogo(j)
+      if(!j.eventos){
+        bloco.appendChild(criar("p",titulo+" · Aguardando finalização em Jogos"))
+        continue
+      }
+      const d=criar("details","")
+      d.appendChild(criar("summary",titulo+" · "+j.eventos.reduce((n,e)=>n+e.gols,0)+" gol(s)"))
+      d.appendChild(criar("p","Regulamento v"+j.versao+(j.zerar?" · Amarelos zerados antes desta partida":"")))
+      for(const a of j.suspensos) d.appendChild(criar("p",a.nome+(a.participou ?
+        " participou com suspensão pendente. Confira com a organização." : " cumpriu suspensão nesta partida."),"alerta"))
+      tabela(d,["Atleta","Gols","Amarelos","Vermelhos"],j.eventos.map(a=>[a.nome,a.gols,a.amarelos,a.vermelhos]))
+      if(j.tem_anexo){
+        const botao=criar("button","Baixar súmula original","secundario")
+        botao.onclick=()=>baixar(s,j,botao)
+        d.appendChild(botao)
+      }
+      bloco.appendChild(d)
+    }
+  }
+  function nomeAtleta(p){
+    return (p.numero_camisa!=null?"#"+p.numero_camisa+" · ":"")+p.nome
+  }
+  function iniciarLancamentos(s){
+    const escolher=el("atletaSumula"), adicionar=el("adicionarAtletaSumula")
+    const sem=el("semOcorrenciasSumula"), corpo=el("linhasSumula")
+    const erro=el("erroLancamento")
+    corpo.textContent=""
+    sem.checked=false
+    s.campos=new Map()
+    function atualizar(){
+      erro.textContent=""
+      const disponiveis=s.atletas.filter(p=>!s.campos.has(Number(p.jogador_id)))
+      escolher.textContent=""
+      const vazio=criar("option",disponiveis.length?"Selecione um atleta":"Todos os atletas já foram adicionados")
+      vazio.value=""
+      escolher.appendChild(vazio)
+      for(const p of disponiveis){
+        const opcao=criar("option",nomeAtleta(p))
+        opcao.value=String(p.jogador_id)
+        escolher.appendChild(opcao)
+      }
+      escolher.value=""
+      escolher.disabled=!disponiveis.length || sem.checked
+      adicionar.disabled=true
+      el("rotuloSemOcorrencias").hidden=s.campos.size>0
+      el("tabelaLancamentos").hidden=s.campos.size===0
+    }
+    escolher.onchange=()=>{
+      adicionar.disabled=!escolher.value
+      erro.textContent=""
+    }
+    sem.onchange=atualizar
+    corpo.oninput=()=>{erro.textContent=""}
+    adicionar.onclick=()=>{
+      const id=Number(escolher.value)
+      const p=s.atletas.find(a=>Number(a.jogador_id)===id)
+      if(!p || sem.checked || s.campos.has(id)) return
+      const nome=nomeAtleta(p)
+      const tr=criar("tr","")
+      tr.appendChild(criar("td",nome,s.suspensos.has(id)?"suspenso":""))
+      const campos={}
+      for(const [chave,rotulo,max] of [["gols","Gols",99],["amarelos","Amarelos",2],["vermelhos","Vermelhos",1]]){
+        const td=criar("td","")
+        td.setAttribute("data-campo",rotulo)
+        const campo=document.createElement(chave==="gols"?"input":"select")
+        if(chave==="gols"){
+          campo.type="number"
+          campo.min=0
+          campo.max=max
+          campo.inputMode="numeric"
+          campo.onfocus=()=>campo.select()
+        } else {
+          for(let n=0;n<=max;n++){
+            const opcao=criar("option",String(n))
+            opcao.value=String(n)
+            campo.appendChild(opcao)
+          }
+        }
+        campo.value="0"
+        campo.required=true
+        campo.setAttribute("aria-label",rotulo+" de "+nome)
+        campos[chave]=campo
+        td.appendChild(campo)
+        tr.appendChild(td)
+      }
+      const td=criar("td",""), remover=criar("button","Remover")
+      remover.type="button"
+      remover.setAttribute("aria-label","Remover lançamento de "+nome)
+      remover.onclick=()=>{
+        s.campos.delete(id)
+        tr.remove()
+        atualizar()
+        escolher.focus()
+      }
+      td.appendChild(remover)
+      tr.appendChild(td)
+      corpo.appendChild(tr)
+      s.campos.set(id,campos)
+      atualizar()
+      campos.gols.focus()
+    }
+    atualizar()
+  }
+  function conferirEventos(s){
+    const erro=el("erroLancamento")
+    erro.textContent=""
+    if(el("atletaSumula").value){
+      erro.textContent="Clique em Adicionar atleta ou limpe a seleção antes de revisar."
+      el("adicionarAtletaSumula").focus()
+      return
+    }
+    if(!s.campos.size && !el("semOcorrenciasSumula").checked){
+      erro.textContent="Adicione um atleta ou confirme que não houve gols nem cartões para a equipe."
+      el("semOcorrenciasSumula").focus()
+      return
+    }
+    const eventos=[]
+    for(const p of s.atletas){
+      const id=Number(p.jogador_id)
+      const c=s.campos.get(id)
+      const gols=c?c.gols.valueAsNumber:0
+      const amarelos=c?Number(c.amarelos.value):0
+      const vermelhos=c?Number(c.vermelhos.value):0
+      if(c && (!Number.isInteger(gols) || gols<0 || gols>99)){
+        erro.textContent="Informe de 0 a 99 gols para "+nomeAtleta(p)+"."
+        c.gols.focus()
+        return
+      }
+      if(c && !gols && !amarelos && !vermelhos){
+        erro.textContent="Informe gols ou cartões para "+nomeAtleta(p)+" ou remova o lançamento."
+        c.gols.focus()
+        return
+      }
+      // Todos os confirmados contam como participantes, inclusive os que não pontuaram.
+      eventos.push({id,gols,amarelos,vermelhos})
+    }
+    return eventos
+  }
+  // A tela final e a requisição usam exatamente o mesmo conjunto de dados.
+  function editarLancamento(s, focar=false){
+    s.revisao=null
+    el("confirmacaoSumula").hidden=el("confirmacaoSumula").disabled=true
+    el("edicaoSumula").hidden=false
+    el("conferiSumula").checked=el("cienteSuspenso").checked=false
+    el("erroSumula").textContent=""
+    if(focar) el("tituloEdicaoSumula").focus()
+  }
+  function revisarLancamento(s){
+    if(!atual(s) || s.enviando || s.revisao) return
+    const eventos=conferirEventos(s)
+    if(!eventos || !el("formSumula").reportValidity()) return
+    const zerar=el("zerarSumula").value==="zerar"
+    const simultaneos=el("somaSumula").value
+    const resumo=el("resumoConferencia")
+    resumo.textContent=""
+    const dados=eventos.map((e,i)=>{
+      const p=s.atletas[i]
+      const nome=(p.numero_camisa!=null?"#"+p.numero_camisa+" · ":"")+p.nome
+      return [nome+(s.suspensos.has(e.id)?" (suspenso)":""),e.gols,e.amarelos,e.vermelhos]
+    })
+    const total=chave=>eventos.reduce((soma,e)=>soma+e[chave],0)
+    dados.push(["Total da equipe",total("gols"),total("amarelos"),total("vermelhos")])
+    tabela(resumo,["Atleta","Gols","Amarelos","Vermelhos"],dados)
+    el("criteriosConferencia").textContent=[
+      zerar?"Zerar amarelos antes do jogo":"Manter o acúmulo de amarelos",
+      simultaneos==="somar"?"Somar suspensões simultâneas":"Aplicar a maior suspensão simultânea"
+    ].join(" · ")
+    s.revisao={eventos,zerar,simultaneos,semOcorrencias:s.campos.size===0}
+    el("edicaoSumula").hidden=true
+    el("confirmacaoSumula").hidden=el("confirmacaoSumula").disabled=false
+    el("tituloConfirmacaoSumula").focus()
+  }
+  function revisar(s,dados,presencas){
+    const {regulamento:reg,jogos,atletas}=dados
+    const bloco=el("boletimSumula")
+    const aviso=txt=>bloco.appendChild(criar("p",txt,"alerta"))
+    const proximo=jogos.find(j=>!j.eventos)
+    if(proximo?.id!==s.id){
+      aviso(proximo?"Finalize primeiro a partida de "+formatarDataBR(proximo.data)+" · "+tituloJogo(proximo)+". A situação disciplinar pode mudar.":"Este jogo já foi finalizado. Atualize a lista.")
+      return
+    }
+    const suspensos=atletas.filter(a=>a.suspensao>0)
+    s.suspensos=new Set(suspensos.map(a=>a.id))
+    if(suspensos.length) aviso("Suspensos nesta partida — "+suspensos.map(a=>a.nome+" ("+a.suspensao+" jogo(s))").join(", "))
+    else bloco.appendChild(criar("p","Sem suspensão por cartões nas súmulas já finalizadas. Confira eventuais decisões da organização."))
+    if(!reg?.regras){ aviso("Em Competição, abra Regulamento e confirme as regras antes de finalizar."); return }
+    if(!s.ocorreu){ aviso("O lançamento da súmula ficará disponível no horário do jogo."); return }
+    if(presencas.some(p=>p.resposta==="PENDENTE")){ aviso("Confirme ou recuse as presenças pendentes antes de lançar a súmula."); return }
+    s.atletas=presencas.filter(p=>p.resposta==="CONFIRMADO")
+    if(!s.atletas.length){ aviso("Confirme os atletas que participaram da partida.");return }
+    s.versao=reg.versao
+    const r=reg.regras
+    el("regrasSumula").textContent=[
+      r.limiteAmarelos ? r.limiteAmarelos+" amarelo(s) → "+r.jogosAmarelo+" jogo(s)" : "Sem suspensão por acúmulo",
+      "Vermelho → "+r.jogosVermelho+" jogo(s)",
+      r.simultaneos==="somar"?"Somar suspensões":r.simultaneos==="maior"?"Aplicar a maior suspensão":"",
+      r.zerar==="sem_reset"?"Manter amarelos em todas as fases":"",r.observacoes
+    ].filter(Boolean).join(" · ")
+    el("rotuloZerar").hidden=r.zerar==="sem_reset"
+    el("zerarSumula").value=r.zerar==="sem_reset"?"manter":""
+    el("rotuloSoma").hidden=r.simultaneos!=="revisar"
+    el("somaSumula").value=r.simultaneos==="revisar"?"":r.simultaneos
+    const conflito=s.atletas.some(p=>s.suspensos.has(Number(p.jogador_id)))
+    el("rotuloSuspenso").hidden=!conflito
+    el("cienteSuspenso").required=conflito
+    editarLancamento(s)
+    el("dadosSumula").disabled=false
+    el("formSumula").hidden=false
+    iniciarLancamentos(s)
+  }
+  async function abrir(c,id,ocorreu){
+    if(!abaCompeticao.permitida() || sessao) return
+    const s={id,ocorreu,turma:turma(),competicaoId:c.id,rota:rota(turma(),c.id)}
+    sessao=s
+    const modal=el("modalSumula")
+    el("tituloSumula").textContent=id?(ocorreu?"Finalizar jogo":"Suspensões da partida"):"Súmulas e suspensões"
+    el("copaSumula").textContent=nomeCopa(c)+(id?" · "+tituloJogo(c):"")
+    el("fecharSumula").onclick=fechar
+    el("fecharSumula").disabled=false
+    modal.oncancel=ev=>{ev.preventDefault();if(!s.enviando) fechar()}
+    el("avisoSumula").textContent="Carregando partidas…"
+    modal.showModal()
+    try {
+      const dados=await apiGet(s.rota)
+      if(!atual(s)) return
+      if(id){
+        const jogo=await apiGet("/jogos/"+id+"/presencas")
+        if(!atual(s)) return
+        revisar(s,dados,jogo.presencas)
+        el("revisarSumula").onclick=()=>revisarLancamento(s)
+        el("ajustarSumula").onclick=()=>editarLancamento(s,true)
+        el("formSumula").onsubmit=ev=>{ ev.preventDefault(); enviar(s) }
+      } else historico(s,dados)
+      el("avisoSumula").textContent=""
+    } catch(e){
+      if(atual(s)) el("avisoSumula").textContent=e?.erro || "Não foi possível carregar as súmulas desta competição."
+    }
+  }
+  async function enviar(s){
+    if(!atual(s) || s.enviando || !s.revisao || !el("conferiSumula").checked ||
+      !el("formSumula").reportValidity()) return
+    s.enviando=true
+    el("dadosSumula").disabled=el("fecharSumula").disabled=true
+    el("erroSumula").textContent="Salvando…"
+    try {
+      const {eventos,zerar,simultaneos,semOcorrencias}=s.revisao
+      const ids=eventos.map(e=>e.id)
+      const resultado=await apiPut("/jogos/"+s.id+"/finalizar",{
+        presentesReais:ids,composicao:{equipes:{1:ids}},
+        sumula:{origem:"manual",competicaoId:s.competicaoId,versao:s.versao,
+          conferida:true,eventos,semOcorrencias,zerar,simultaneos,
+          cienteSuspensos:el("cienteSuspenso").checked}
+      })
+      if(!atual(s)) return
+      if(!resultado.ok) throw new Error(resultado.erro || "Não foi possível finalizar o jogo.")
+      fechar()
+      mostrarToast("Súmula salva e jogo finalizado. Consulte as suspensões em Competição.")
+      await carregarJogosAgendados()
+      await carregarHistorico()
+    } catch(e){
+      if(atual(s)) el("erroSumula").textContent=e.message || "Erro ao finalizar. Tente novamente."
+    } finally {
+      s.enviando=false
+      if(atual(s)) el("dadosSumula").disabled=el("fecharSumula").disabled=false
+    }
+  }
+  return { carregar, selecionar, vinculo, identificar, reiniciar, abrir }
+})()
+
 //CRIAR JOGO//
 
 //CRIAR JOGO//
@@ -47,12 +444,15 @@ async function criarJogo(){
 
   try {
 
+    const copa = sumulas.vinculo()
+    if(!copa) return
     const resultado = await apiPost("/jogos", {
   data: data,
   hora: hora,
   local: local,
   turma_id: turmaId,
-  tipo_jogo: tipoJogo
+  tipo_jogo: tipoJogo,
+      ...copa
 })
 
     if(!resultado || !resultado.ok){
@@ -72,13 +472,15 @@ async function criarJogo(){
     document.getElementById("dataJogo").value = ""
     document.getElementById("horaJogo").value = ""
     document.getElementById("localJogo").value = ""
+    document.getElementById("competicaoJogo").value = ""
+    sumulas.selecionar()
 
   } catch(err){
 
     console.error("ERRO AO CRIAR JOGO:", err)
 
     mostrarToast(
-      "Erro ao criar o jogo.",
+      err?.erro || "Erro ao criar o jogo.",
       "error"
     )
 
@@ -152,7 +554,7 @@ function mostrarJogosAgendados(){
       ? jogo.hora.substring(0, 5)
       : "--:--"
 
-  lista.innerHTML += `
+  lista.insertAdjacentHTML("beforeend", `
   <div class="historico-card"
      id="jogo-card-${jogo.id}"
      onclick="abrirJogo(${jogo.id})"
@@ -177,7 +579,8 @@ function mostrarJogosAgendados(){
     </div>
 
   </div>
-`
+`)
+    sumulas.identificar(lista.lastElementChild,jogo.competicao)
   }
 }
 
@@ -545,11 +948,7 @@ if(tipoJogo === "rachao"){
           ⚽ Composição Automática
         </h4>
 
-        <div style="
-          display:grid;
-          grid-template-columns:1fr 1fr;
-          gap:15px;
-        ">
+          <div class="times-jogo">
 
           <div style="
             padding:12px;
@@ -738,19 +1137,19 @@ if(tipoJogo === "desafio"){
 ">
 
   <button
-    onclick="event.stopPropagation(); finalizarJogo(${jogoId})"
-    ${jogoJaAconteceu ? "" : "disabled"}
+    ${jogo.competicao ? "data-abrir-sumula" : `onclick="event.stopPropagation(); finalizarJogo(${jogoId})"`}
+    ${jogoJaAconteceu || jogo.competicao ? "" : "disabled"}
     style="
       background:#16a34a;
       color:white;
       border:none;
       padding:10px 16px;
       border-radius:8px;
-      cursor:${jogoJaAconteceu ? "pointer" : "not-allowed"};
-      opacity:${jogoJaAconteceu ? "1" : "0.5"};
+      cursor:${jogoJaAconteceu || jogo.competicao ? "pointer" : "not-allowed"};
+      opacity:${jogoJaAconteceu || jogo.competicao ? "1" : "0.5"};
     "
   >
-    💾 Salvar Jogo
+    ${jogo.competicao ? (jogoJaAconteceu ? "Finalizar jogo" : "Ver suspensões") : "💾 Salvar Jogo"}
   </button>
 
   <button
@@ -791,7 +1190,7 @@ if(tipoJogo === "desafio"){
 
             </div>
 
-      ${jogo.status === "AGENDADO" ? `
+      ${!jogo.competicao && jogo.status === "AGENDADO" ? `
         <div
   onclick="event.stopPropagation()"
   style="
@@ -806,7 +1205,7 @@ if(tipoJogo === "desafio"){
 
           <div style="
   display:grid;
-  grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns:repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap:10px;
   align-items:end;
 ">
@@ -862,9 +1261,9 @@ if(tipoJogo === "desafio"){
   margin:0;
   position:relative;
   top:-1px;
-  white-space:nowrap;
+  white-space:normal;
   grid-column:1 / -1;
-  width:25%;
+  width:clamp(min(210px, 100%), 25%, 100%);
   height:42px;
   box-sizing:border-box;
   margin-top:0;
@@ -883,7 +1282,7 @@ if(tipoJogo === "desafio"){
       ${blocoComposicao}
 
 
-<h4>👥 Mensalistas (${mensalistasJogo.length})</h4>
+<h4>👥 ${jogo.competicao ? "Atletas inscritos" : "Mensalistas"} (${mensalistasJogo.length})</h4>
 
 ${mensalistasJogo.map(p => {
 
@@ -933,7 +1332,7 @@ ${mensalistasJogo.map(p => {
 
   return `
     <div style="padding:10px 0;border-bottom:1px solid #eee;">
-      <div style="display:grid;grid-template-columns:380px 130px 170px;align-items:center;gap:10px;">
+          <div class="resumo-presenca">
         <strong>${p.nome}</strong>
         <span>${statusTexto}</span>
         <span style="color:#666;font-size:13px;">
@@ -948,7 +1347,7 @@ ${mensalistasJogo.map(p => {
   `
 }).join("")}
 
-<div style="margin-top:25px;padding-top:15px;border-top:2px solid #e5e7eb;">
+<div ${jogo.competicao ? "hidden" : ""} style="margin-top:25px;padding-top:15px;border-top:2px solid #e5e7eb;">
   <h4>👤 Convidados (${convidadosJogo.length})</h4>
 
   ${
@@ -996,7 +1395,7 @@ ${mensalistasJogo.map(p => {
 
           return `
             <div style="padding:10px 0;border-bottom:1px solid #eee;">
-              <div style="display:grid;grid-template-columns:380px 130px 170px;align-items:center;gap:10px;">
+              <div class="resumo-presenca">
                 <strong>${p.nome}</strong>
                 <span>${statusTexto}</span>
                 <span style="color:#666;font-size:13px;">
@@ -1018,6 +1417,13 @@ ${mensalistasJogo.map(p => {
       </div>
     `
 
+    if(jogo.competicao){
+      const acao = detalhe.querySelector("[data-abrir-sumula]")
+      acao.onclick = e => {
+        e.stopPropagation()
+        sumulas.abrir(jogo.competicao,jogoId,jogoJaAconteceu)
+      }
+    }
     card.appendChild(detalhe)
 
   } catch(err){
@@ -1256,6 +1662,9 @@ async function finalizarJogo(jogoId){
     const jogo = resultado.jogo
     const presencasJogo = resultado.presencas || []
 
+    if(jogo.competicao){
+      return sumulas.abrir(jogo.competicao,jogoId,true)
+    }
     // Participantes que confirmaram presença
     const confirmados =
       presencasJogo.filter(
@@ -2004,12 +2413,7 @@ function mostrarHistorico(){
             ⚽ Composição do Rachão
           </summary>
 
-          <div style="
-            margin-top:10px;
-            display:grid;
-            grid-template-columns:1fr 1fr;
-            gap:15px;
-          ">
+          <div class="times-jogo" style="margin-top:10px;">
 
             <div style="
               padding:12px;
@@ -2474,6 +2878,7 @@ function toggleCadastroJogo(){
 
   formulario.style.display = aberto ? "none" : "block"
 
+  if(!aberto) sumulas.carregar()
   titulo.textContent = aberto
     ? "▶ Cadastrar novo jogo"
     : "▼ Cadastrar novo jogo"

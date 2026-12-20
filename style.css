@@ -1409,114 +1409,6 @@ hr{
   .cards{ grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); }
 }
 
-@media (max-width: 768px){
-  .sidebar{ display: none; }
-
-  .bottom-nav{
-    display: flex;
-    position: fixed;
-    bottom: 0; left: 0; right: 0;
-    background: var(--dark);
-    padding: 10px calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
-    justify-content: space-around;
-    z-index: 999;
-    box-shadow: 0 -8px 24px rgba(0,0,0,.25);
-    border-top: 1px solid rgba(255,255,255,.06);
-  }
-  .bottom-nav button{
-  flex: 1;
-  max-width: 90px;
-  background: none;
-  border: none;
-  color: rgba(255,255,255,.75);
-  box-shadow: none;
-  padding: 5px 2px;
-  margin: 0;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  transition: background .15s, color .15s;
-}
-
-.bottom-nav button span{
-  font-size: 1.2rem;
-  line-height: 1;
-}
-
-.bottom-nav button small{
-  font-size: .62rem;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-  .bottom-nav button:hover,
-  .bottom-nav button:active{
-    background: rgba(255,255,255,.08);
-    color: #fff;
-    transform: none;
-  }
-
-  .content{ padding-bottom: 80px; }
-
-  button{ height: 44px; font-size: .95rem; }
-
-  input, select{
-    width: 100%;
-    height: 44px;
-    font-size: 16px;   /* evita zoom iOS */
-    margin-right: 0;
-  }
-
-  /* Tabelas viram cards */
-  table{ display: block; background: transparent; box-shadow: none; border: none; }
-  thead{ display: none; }
-  tr{
-    display: block;
-    background: var(--surface);
-    margin-bottom: 10px;
-    border-radius: 12px;
-    padding: 12px 14px;
-    box-shadow: var(--shadow-xs);
-    border: 1px solid var(--border);
-  }
-  td{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 0;
-    border: none;
-    color: var(--text-2);
-  }
-  td::before{
-    content: attr(data-label);
-    font-weight: 600;
-    color: var(--text);
-    font-size: .82rem;
-  }
-
-  h1{ font-size: 1.15rem; text-align: center; }
-
-  .modo-mobile .tabela-desktop{ display: none; }
-  .modo-mobile .card-jogador{ display: block; }
-
-  .cards{ grid-template-columns: 1fr 1fr; gap: 10px; }
-  .card{ padding: 14px; }
-  .card p{ font-size: .95rem; }
-
-  .cards-abaixo{ flex-direction: column; }
-  .card-grande{ min-width: 0; }
-
-  #toast{
-    left: 16px;
-    right: 16px;
-    bottom: 80px;
-    text-align: center;
-  }
-}
-
 .lgpd-box{
   margin-top: 12px;
   margin-bottom: 10px;
@@ -1597,16 +1489,6 @@ hr{
 
 .card:nth-child(2) .btn-expandir {
   background: linear-gradient(90deg, #dc2626, #b91c1c); /* despesa vermelho */
-}
-
-@media (max-width: 768px){
-
-  .bottom-nav button span,
-  .bottom-nav button small,
-  .bottom-nav button label{
-    display: none !important;
-  }
-
 }
 
 /* =========================================
@@ -2385,6 +2267,355 @@ hr{
     -webkit-appearance: none;
     appearance: none;
   }
+}
+
+/* Layout compacto. A largura dos controles acompanha a coluna disponível. */
+.resumo-presenca {
+  display: grid;
+  grid-template-columns: minmax(0, 380px) 130px 170px;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.times-jogo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  overflow-wrap: anywhere;
+}
+#opcoesMobile:not([open]), #navegacaoMobile [hidden] { display: none; }
+#modalSumula { margin: auto; }
+#modalSumula :is(input, select), input[type="checkbox"] { min-width: 0; }
+
+@media (max-width: 1024px) {
+  #sistema :is(#financeiro, #jogos) {
+    width: 100% !important;
+    min-height: auto;
+    margin: 0 !important;
+  }
+  .secao { overflow-wrap: anywhere; }
+  .secao :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+  .secao button { max-width: 100%; white-space: normal; }
+  .resumo-presenca { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .resumo-presenca > :last-child { grid-column: 1 / -1; }
+  .ranking-nome { white-space: normal; overflow-wrap: anywhere; }
+  .jogador-info { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .jogador-acoes, .menu-config { flex-wrap: wrap; }
+  .filtros-relatorio > div, .relatorio-cabecalho > div { min-width: 0; }
+  .relatorio-card :is([id^="resultadoRelatorio"], #rankingAvaliacoes) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .relatorio-card table { min-width: max-content; overflow-wrap: normal; }
+  .historico-header, .historico-header > div {
+    display: flex;
+    align-items: center;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .historico-header { justify-content: space-between; }
+  .historico-header > div { flex: 1 1 230px; }
+  .historico-header span { max-width: 100%; }
+}
+@media (min-width: 769px) and (max-width: 1024px) {
+  .sidebar { width: 186px; padding: 14px 10px; }
+  .sidebar button { padding: 10px; }
+  .content { padding: 16px; }
+  #painel .painel-indicadores > .card { padding: 16px; }
+  #painel .painel-conteudo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #painel .painel-conteudo > .card { padding: 15px; }
+  #jogadores .formulario-cadastro-jogador { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filtros-relatorio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  :root {
+    --espaco-menu: calc(84px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: var(--espaco-menu);
+  }
+  body { -webkit-text-size-adjust: 100%; }
+  .sidebar { display: none; }
+  #sistema, .content { min-height: 100dvh; }
+  .content {
+    overflow: visible;
+    padding: max(12px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             var(--espaco-menu) max(10px, env(safe-area-inset-left));
+  }
+  .secao { padding: clamp(12px, 3.6vw, 20px); border-radius: 16px; }
+  .secao h1 { font-size: 1.3rem; }
+  .secao h2, .secao .titulo-secao, .cadastro-jogo-header, .jogos-agendados-header { font-size: 1.08rem; }
+  .secao h3 { font-size: 1rem; }
+  button {
+    min-height: 44px;
+    height: auto;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    touch-action: manipulation;
+  }
+  button:focus-visible, summary:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
+  body :is(input, select, textarea):not([type="checkbox"], [type="radio"]) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    margin-right: 0;
+    font-size: 16px !important;
+  }
+  input:is([type="date"], [type="time"]) { display: block; text-align: left; }
+  input:is([type="checkbox"], [type="radio"]) {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    vertical-align: middle;
+    margin: 0;
+    accent-color: var(--primary);
+  }
+  img { max-width: 100%; }
+  .login-container {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .login-box { padding: 26px 20px; }
+  .login-box input[type="checkbox"] { margin: 0; padding: 0; }
+  .login-box .aceite-privacidade {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    color: #f8fafc;
+    text-align: left;
+    margin-bottom: 12px;
+  }
+  .aceite-privacidade a { color: #93c5fd; }
+  .login-box button, .formulario-cadastro-jogo button, #formularioCadastroJogador button,
+  .aba-config > button, #btnPagamento, .campos-movimento button { width: 100%; margin-inline: 0; }
+  #toast { left: 14px; right: 14px; bottom: var(--espaco-menu); border-radius: 14px; text-align: center; overflow-wrap: anywhere; }
+  .modal-content, .modal-confirmacao-box, #modalAvaliacaoJogo .modal-avaliacao-conteudo {
+    padding: 18px !important;
+    max-height: 86vh;
+    max-height: 86dvh !important;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  .modal-confirmacao-acoes { flex-wrap: wrap; }
+  .modal-confirmacao-acoes button { flex: 1 1 118px; margin: 0; }
+  body:has(dialog[open]) { overflow: hidden; }
+
+  /* Barra no sistema autenticado e menu de opções. */
+  .bottom-nav:not([hidden]) {
+    position: fixed;
+    z-index: 900;
+    inset: auto 0 0;
+    display: flex;
+    gap: 2px;
+    padding: 6px max(4px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    background: #0f172a;
+    box-shadow: 0 -3px 16px #0f172a26;
+  }
+  .bottom-nav button, #opcoesMobile button {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    transform: none;
+    border-radius: 10px;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .bottom-nav button {
+    justify-content: center;
+    flex: 1 1 0;
+    flex-direction: column;
+    padding: 6px 0;
+    min-height: 54px;
+    min-width: 0;
+    color: #cbd5e1;
+    font-size: clamp(10px, 2.9vw, 13px);
+  }
+  .bottom-nav :is([aria-current], .selecionado, [aria-expanded="true"], button:active) {
+    color: #93d9ff;
+    background: #1c3459;
+  }
+  .bottom-nav svg, #opcoesMobile svg {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  #opcoesMobile {
+    position: fixed;
+    inset: auto 0 0;
+    width: min(100%, 520px);
+    max-width: 100%;
+    max-height: 88vh;
+    max-height: 88dvh;
+    margin: 0 auto;
+    padding: 14px 18px calc(14px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 22px 22px 0 0;
+    background: #fff;
+    color: var(--text);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #opcoesMobile::backdrop { background: #0f172a99; }
+  #opcoesMobile header { display: flex; align-items: center; justify-content: space-between; padding-left: 10px; }
+  #opcoesMobile h2 { font-size: 1.1rem; margin: 0; }
+  #opcoesMobile button { width: 100%; padding: 13px 10px; gap: 14px; color: #334155; font-size: 1rem; }
+  #opcoesMobile #fecharMaisMobile { width: 44px; justify-content: center; font-size: 26px; padding: 0; }
+  #opcoesMobile #menuSairMobile { color: #b91c1c; border-top: 1px solid var(--border); margin-top: 6px; }
+  #opcoesMobile :is([aria-current], button:active) { background: #eff6ff; color: #1d4ed8; }
+
+  /* Painel, lista de jogadores, ranking e histórico. */
+  #painel .painel-indicadores, #painel .painel-conteudo { gap: 10px; margin-bottom: 14px; }
+  #painel .painel-indicadores > .card { padding: 14px 10px 14px 14px; min-height: auto; border-radius: 12px; }
+  #painel .painel-indicadores .indicador-valor { font-size: clamp(1rem, 4.4vw, 1.4rem); white-space: normal; }
+  #painel .painel-conteudo > .card { padding: 15px; }
+  #painel .painel-aniversarios, #painel .painel-proximos-jogos { margin-top: 0; }
+  #painel .painel-conteudo > * { grid-row: auto; }
+  #listaAniversarios { grid-template-columns: repeat(auto-fit,minmax(min(215px, 100%),1fr)); }
+  .cards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .card { padding: 14px; min-width: 0; }
+  .cards-abaixo { flex-direction: column; }
+  .cadastro-jogo-header, .jogos-agendados-header, .toggle-title, .cadastro-jogador-header { padding: 13px 12px; }
+  .formulario-cadastro-jogo, #formularioCadastroJogador { padding: 12px; }
+  #jogadores table, #grupoInad table { table-layout: fixed; }
+  body:not([data-perfil-menu="JOGADOR"]) #jogadores thead { display: none; }
+  body[data-perfil-menu="JOGADOR"] #jogadores :is(th, td) { padding: 12px 6px; font-size: .85rem; }
+  body[data-perfil-menu="JOGADOR"] #jogadores th:first-child { width: 40px; }
+  body[data-perfil-menu="JOGADOR"] #jogadores th:last-child { width: 33%; }
+  #jogadores table :is(th, td) { border-inline: 0; border-top: 0; }
+  body[data-perfil-menu="JOGADOR"] :is(.cadastro-jogo-header, #formularioCadastroJogo) { display: none !important; }
+  .jogador-resumo { gap: 8px; padding: 10px 12px; text-align: left; }
+  .jogador-seta { flex-shrink: 0; }
+  .detalhe-jogador-desktop { padding: 12px; text-align: left; }
+  .jogador-info .jogador-foto { grid-column: 1 / -1; grid-row: 1; justify-content: flex-start; }
+  .edicao-jogador { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .jogador-acoes button { margin: 0; padding: 10px 6px; flex: 1 1 100px; }
+  #rankingPresenca, #historicoJogos { padding: 0; list-style: none; }
+  .ranking-item, .historico-card, #painelProximosJogos .historico-card { padding: 12px; }
+  .ranking-header { gap: 6px; }
+  .ranking-left { grid-template-columns: 32px minmax(0, 1fr); }
+  .ranking-pos { text-align: center; }
+  .ranking-right { flex-basis: auto; min-width: 0; }
+  .historico-header > div > span:last-child { flex-basis: 100%; }
+  :is(#jogos, #historico) summary { padding-block: 12px; }
+  .resumo-presenca + div > button { flex: 1 1 100px; margin: 0; font-size: .85rem; }
+
+  /* As listas financeiras preservam o abre/fecha do mês. */
+  #financeiro h3[onclick], .mes-card, #listaReceitas div[onclick] { cursor: pointer; padding: 12px; min-height: 46px; }
+  #financeiro h3[onclick], #listaReceitas div[onclick] { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+  #financeiro .campos-movimento { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+  .campos-movimento > * { margin: 0; }
+  #grupoInad td, #listaDespesas td[colspan] { padding: 13px 10px; }
+  #listaInadimplentes > tr > tr { display: block; }
+  #listaInadimplentes > tr > tr > td { display: block; }
+  :is(#listaReceitas, #grupoDespesas, #aba-usuarios) table { table-layout: fixed; border: none; box-shadow: none; background: transparent; }
+  :is(#listaReceitas, #grupoDespesas, #aba-usuarios) thead { display: none; }
+  :is(#listaReceitas, #grupoDespesas, #aba-usuarios) tbody { display: block; }
+  :is(#listaReceitas tbody, #listaDespesas, #listaUsuarios) > tr {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 5px 10px;
+    align-items: center;
+    margin-bottom: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #fff;
+  }
+  :is(#listaReceitas tbody, #listaDespesas, #listaUsuarios) td {
+    min-width: 0;
+    padding: 0 !important;
+    text-align: left;
+    white-space: normal;
+    border: 0;
+    background: transparent !important;
+    font-size: .9rem;
+  }
+  :is(#listaReceitas tbody, #listaDespesas, #listaUsuarios) td:first-child { font-weight: 700; color: var(--text); }
+  :is(#listaReceitas tbody, #listaDespesas) td:nth-child(2) { font-weight: 600; }
+  #listaReceitas tbody td:nth-child(2) { color: #047857; }
+  #listaDespesas td:nth-child(2) { color: #b91c1c; }
+  :is(#listaReceitas tbody, #listaDespesas) td:nth-child(4) { grid-area: 1 / 2 / 4 / 3; }
+  :is(#listaReceitas, #listaDespesas, .detalhe-pagamento) button { min-width: 44px; margin: 0; padding: 8px; }
+  #listaDespesas tr:has(td[colspan]) { background: var(--surface-2); min-height: 46px; }
+  #listaDespesas td[colspan] { grid-column: 1 / -1; }
+
+  /* Configurações, filtros e janelas de competição. */
+  .menu-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+  .menu-config button { margin: 0; padding: 10px 5px; }
+  #aba-permissoes label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  #listaUsuarios > tr { grid-template-columns: minmax(0, 1fr); }
+  #listaUsuarios td:last-child { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  #listaUsuarios button { flex: 1 1 96px; margin: 0; padding: 8px; }
+  .relatorio-card { padding: 14px; margin-bottom: 12px; }
+  .relatorio-cabecalho { gap: 10px; min-height: 44px; }
+  .relatorio-card .filtros-relatorio { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .relatorio-filtros button { width: 100%; margin-inline: 0; }
+  .relatorio-card table :is(th,td) { padding: 10px; font-size: .85rem; }
+  #listaCompeticoes .acoes-competicao { gap: 8px; }
+  #listaCompeticoes button, #atletasElenco label { min-height: 44px; }
+  #modalSumula { max-height: 94dvh; }
+  #modalSumula header > div { min-width: 0; overflow-wrap: anywhere; }
+  #modalSumula header > button { flex-shrink: 0; }
+  #modalSumula h2 { font-size: 1.08rem; }
+  #modalSumula #edicaoSumula .rolagem-sumula { max-height: none; }
+  #modalSumula .rolagem-sumula { max-width: 100%; }
+  #modalSumula .rodape-sumula button { margin-inline: 0; }
+  #modalSumula .titulo-etapa { scroll-margin-top: 138px; }
+  .secao > h2:first-child { margin-top: 2px; }
+  #jogos .historico-card > [id^="detalhe-jogo-"] { padding-inline: 0 !important; }
+}
+@media (max-width: 540px) {
+  .times-jogo, .resumo-presenca { grid-template-columns: minmax(0, 1fr); }
+  #modalSumula #edicaoSumula #linhasSumula tr { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  #modalSumula #edicaoSumula #linhasSumula td { min-width: 0; white-space: normal; }
+  #modalSumula #linhasSumula td:last-child button { padding: 6px 3px; font-size: .8rem; }
+  #modalSumula #linhasSumula td[data-campo]::before { font-size: .72rem; }
+  #modalSumula #linhasSumula :is(input, select) { max-width: 100%; padding-inline: 6px; }
+}
+@media (max-width: 440px) {
+  #modalSumula #resumoConferencia table { display: block; margin: 0; }
+  #modalSumula #resumoConferencia tr:first-child { display: none; }
+  #modalSumula #resumoConferencia tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #modalSumula #resumoConferencia td:first-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+    border: none;
+    padding: 9px 10px 0;
+  }
+  #modalSumula #resumoConferencia td:not(:first-child)::before {
+    display: block;
+    content: attr(data-campo);
+    font-size: .72rem;
+    color: #475569;
+  }
+}
+@media (max-height: 520px) {
+  #modalSumula header { position: static; }
+  #elencoCompeticao[open] { display: block; overflow-y: auto; }
+  #atletasElenco { max-height: none; }
+  .login-container { height: auto; min-height: 100dvh; }
+}
+@media (max-width: 360px) {
+  #painel .painel-indicadores, .cards, .jogador-info { grid-template-columns: minmax(0,1fr); }
 }
 
 @media (min-width: 769px) {
