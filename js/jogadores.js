@@ -169,7 +169,7 @@ if(!turmaSelecionada){
 
 let turmaId = Number(turmaSelecionada.turma_id)
 
-  jogadores = await apiGet(`/jogadores/${turmaId}`)
+  jogadores = await apiGet(`/jogadores/${turmaId}` + (acessos.jogador() ? "?visao=jogador" : ""))
 
   console.log("Jogadores carregados:", jogadores)
   // Uma única lista por perfil mantém edição e foto ao girar a tela.
@@ -245,12 +245,7 @@ function mostrarJogadores(){
     return
   }
 
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  // JOGADOR
-  if(turmaSelecionada?.perfil === "JOGADOR"){
+  if(acessos.jogador()){
 
     // No perfil de jogador, os dois grupos exibem apenas nome e posição.
     for(const [destino, tabelaId, ativos] of [

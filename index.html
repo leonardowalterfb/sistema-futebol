@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 
 <head>
-<title>Sistema Para controle de Turmas Esportivas</title>
+<title>SYNGEST | Gestão esportiva</title>
 <meta charset="UTF-8">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -20,9 +20,6 @@
   }
   #painel #equipeTotal { color: #2563eb; }
   #painel #equipeAtivos { color: #047857; }
-  @media (max-width: 600px) {
-    #painel #painelEquipe { grid-template-columns: 1fr; }
-  }
 
   /* Financeiro: a área de mensalidades só pertence ao cadastro de mensalistas. */
   body:not([data-tipo-gestao="mensalistas"]) #financeiroMensalistas,
@@ -435,24 +432,25 @@
 
 <!-- MENU LATERAL -->
 
-<div class="sidebar">
-
-<h2>SYNGEST        Gestão Esportiva</h2>
-
-<p id="nomeUsuarioLogado" style="margin-bottom:10px;font-weight:bold;"></p>
-
+<aside class="sidebar" aria-label="Menu principal">
+<div class="marca-sg"><svg class="simbolo-sg" viewBox="0 0 42 50" aria-hidden="true"><path fill="#1d4ed8" d="M2 10L21 0l19 10-18 10-8-4v9L2 21zM2 40l18-10 8 4v-9l12 4v11L21 50z"/><path fill="#3b82f6" d="M2 10l12 6v4l26 9-12 6L2 21zM21 0v12l-7 4L2 10z"/><path fill="#2563eb" d="M2 40l12-7 7 5v12z"/></svg><span>SYNGEST</span></div>
+<button type="button" class="trocarClube" onclick="clubes.trocar()"></button>
+<small class="grupo-nav grupo-visao">Visão geral</small>
 <button id="menuPainel" onclick="mostrarSecao('painel')">📊 Painel</button>
-<button id="menuRelatorios" onclick="mostrarSecao('relatorios')">📈 Relatórios</button>
-<button id="btnConfiguracoes" onclick="mostrarSecao('configuracoes'); abrirAbaConfig('usuarios')">⚙️ Configurações</button>
+<button id="menuMeuPainel" onclick="mostrarSecao('meuPainel')" hidden>Meu Painel</button>
+<small id="grupoGestao" class="grupo-nav">Gestão</small>
 <button id="menuJogadores" onclick="mostrarSecao('jogadores')">👥 Jogadores</button>
-<button id="menuFinanceiro" onclick="mostrarSecao('financeiro')">💰 Financeiro</button>
 <button id="menuJogos" onclick="mostrarSecao('jogos')">⚽ Jogos</button>
-    <button id="menuCompeticao" onclick="mostrarSecao('competicao')">🏅 Competição</button>
+<button id="menuCompeticao" onclick="mostrarSecao('competicao')">🏅 Competição</button>
 <button id="menuRanking" onclick="mostrarSecao('ranking')">🏆 Ranking</button>
 <button id="menuHistorico" onclick="mostrarSecao('historico')">📜 Histórico</button>
+<small class="grupo-nav grupo-admin">Administração</small>
+<button id="menuFinanceiro" onclick="mostrarSecao('financeiro')">💰 Financeiro</button>
+<button id="menuRelatorios" onclick="mostrarSecao('relatorios')">📈 Relatórios</button>
+<button id="btnConfiguracoes" onclick="mostrarSecao('configuracoes'); abrirAbaConfig('usuarios')">⚙️ Configurações</button>
+<div class="conta-sg"><span class="iniciais-conta"></span><div><strong id="nomeUsuarioLogado"></strong><small id="tipoConta"></small></div></div>
 <button id="menuSair" onclick="logout()">🚪 Sair</button>
-
-</div>
+</aside>
 
 <!-- A barra e o menu Mais usam os mesmos comandos da lateral. -->
 <nav id="navegacaoMobile" class="bottom-nav" aria-label="Navegação principal" hidden>
@@ -472,6 +470,126 @@
 <!-- CONTEÚDO DO SISTEMA -->
 
 <div class="content">
+<header id="barraClube">
+  <button type="button" id="recolherClubes" aria-label="Recolher menu" aria-expanded="true" onclick="clubes.recolher()">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+  </button>
+  <span id="secaoAtual">Painel</span>
+  <span class="marca-sg mini"><svg class="simbolo-sg" viewBox="0 0 42 50" aria-hidden="true"><path fill="#1d4ed8" d="M2 10L21 0l19 10-18 10-8-4v9L2 21zM2 40l18-10 8 4v-9l12 4v11L21 50z"/><path fill="#3b82f6" d="M2 10l12 6v4l26 9-12 6L2 21zM21 0v12l-7 4L2 10z"/><path fill="#2563eb" d="M2 40l12-7 7 5v12z"/></svg><span>SYNGEST</span></span>
+  <div class="barra-acoes">
+    <button type="button" id="trocarVisao" onclick="acessos.trocarVisao()" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>
+      <span id="rotuloVisao"></span>
+    </button>
+    <select class="anoClube" aria-label="Temporada do painel" onchange="clubes.filtrarAno(this.value)" hidden></select>
+    <button type="button" id="avisosTime" aria-label="Avisos da turma" onclick="clubes.avisos()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20a2 2 0 0 0 4 0"/></svg>
+    </button>
+    <span class="iniciais-conta"></span>
+  </div>
+</header>
+<div id="linhaClube">
+  <button class="trocarClube" type="button" onclick="clubes.trocar()"></button>
+  <select class="anoClube" aria-label="Ano dos jogos no painel" onchange="clubes.filtrarAno(this.value)" hidden></select>
+</div>
+
+
+<section id="meuPainel" class="secao" aria-label="Meu Painel">
+  <div id="estadoAtleta" class="mp-estado" role="status" hidden>
+    <span id="mensagemAtleta"></span>
+    <button type="button" id="repetirPainel" onclick="meuPainel.carregar()">Tentar novamente</button>
+  </div>
+  <div id="dadosAtleta" hidden>
+    <div class="mp-perfil">
+      <svg class="mp-campo" viewBox="0 0 385 190" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <g transform="translate(53 -47) rotate(-18 155 142)">
+          <rect x="0" y="0" width="392" height="285" rx="3"/>
+          <path d="M196 0v285M392 54H310v177h82M392 102h-32v81h32M310 112a39 39 0 0 0 0 61"/>
+          <circle cx="196" cy="142.5" r="50"/><circle cx="196" cy="142.5" r="3" fill="currentColor"/>
+        </g>
+      </svg>
+      <span id="fotoAtleta" aria-hidden="true"></span>
+      <div class="mp-identidade">
+        <span id="clubeAtleta"></span>
+        <h1 id="nomeAtleta"></h1>
+        <div id="detalhesAtleta"></div>
+      </div>
+    </div>
+    <div class="mp-titulo">
+      <h2>Próximo jogo</h2>
+      <button type="button" onclick="mostrarSecao('jogos')">Ver jogos <span aria-hidden="true">→</span></button>
+    </div>
+    <div id="semPartida" class="mp-estado" hidden>
+      <strong>Nenhum jogo agendado para você</strong>
+      <span>Quando seu nome entrar na lista de uma partida, ela aparecerá aqui.</span>
+    </div>
+    <div id="partidaAtleta" hidden>
+      <div class="mp-partida">
+        <div id="torneioAtleta"></div>
+        <div id="timesAtleta"></div>
+        <div class="mp-info">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M8 14h2m4 0h2M8 17h2"/></svg><span id="quandoAtleta"></span></span>
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span id="ondeAtleta"></span></span>
+        </div>
+      </div>
+      <div class="mp-presenca">
+        <h3>Sua presença</h3>
+        <span id="statusAtleta" role="status"></span>
+        <p id="prazoAtleta"></p>
+        <div class="mp-acoes">
+          <button type="button" id="vouAtleta" onclick="meuPainel.responder('CONFIRMADO')">Confirmar presença</button>
+          <button type="button" id="naoVouAtleta" onclick="meuPainel.responder('RECUSADO')">Não vou</button>
+        </div>
+        <div id="erroAtleta" role="alert"></div>
+      </div>
+    </div>
+    <section id="participacoesAtleta" aria-labelledby="tituloParticipacoes">
+      <div class="mp-titulo">
+        <h2 id="tituloParticipacoes">Minha participação</h2>
+        <select id="periodoAtleta" aria-label="Período das minhas partidas" onchange="meuPainel.participacoes.carregar(1)">
+          <option value="ano">Este ano</option>
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="todos">Todo o histórico</option>
+        </select>
+      </div>
+      <div id="avisoParticipacoes" class="mp-estado" hidden>
+        <span id="estadoParticipacoes" role="status"></span>
+        <button type="button" id="repetirParticipacoes" onclick="meuPainel.participacoes.carregar()" hidden>Tentar novamente</button>
+      </div>
+      <div id="resumoParticipacoes" hidden>
+        <div class="mp-frequencia">
+          <h3>Frequência</h3>
+          <div class="mp-medidor">
+            <div id="anelFrequencia"><strong id="taxaFrequencia"></strong></div>
+            <div class="mp-totais">
+              <div><span>Presenças</span><strong id="presencasAtleta"></strong></div>
+              <div><span>Ausências</span><strong id="ausenciasAtleta"></strong></div>
+            </div>
+          </div>
+          <p id="baseFrequencia"></p>
+          <p id="semRegistroAtleta" hidden></p>
+          <div class="mp-sequencia">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18l6-7 4 4 8-10M14 5h7v7"/></svg>
+            <div><span>Sequência atual</span><strong id="sequenciaAtleta"></strong></div>
+          </div>
+        </div>
+        <div id="historicoAtleta">
+          <div class="mp-lista-topo">
+            <h3>Minhas partidas</h3>
+            <span id="faixaAtleta" role="status"></span>
+          </div>
+          <ol id="partidasAtleta"></ol>
+          <div id="paginasAtleta" aria-label="Páginas do histórico" role="group">
+            <button id="recentesAtleta" type="button" onclick="meuPainel.participacoes.mudar(-1)">← Mais recentes</button>
+            <button id="antigasAtleta" type="button" onclick="meuPainel.participacoes.mudar(1)">Mais antigas →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</section>
 
 <!-- ======================= -->
 <!-- PAINEL SYNGEST -->
@@ -481,39 +599,40 @@
 
   <div class="painel-cabecalho">
     <div>
-      <h1 id="tituloSistema">⚽ SYNGEST</h1>
-      <h2>Visão geral</h2>
-      <p class="painel-descricao" data-painel="mensalistas">
-        Acompanhe a situação da sua turma em um só lugar.
-      </p>
-      <p class="painel-descricao" data-painel="equipe_amadora">
-        Acompanhe o elenco e os jogos da sua equipe.
-      </p>
+      <h1>Visão geral</h1>
+      <p id="tituloSistema"></p>
     </div>
+    <button type="button" id="novoJogoPainel" onclick="clubes.novoJogo()" hidden>+ Novo jogo</button>
   </div>
 
   <!-- INDICADORES DA EQUIPE -->
   <div id="painelEquipe" class="cards painel-indicadores" data-painel="equipe_amadora">
     <div class="card">
-      <h3>Elenco</h3>
+      <h3>Elenco</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7.5M21 21v-2a6 6 0 0 0-4-5.7"/></svg></span>
       <p>
         <span id="equipeTotal" class="indicador-valor">—</span>
         <span class="indicador-detalhe">Atletas cadastrados</span>
       </p>
     </div>
     <div class="card">
-      <h3>Atletas ativos</h3>
+      <h3>Atletas ativos</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M16 21v-2a6 6 0 0 0-12 0v2M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 10l2 2 4-5"/></svg></span>
       <p>
         <span id="equipeAtivos" class="indicador-valor">—</span>
         <span id="equipeInativos" class="indicador-detalhe"></span>
       </p>
     </div>
     <div class="card">
-      <h3>Jogos realizados</h3>
+      <h3>Jogos realizados</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"/></svg></span>
       <p>
         <span id="equipeJogos" class="indicador-valor">—</span>
         <span class="indicador-detalhe">Partidas finalizadas</span>
       </p>
+    </div>
+  
+    <div class="card">
+      <h3>Adversários</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M4 4l8-2 8 2v7q0 7-8 11-8-4-8-11zM8 12h8M12 8v8"/></svg></span>
+      <p><span id="totalAdversarios" class="indicador-valor">—</span>
+      <span class="indicador-detalhe">Times cadastrados</span></p>
     </div>
   </div>
 
@@ -521,32 +640,32 @@
   <div id="painelMensalistas" class="cards painel-indicadores" data-painel="mensalistas">
 
     <div class="card">
-      <h3>Elenco</h3>
+      <h3>Elenco</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7.5M21 21v-2a6 6 0 0 0-4-5.7"/></svg></span>
       <p id="totalJogadores"></p>
     </div>
 
     <div class="card">
-      <h3>Pagamentos</h3>
+      <h3>Pagamentos</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h6"/></svg></span>
       <p id="totalPagamentos"></p>
     </div>
 
     <div class="card">
-      <h3>Receita do mês</h3>
+      <h3>Receita do mês</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M3 16l6-6 4 4 8-9M15 5h6v6"/></svg></span>
       <p id="totalMesAtual"></p>
     </div>
 
     <div class="card">
-      <h3>Total recebido</h3>
+      <h3>Total recebido</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M3 5h18v15H3zM21 11h-7v4h7M5 5l12-3v3"/></svg></span>
       <p id="totalAno"></p>
     </div>
 
     <div class="card">
-      <h3>Despesas</h3>
+      <h3>Despesas</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M3 7l6 6 4-4 8 9M16 18h5v-6"/></svg></span>
       <p id="totalDespesas"></p>
     </div>
 
     <div class="card">
-      <h3>Saldo da turma</h3>
+      <h3>Saldo da turma</h3><span aria-hidden="true" class="icone-kpi"><svg viewBox="0 0 24 24"><path d="M2 6h20v13H2zM15 12.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0"/></svg></span>
       <p id="saldoTurma"></p>
     </div>
 
@@ -654,21 +773,30 @@
 
 <!-- PRÓXIMOS JOGOS -->
 <div class="painel-proximos-jogos">
-  <div class="painel-bloco-titulo">
-    <h3>Próximos jogos</h3>
-    <p data-painel="mensalistas">Confira os próximos confrontos da sua turma.</p>
-    <p data-painel="equipe_amadora">Confira os próximos jogos da sua equipe.</p>
-  </div>
-
   <div id="painelProximosJogos">
     <p>Carregando próximos jogos...</p>
   </div>
 </div>
+<section class="quadro-time disciplina-time" data-equipe>
+  <header><h3>Disciplina</h3><button type="button" class="link-time" onclick="clubes.boletim()">Ver súmulas</button></header>
+  <select id="copaPainel" aria-label="Competição para disciplina e artilharia" onchange="clubes.estatisticas()"></select>
+  <div id="disciplinaPainel"></div>
+</section>
+<section class="quadro-time" data-equipe>
+  <header><h3>Últimos jogos</h3><button type="button" class="link-time" onclick="mostrarSecao('historico')">Ver histórico</button></header>
+  <div id="ultimosPainel"></div>
+</section>
+<section class="quadro-time" data-equipe>
+  <header><h3>Artilharia</h3><button type="button" class="link-time" onclick="clubes.boletim()">Ver todos</button></header>
+  <p id="nomeCopaGols"></p>
+  <div id="artilheirosPainel"></div>
+</section>
+
 
 
     <!-- PRÓXIMOS ANIVERSÁRIOS -->
     <div class="card card-grande painel-aniversarios">
-      <h3>🎂 Próximos aniversários</h3>
+      <h3>Próximos aniversários</h3>
 
       <div id="listaAniversarios"></div>
     </div>
@@ -690,97 +818,56 @@
     <button onclick="abrirAbaConfig('usuarios')">👤 Usuários</button>
     <button onclick="abrirAbaConfig('permissoes')">🔐 Permissões</button>
     <button onclick="abrirAbaConfig('sistema')">⚙️ Sistema</button>
+    <button type="button" onclick="abrirAbaConfig('adversarios')">Adversários</button>
 
   </div>
 
   <!-- ABA USUÁRIOS -->
 <div id="aba-usuarios" class="aba-config">
-
-  <input
-  type="text"
-  id="nomeUsuario"
-  placeholder="Nome"
-  readonly
->
-
-<input
-  type="email"
-  id="emailUsuario"
-  placeholder="E-mail"
-  readonly
->
-
-<input
-  type="text"
-  id="cpfUsuario"
-  placeholder="CPF"
-  readonly
->
-
-  <select id="perfilUsuario" onchange="alterarPerfilUsuario()">
-  <option value="JOGADOR">Jogador</option>
-  <option value="ADMIN">Administrador</option>
-</select>
-
-  <select id="jogadorUsuario" onchange="preencherDadosUsuario()">
-  <option value="">Selecione o jogador</option>
-  </select>
-
-  <button onclick="cadastrarUsuario()">Salvar</button>
-
-  <h3>Usuários cadastrados</h3>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Nome</th>
-        <th>E-mail</th>
-        <th>CPF</th>
-        <th>Perfil</th>
-        <th>Ações</th>
-      </tr>
-    </thead>
-
+  <div class="time-linha">
+    <div><h3>Acessos da turma</h3><p id="turmaAcessos"></p></div>
+    <button type="button" onclick="acessos.abrir()">+ Adicionar usuário</button>
+  </div>
+  <p id="estadoUsuarios" role="status"></p>
+  <table id="tabelaAcessos" hidden>
+    <thead><tr><th>Usuário</th><th>Login</th><th>Perfil nesta turma</th><th>Ações</th></tr></thead>
     <tbody id="listaUsuarios"></tbody>
   </table>
-
 </div>
 
-  <div id="aba-permissoes" class="aba-config" style="display:none">
-    <h3>🔐 Permissões</h3>
+<div id="aba-permissoes" class="aba-config" style="display:none">
+  <h3>Permissões por turma</h3>
+  <p>A mesma conta pode ter um perfil diferente em cada turma. Para mudar o acesso, vá em Usuários e selecione Editar perfil.</p>
+  <h4>Administrador</h4>
+  <p>Gerencia o elenco, os jogos, o financeiro, os relatórios, os usuários e as configurações desta turma. Nas equipes, também gerencia competições e súmulas.</p>
+  <h4>Administrador e jogador</h4>
+  <p>Mantém o acesso de administrador e pode responder aos jogos como atleta. Nas turmas de mensalistas, também pode avaliar os jogos em que esteve presente. Em Usuários, selecione Vincular meu atleta para associar seu cadastro do elenco.</p>
+  <h4>Jogador</h4>
+  <p>Consulta o elenco ativo, os jogos, o ranking e o histórico. Pode ver quem já confirmou e responder à própria convocação dentro do prazo. Nas turmas de mensalistas, também pode avaliar os jogos em que participou.</p>
+</div>
 
-<select id="selectUsuario" onchange="carregarPermissoes()"></select>
 
-<h4>Jogadores</h4>
-<label><input type="checkbox" id="perm_jogadores_cadastrar"> Cadastrar</label>
-<label><input type="checkbox" id="perm_jogadores_editar"> Editar</label>
-<label><input type="checkbox" id="perm_jogadores_excluir"> Excluir</label>
-
-<h4>Jogos</h4>
-
-<label><input type="checkbox" id="perm_jogos_criar"> Criar Jogo</label>
-<label><input type="checkbox" id="perm_jogos_salvar"> Salvar Jogo</label>
-<label><input type="checkbox" id="perm_jogos_limpar"> Limpar Jogo</label>
-
-<h4>Financeiro</h4>
-<label><input type="checkbox" id="perm_financeiro_registrar"> Registrar</label>
-<label><input type="checkbox" id="perm_financeiro_excluir"> Excluir</label>
-
-<h4>Ranking</h4>
-<label><input type="checkbox" id="perm_ranking_excluir"> Excluir Ranking</label>
-
-<h4>Histórico</h4>
-<label><input type="checkbox" id="perm_historico_excluir"> Excluir Histórico</label>
-
-<br><br>
-
-<button onclick="salvarPermissoes()">💾 Salvar Permissões</button>
-
+<div id="aba-adversarios" class="aba-config" style="display:none">
+  <div class="time-linha">
+    <div><h3>Times adversários</h3><p>Use o mesmo cadastro em diferentes jogos.</p></div>
+    <button type="button" id="novoRival" onclick="clubes.editar('rival')">+ Novo adversário</button>
   </div>
+  <label class="busca-adversario">Buscar adversário
+    <input type="search" id="buscarRival" placeholder="Digite o nome do time" oninput="clubes.listar()">
+  </label>
+  <div id="listaRivais" aria-live="polite"></div>
+  <button type="button" id="falhaRivais" class="bt-claro" hidden onclick="clubes.carregar()">Tentar novamente</button>
+</div>
 
   <div id="aba-sistema" class="aba-config" style="display:none">
 
     <h3>Configurações do sistema</h3>
+  <section class="escudo-sistema">
+    <div id="escudoAtual"></div>
+    <div><h3>Escudo da minha equipe</h3><span id="nomeDaEquipe"></span></div>
+    <button type="button" id="alterarEscudo" class="bt-claro" onclick="clubes.editar('clube')">Adicionar escudo</button>
+    <button type="button" id="falhaTime" hidden onclick="clubes.carregar()">Tentar novamente</button>
+  </section>
 
     <h3>Nome da Turma</h3>
 
@@ -788,11 +875,13 @@
 
      <button onclick="salvarConfiguracoesSistema()">Salvar</button>
 
+  <div class="preco-mensalidade">
      <h3>Valor da Mensalidade</h3>
 
    <input type="number" id="valorMensalidade" placeholder="Ex: 50">
 
    <button onclick="salvarMensalidade()">Salvar</button>
+  </div>
 
  <h3>Modalidade</h3>
 
@@ -1090,14 +1179,25 @@
   <label hidden>Rodada ou fase
     <input id="rodadaJogo" maxlength="60" placeholder="Ex. 3ª rodada">
   </label>
-  <label hidden>Adversário
-    <input id="adversarioJogo" maxlength="120" placeholder="Nome da equipe adversária">
-  </label>
 </div>
-  <select id="tipoJogo">
-    <option value="rachao">Rachão</option>
-    <option value="desafio">Desafio</option>
-  </select>
+  <label>Tipo de jogo
+    <select id="tipoJogo" onchange="clubes.selecionarRival()">
+      <option value="rachao">Rachão</option>
+      <option value="desafio">Amistoso / Desafio</option>
+    </select>
+  </label>
+  <div id="rivalJogo" hidden>
+    <div id="imagemRival"></div>
+    <label>Time adversário
+      <select id="escolherRival" onchange="clubes.selecionarRival()">
+        <option value="">Selecione o adversário</option>
+      </select>
+    </label>
+    <button type="button" class="bt-claro" onclick="clubes.editar('jogo')">+ Novo adversário</button>
+    <label id="campoRivalLivre" hidden>Nome do adversário
+      <input id="adversarioJogo" maxlength="120" placeholder="Nome da equipe adversária">
+    </label>
+  </div>
 
   <button
     id="btnCriarJogo"
@@ -1664,6 +1764,79 @@
   </div>
 
 </div>
+
+<dialog class="janela-time" id="dialogAcesso" aria-labelledby="tituloAcesso">
+  <form id="formAcesso">
+    <header>
+      <h2 id="tituloAcesso">Adicionar usuário</h2>
+      <button type="button" id="fecharAcesso" class="fechar-time" aria-label="Fechar">×</button>
+    </header>
+    <p id="alvoAcesso"></p>
+    <fieldset id="dadosAcesso">
+      <label id="campoModo">Conta no SYNGEST
+        <select id="modoAcesso">
+          <option value="vincular">Vincular conta existente</option>
+          <option value="criar">Criar conta</option>
+        </select>
+      </label>
+      <label>Perfil nesta turma
+        <select id="perfilUsuario">
+          <option value="JOGADOR">Jogador</option>
+          <option value="ADMIN">Administrador</option>
+        </select>
+      </label>
+      <label id="opcaoAdminAtleta" hidden>
+        <input type="checkbox" id="adminAtleta">
+        <span id="textoAdminAtleta">Também joga nesta turma</span>
+      </label>
+      <label id="campoAtleta">Atleta da turma
+        <select id="jogadorUsuario"><option value="">Selecione o jogador</option></select>
+      </label>
+      <label id="campoNomeUsuario">Nome
+        <input type="text" id="nomeUsuario" maxlength="120" autocomplete="off">
+      </label>
+      <div id="identificacaoAcesso">
+        <label>E-mail<input type="email" id="emailUsuario" maxlength="254" autocomplete="off"></label>
+        <label>CPF<input type="text" id="cpfUsuario" inputmode="numeric" maxlength="14" autocomplete="off"></label>
+      </div>
+    </fieldset>
+    <p id="avisoAcesso"></p>
+    <p id="erroAcesso" role="alert"></p>
+    <footer>
+      <button type="button" class="bt-claro" id="cancelarAcesso">Cancelar</button>
+      <button id="salvarAcesso" type="submit">Vincular conta</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="editarTime" class="janela-time" aria-labelledby="tituloEditarTime">
+  <form id="formTime">
+    <header><h2 id="tituloEditarTime">Novo adversário</h2>
+      <button type="button" class="fechar-time" aria-label="Fechar" id="fecharTime">×</button>
+    </header>
+    <label id="campoNomeTime">Nome do adversário
+      <input type="text" autocomplete="off" id="nomeAdversario" placeholder="Ex. Nova União" maxlength="120" required>
+    </label>
+    <div class="editar-imagem">
+      <div id="previaTime"></div>
+      <div>
+        <label for="arquivoTime">Escudo</label>
+        <input type="file" id="arquivoTime" accept="image/png,image/jpeg,image/webp">
+        <small>PNG, JPG ou WebP de até 5 MB. O escudo é opcional.</small>
+        <button type="button" id="retirarEscudo" class="link-time" hidden>Remover escudo</button>
+      </div>
+    </div>
+    <p id="erroTime" role="alert"></p>
+    <footer>
+      <button type="button" id="cancelarTime" class="bt-claro">Cancelar</button>
+      <button id="salvarTime" type="submit">Salvar adversário</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="avisosClube" class="janela-time" aria-labelledby="tituloAvisos">
+  <header><h2 id="tituloAvisos">Avisos</h2><button class="fechar-time" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></header>
+  <div id="recadosClube"></div>
+</dialog>
 
 <script src="js/utils.js"></script>
 <script src="js/api.js"></script>
@@ -2491,7 +2664,7 @@ async function fazerLogin(){
 
     }
 
-    iniciarSistema()
+    await iniciarSistema()
 
   } catch (err){
 
@@ -2570,6 +2743,574 @@ function carregarNomeTurma(){
   })
 }
 
+// Identidade da turma e adversários. Descartar respostas de sessões anteriores.
+const clubes = (() => {
+  const el = id => document.getElementById(id)
+  const todos = seletor => document.querySelectorAll(seletor)
+  const criar = (tag, texto, classe) => {
+    const no = document.createElement(tag)
+    if (texto != null) no.textContent = texto
+    if (classe) no.className = classe
+    return no
+  }
+  const iniciais = nome => (nome || "Time").trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase()
+  const texto = v => v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim()
+  const selecionada = () => JSON.parse(localStorage.getItem("turmaSelecionada"))
+  let atual = null, edicao = null, ano = "", competicoes = [], avisosDisciplina = []
+  let consulta = 0, leitura = 0
+  const mesma = s => !!s && atual === s && Number(selecionada()?.turma_id) === s.id
+  const admin = () => mesma(atual) && atual.perfil === "ADMIN"
+  const rival = id => atual?.adversarios.find(a => Number(a.id) === Number(id))
+  const equipe = () => admin() && document.body.dataset.tipoGestao === "equipe_amadora"
+  const nomeCopa = c => [c.nome,c.temporada].filter(Boolean).join(" · ")
+  const ativa = () => competicoes.find(c=>String(c.id)===el("copaPainel").value)
+  const modalidade = valor => ({futebol:"Futebol",futebol7:"Fut 7",futsal:"Futsal",volei:"Vôlei",basquete:"Basquete",handebol:"Handebol"})[valor] || "Minha turma"
+
+  function escudo(nome, url) {
+    const caixa = criar("span", null, "brasao")
+    if (url && /^data:image\/(webp|png);base64,/.test(url)) {
+      const img = criar("img")
+      img.alt = ""
+      img.src = url
+      caixa.appendChild(img)
+    } else {
+      const sigla = criar("span",iniciais(nome))
+      caixa.appendChild(sigla)
+    }
+    caixa.setAttribute("aria-hidden","true")
+    return caixa
+  }
+
+  function cabecalho() {
+    if (!atual) return
+    const {nome, imagem, esporte} = atual
+    todos(".trocarClube").forEach(bt=>{
+      const legenda = criar("span")
+      legenda.append(criar("strong",nome),criar("small",esporte))
+      bt.replaceChildren(escudo(nome,imagem),legenda)
+      bt.disabled = !atual.multiplas
+      bt.title = atual.multiplas ? "Trocar de turma" : nome
+    })
+    el("escudoAtual").replaceChildren(escudo(nome,imagem))
+    el("nomeDaEquipe").textContent = nome
+    el("alterarEscudo").textContent = imagem ? "Alterar escudo" : "Adicionar escudo"
+    el("tituloSistema").textContent = nome
+  }
+
+  function encerrar() {
+    atual = edicao = null
+    consulta++
+    leitura++
+    ano = ""
+    competicoes = []
+    avisosDisciplina = []
+    for (const id of ["editarTime","avisosClube"]) if (el(id).open) el(id).close()
+    for (const id of ["listaRivais","escudoAtual","imagemRival","recadosClube","previaTime","escolherRival","copaPainel","disciplinaPainel","artilheirosPainel","ultimosPainel","painelProximosJogos"]) el(id).textContent = ""
+    el("buscarRival").value = ""
+    el("arquivoTime").value = ""
+    el("tipoJogo").value = "rachao"
+    el("adversarioJogo").value = ""
+    el("nomeAdversario").value = ""
+    el("tipoConta").textContent = el("nomeDaEquipe").textContent = el("tituloSistema").textContent = ""
+    el("listaJogosAgendados").textContent = el("historicoJogos").textContent = ""
+    el("rivalJogo").hidden = true
+    el("cancelarTroca").hidden = true
+    el("avisosTime").classList.remove("com-avisos")
+    el("sistema").classList.remove("compacto")
+    el("recolherClubes").setAttribute("aria-expanded","true")
+    el("recolherClubes").setAttribute("aria-label","Recolher menu")
+    todos(".trocarClube, .iniciais-conta, #nomeUsuarioLogado").forEach(n=>n.textContent="")
+  }
+
+  function iniciar(turma,usuario,cadastro) {
+    if (!turma) return
+    const id = Number(turma.turma_id)
+    const nome = cadastro?.nome || turma.turma_nome || "Minha turma"
+    atual = {id, perfil:turma.perfil, nome, imagem:null, esporte:modalidade(cadastro?.modalidade),
+      multiplas: (JSON.parse(localStorage.getItem("turmasUsuario"))||[]).length>1,
+      adversarios:[], rota:"/identidade/"+id}
+    const conta = usuario?.nome || (admin() ? "Administrador" : "Jogador")
+    el("nomeUsuarioLogado").textContent = conta
+    el("tipoConta").textContent = acessos.nomePerfil(turma)
+    todos(".iniciais-conta").forEach(n=>n.textContent=iniciais(conta))
+    cabecalho()
+    carregar()
+  }
+
+  async function carregar() {
+    const s = atual, v = ++leitura
+    if (!mesma(s)) return
+    s.carregando = true
+    el("alterarEscudo").disabled = el("novoRival").disabled = true
+    s.erro = false
+    try {
+      const dados = await apiGet(s.rota)
+      if (!mesma(s) || leitura !== v) return
+      if (!Array.isArray(dados?.adversarios)) throw new Error()
+      s.imagem = dados.escudo
+      s.adversarios = dados.adversarios
+    } catch {
+      if (mesma(s) && leitura===v) s.erro = true
+    } finally {
+      if (mesma(s) && leitura===v) {
+        s.carregando = false
+        atualizar()
+      }
+    }
+  }
+
+  function atualizar() {
+    cabecalho()
+    listar()
+    const select = el("escolherRival"), salvo = select.value
+    select.replaceChildren(new Option("Selecione o adversário",""))
+    for (const a of atual.adversarios) select.appendChild(new Option(a.nome,String(a.id)))
+    select.appendChild(new Option("Digitar só o nome", "manual"))
+    select.value = salvo==="manual" || rival(salvo) ? salvo : ""
+    selecionarRival()
+    el("falhaTime").hidden = !atual.erro
+    el("falhaRivais").hidden = !atual.erro
+    el("alterarEscudo").disabled = el("novoRival").disabled = atual.erro || atual.carregando
+    atualizarConfrontos()
+    if (admin()) painel()
+    else meuPainel.escudos()
+  }
+
+  function listar() {
+    if (!admin()) return
+    const lista = el("listaRivais"), filtro = texto(el("buscarRival").value)
+    lista.replaceChildren()
+    if (atual.erro || atual.carregando) {
+      lista.textContent = atual.carregando ? "Carregando times…" : "Não foi possível carregar os adversários."
+      return
+    }
+    for (const a of atual.adversarios) {
+      if (!texto(a.nome).includes(filtro)) continue
+      const linha = criar("div",null,"adversario-item")
+      const btn = criar("button","Editar","bt-claro")
+      btn.type="button"
+      btn.setAttribute("aria-label","Editar "+a.nome)
+      btn.onclick=()=>editar("rival",a)
+      linha.append(escudo(a.nome,a.escudo),criar("strong",a.nome),btn)
+      lista.appendChild(linha)
+    }
+    if (!lista.childElementCount) lista.textContent = filtro ? "Nenhum time encontrado." : "Nenhum adversário cadastrado nesta turma."
+  }
+
+  function editar(origem, time) {
+    if (!admin() || edicao) return
+    if (atual.erro || atual.carregando) {
+      if (atual.erro) carregar()
+      mostrarToast("Aguarde a atualização do cadastro de times.","error")
+      return
+    }
+    const proprio = origem==="clube"
+    edicao = {origem, id:time?.id, proprio, inicial:proprio ? atual.imagem : time?.escudo}
+    el("formTime").reset()
+    el("erroTime").textContent=""
+    el("tituloEditarTime").textContent=proprio ? "Escudo da minha equipe" : time ? "Editar adversário" : "Novo adversário"
+    el("nomeAdversario").disabled=el("campoNomeTime").hidden=proprio
+    el("nomeAdversario").value=proprio ? atual.nome : time?.nome || ""
+    el("salvarTime").textContent=proprio ? "Salvar escudo" : time ? "Salvar alterações" : "Salvar adversário"
+    el("arquivoTime").onchange=lerImagem
+    el("nomeAdversario").oninput=previa
+    el("retirarEscudo").onclick=()=>{
+      edicao.etapa = {}
+      edicao.convertendo=false
+      edicao.imagem=null
+      el("arquivoTime").value=""
+      el("erroTime").textContent=""
+      previa()
+    }
+    el("formTime").onsubmit=salvar
+    el("fecharTime").onclick=el("cancelarTime").onclick=fechar
+    el("editarTime").oncancel=e=>{e.preventDefault();fechar()}
+    ocupar(false)
+    previa()
+    el("editarTime").showModal()
+  }
+
+  function ocupar(sim) {
+    for (const id of ["arquivoTime","retirarEscudo","fecharTime","cancelarTime","salvarTime"]) el(id).disabled=sim
+    el("nomeAdversario").disabled = sim || edicao.proprio
+  }
+
+  function fechar() {
+    if (edicao?.salvando) return
+    el("editarTime").close()
+    el("formTime").reset()
+    el("previaTime").replaceChildren()
+    edicao=null
+  }
+
+  function previa() {
+    const imagem = edicao.imagem===undefined ? edicao.inicial : edicao.imagem
+    el("previaTime").replaceChildren(escudo(el("nomeAdversario").value || "Time",imagem))
+    el("retirarEscudo").hidden = !imagem
+    el("salvarTime").disabled = !!edicao.convertendo || (edicao.proprio && (edicao.imagem===undefined || (!imagem&&!edicao.inicial)))
+  }
+
+  async function lerImagem() {
+    const arquivo=el("arquivoTime").files[0]
+    if (!arquivo) return
+    const ed = edicao, etapa = ed.etapa = {}
+    ed.convertendo=true
+    el("salvarTime").disabled=true
+    el("erroTime").textContent=""
+    let url
+    try {
+      if (!["image/png","image/jpeg","image/webp"].includes(arquivo.type) || arquivo.size>5242880 || !arquivo.size) throw new Error()
+      url=URL.createObjectURL(arquivo)
+      const foto = new Image()
+      foto.src=url
+      await foto.decode()
+      if (edicao!==ed || etapa!==ed.etapa) return
+      const lado = Math.max(foto.naturalWidth, foto.naturalHeight)
+      const escala = Math.min(1, 256/lado)
+      const canvas=document.createElement("canvas")
+      canvas.width=Math.max(1,Math.round(foto.naturalWidth*escala))
+      canvas.height=Math.max(1,Math.round(foto.naturalHeight*escala))
+      canvas.getContext("2d").drawImage(foto,0,0,canvas.width,canvas.height)
+      ed.imagem=canvas.toDataURL("image/webp",.92)
+      ed.convertendo=false
+      previa()
+    } catch {
+      if (edicao!==ed || etapa!==ed.etapa) return
+      el("arquivoTime").value=""
+      el("erroTime").textContent="Escolha uma imagem PNG, JPG ou WebP válida de até 5 MB."
+      ed.convertendo=false
+      ed.imagem=undefined
+      previa()
+      el("salvarTime").disabled=true
+    } finally { if(url) URL.revokeObjectURL(url) }
+  }
+
+  async function salvar(e) {
+    e.preventDefault()
+    const ed=edicao, s=atual
+    if (!ed || ed.salvando || ed.convertendo || !admin() || el("salvarTime").disabled) return
+    const nome = el("nomeAdversario").value.trim()
+    if (!ed.proprio && !nome) { el("erroTime").textContent="Informe o nome do adversário.";return }
+    const dados = {escudo:ed.imagem}
+    ed.salvando=true
+    ocupar(true)
+    el("erroTime").textContent=""
+    try {
+      const rota=s.rota+"/adversarios"
+      const resposta = ed.proprio ? await apiPut(s.rota+"/escudo",dados)
+        : ed.id ? await apiPut(rota+"/"+ed.id,{nome,...dados}) : await apiPost(rota,{nome,...dados})
+      if (!mesma(s) || edicao!==ed) return
+      if (!resposta || (!ed.proprio && !resposta.id)) throw new Error()
+      if (ed.proprio) s.imagem=resposta.escudo
+      else {
+        s.adversarios=s.adversarios.filter(a=>a.id!==resposta.id)
+        s.adversarios.push(resposta)
+        s.adversarios.sort((a,b)=>a.nome.localeCompare(b.nome,"pt-BR"))
+        el("buscarRival").value=""
+      }
+      ed.salvando=false
+      fechar()
+      atualizar()
+      if (ed.origem==="jogo") {
+        el("escolherRival").value=String(resposta.id)
+        selecionarRival()
+      }
+      mostrarToast(ed.proprio?"Escudo atualizado.":"Adversário salvo.")
+    } catch (erro) {
+      if (mesma(s) && edicao===ed) {
+        ed.salvando=false
+        ocupar(false)
+        el("erroTime").textContent=erro?.erro || erro?.message || "Não foi possível salvar. Tente novamente."
+      }
+    }
+  }
+
+  function selecionarRival(limpar=false) {
+    const desafio=el("tipoJogo").value==="desafio"
+    const select=el("escolherRival")
+    if (!desafio || limpar) {
+      select.value=""
+      el("adversarioJogo").value=""
+    }
+    const soNome=select.querySelector('option[value="manual"]')
+    if (soNome) soNome.hidden=!el("competicaoJogo").value
+    if (!el("competicaoJogo").value && select.value==="manual") select.value=""
+    const time=rival(select.value)
+    const manual=select.value==="manual"
+    el("rivalJogo").hidden=!desafio
+    el("campoRivalLivre").hidden=!manual
+    if (!manual) el("adversarioJogo").value=time?.nome || ""
+    el("imagemRival").replaceChildren(escudo(time?.nome || "?",time?.escudo))
+  }
+
+  function vinculo() {
+    if (el("tipoJogo").value!=="desafio") return {}
+    const chave=el("escolherRival").value
+    if (chave==="manual") {
+      const nome=el("adversarioJogo").value.trim()
+      if (!nome) {mostrarToast("Informe o nome do adversário.","error");return null}
+      return {adversario:nome}
+    }
+    if (rival(chave)) return {adversario_id:Number(chave)}
+    if (el("competicaoJogo").value) {mostrarToast("Selecione ou cadastre o adversário da competição.","error");return null}
+    return {}
+  }
+
+  const nomeRival = jogo => jogo.adversario_nome || jogo.competicao?.adversario
+  const tipo = jogo => jogo.tipo_jogo?.toLowerCase()==="desafio" ? "Desafio" : "Rachão"
+  const dataJogo = j => String(j.data || "").slice(0,10)
+  const dataBreve = j => {
+    const dia = dataJogo(j)
+    return /^\d{4}-\d{2}-\d{2}$/.test(dia)
+      ? new Date(dia+"T12:00:00").toLocaleDateString("pt-BR",{day:"2-digit",month:"short"}).replace(" de "," ").replace(".","") : "Sem data"
+  }
+  const horario = j => [dataBreve(j),j.hora?.slice(0,5)].filter(Boolean).join(" · ")
+  const ordem = (a,b) => (dataJogo(a)+(a.hora||"")).localeCompare(dataJogo(b)+(b.hora||""))
+  function proximos() {
+    const agora = new Date()
+    const hoje = [agora.getFullYear(),String(agora.getMonth()+1).padStart(2,"0"),String(agora.getDate()).padStart(2,"0")].join("-")
+    return jogosAgendados.filter(j=>dataJogo(j)>=hoje).sort(ordem)
+  }
+
+  function times(jogo) {
+    const par = criar("span",null,"par-times")
+    const outro = nomeRival(jogo)
+    const lado = (nome,imagem)=>{
+      const box=criar("span",null,"lado-time")
+      box.append(escudo(nome,imagem),criar("strong",nome))
+      return box
+    }
+    par.appendChild(lado(atual.nome,atual.imagem))
+    if (outro) par.append(criar("b","×"),lado(outro,rival(jogo.adversario_id)?.escudo))
+    return par
+  }
+
+  function decorar(card,jogo) {
+    if (!card || !mesma(atual) || !nomeRival(jogo)) return
+    const header=card.querySelector(".historico-header")
+    if (!header) return
+    const antigo=header.querySelector(".par-times")
+    if (antigo) antigo.replaceWith(times(jogo))
+    else header.prepend(times(jogo))
+  }
+
+  function atualizarConfrontos() {
+    for (const j of jogosAgendados) decorar(el("jogo-card-"+j.id),j)
+    historicoJogos.forEach((j,i)=>decorar(el("jogo-"+i)?.closest(".historico-card"),j))
+  }
+
+  async function abrirPartida(id) {
+    const s=atual
+    await mostrarSecao("jogos")
+    if (!mesma(s)) return
+    if (el("listaJogosAgendados").style.display!=="block") toggleJogosAgendados()
+    const cartao=el("jogo-card-"+id)
+    if (!cartao) return mostrarToast("Jogo indisponível. Atualize a agenda.","error")
+    if (!el("detalhe-jogo-"+id)) await abrirJogo(id)
+    cartao.scrollIntoView({block:"start"})
+  }
+
+  async function novoJogo() {
+    const s=atual
+    if (!admin() || !el("btnCriarJogo")) return
+    await mostrarSecao("jogos")
+    if (!mesma(s)) return
+    if (el("formularioCadastroJogo").style.display!=="block") toggleCadastroJogo()
+    el("dataJogo").focus()
+  }
+
+  function agenda(lista) {
+    const area=el("painelProximosJogos")
+    area.replaceChildren()
+    const j=lista[0]
+    const bloco=criar("div",null,"destaque-jogo")
+    const cab=criar("span",null,"titulo-jogo")
+    cab.appendChild(criar("strong","Próximo jogo"))
+    if (j) {
+      cab.appendChild(criar("small",j.competicao?.rodada || tipo(j)))
+      const acao=criar("button",null,"abrir-jogo")
+      acao.type="button"
+      acao.onclick=()=>abrirPartida(j.id)
+      acao.append(cab,criar("span",j.competicao?.nome || (nomeRival(j) ? "Amistoso" : tipo(j))), times(j))
+      const rodape=criar("span",null,"detalhes-agenda")
+      rodape.append(criar("span",horario(j)),criar("span",j.local || "Local a definir"))
+      acao.appendChild(rodape)
+      bloco.appendChild(acao)
+    } else {
+      bloco.append(cab,escudo(atual.nome,atual.imagem),criar("p","Nenhum próximo jogo agendado."))
+      if (!el("novoJogoPainel").hidden) {
+        const botao=criar("button","Agendar jogo")
+        botao.onclick=novoJogo
+        bloco.appendChild(botao)
+      }
+    }
+    area.appendChild(bloco)
+    for (const outro of lista.slice(1,3)) {
+      const botao=criar("button",null,"outro-jogo")
+      botao.append(criar("span",horario(outro)),criar("strong",nomeRival(outro)||tipo(outro)))
+      botao.onclick=()=>abrirPartida(outro.id)
+      area.appendChild(botao)
+    }
+  }
+
+  function painel() {
+    if (!admin() || !document.body.dataset.tipoGestao) {
+      if (mesma(atual)) el("avisosTime").classList.toggle("com-avisos",proximos().length>0)
+      return
+    }
+    const tudo=[...jogosAgendados,...historicoJogos]
+    const anos=[...new Set(tudo.map(j=>dataJogo(j).slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse()
+    if (!equipe() || !anos.includes(ano)) ano=""
+    todos(".anoClube").forEach(select=>{
+      select.hidden=!equipe() || !el("painel").classList.contains("ativa") || !anos.length
+      const curto = select.parentElement.id==="linhaClube"
+      select.replaceChildren(new Option(curto?"Todos os anos":"Todas as temporadas",""))
+      for(const a of anos) select.appendChild(new Option(curto?a:"Temporada "+a,a))
+      select.value=ano
+    })
+    const filtra = j => !ano || dataJogo(j).startsWith(ano)
+    const proximas=proximos().filter(filtra)
+    agenda(proximas)
+    el("avisosTime").classList.toggle("com-avisos",proximas.length>0)
+    if (!equipe()) return
+    const historico=historicoJogos.filter(filtra).sort((a,b)=>ordem(b,a))
+    el("equipeJogos").textContent=historico.length
+    el("totalAdversarios").textContent=atual.erro ? "—" : atual.adversarios.length
+    const ultimos=el("ultimosPainel")
+    ultimos.replaceChildren()
+    if (!historico.length) ultimos.textContent="Nenhum jogo finalizado neste período."
+    for (const jogo of historico.slice(0,3)) {
+      const linha=criar("div",null,"linha-resumo")
+      const nome=nomeRival(jogo)
+      linha.append(criar("small",dataBreve(jogo)),escudo(nome||atual.nome,nome?rival(jogo.adversario_id)?.escudo:atual.imagem),
+        criar("strong",nome||tipo(jogo)),criar("small",jogo.competicao?.rodada || (nome?"Amistoso":jogo.local)))
+      ultimos.appendChild(linha)
+    }
+    const escolhido=el("copaPainel")
+    const anterior=escolhido.value
+    competicoes=[]
+    for (const partida of [...proximas,...historico,...jogosAgendados.filter(filtra)]) {
+      const c=partida.competicao
+      if (c && !competicoes.some(x=>x.id===c.id)) competicoes.push(c)
+    }
+    escolhido.replaceChildren()
+    for (const c of competicoes) escolhido.appendChild(new Option(nomeCopa(c),String(c.id)))
+    if (competicoes.some(c=>String(c.id)===anterior)) escolhido.value=anterior
+    escolhido.hidden=!competicoes.length
+    estatisticas()
+  }
+
+  function atletaLinha(a,nota,classe,ordem) {
+    const linha=criar("div",null,"linha-resumo")
+    const j=jogadores.find(p=>Number(p.id)===Number(a.id))
+    if (ordem) linha.appendChild(criar("small",String(ordem)+"º"))
+    const avatar=criar("span",iniciais(a.nome),"foto-resumo")
+    if (j?.foto_url) {
+      const img=criar("img")
+      img.alt=""
+      img.src=j.foto_url
+      img.onerror=()=>{avatar.textContent=iniciais(a.nome)}
+      avatar.replaceChildren(img)
+    }
+    const info=criar("div")
+    info.appendChild(criar("strong",a.nome))
+    if (!ordem && j?.posicao) info.appendChild(criar("small",j.posicao))
+    linha.append(avatar,info,criar("b",nota,classe))
+    return linha
+  }
+
+  async function estatisticas() {
+    const s=atual, c=ativa(), v=++consulta
+    const disciplina=el("disciplinaPainel"), gols=el("artilheirosPainel")
+    avisosDisciplina=[]
+    el("avisosTime").classList.toggle("com-avisos",proximos().length>0)
+    el("nomeCopaGols").textContent=c?nomeCopa(c):""
+    todos("[data-equipe] button[onclick='clubes.boletim()']").forEach(bt=>bt.hidden=!c)
+    disciplina.textContent=gols.textContent=c?"Consultando súmulas…":"Vincule um jogo a uma competição para acompanhar os atletas."
+    if (!c || !equipe()) return
+    // A agenda e o cadastro podem terminar de carregar ao mesmo tempo.
+    // Compartilhe apenas a consulta em andamento, sem guardar resultados antigos.
+    if (s.consultaCopa?.id!==c.id) {
+      s.consultaCopa={id:c.id, dados:apiGet("/competicoes/"+s.id+"/"+c.id+"/sumulas")}
+    }
+    const pendente=s.consultaCopa
+    try {
+      const dados=await pendente.dados
+      if (!mesma(s) || v!==consulta) return
+      const limite=dados.regulamento?.regras?.limiteAmarelos
+      const alertas=dados.atletas.filter(a=>a.suspensao>0 || (limite>1 && a.ciclo===limite-1))
+      avisosDisciplina=alertas.map(a=>a.nome+" · "+(a.suspensao?"Suspenso":"Pendurado")+" · "+nomeCopa(c))
+      if (alertas.length) el("avisosTime").classList.add("com-avisos")
+      disciplina.replaceChildren()
+      for (const a of alertas.slice(0,3)) disciplina.appendChild(atletaLinha(a,a.suspensao?"Suspenso":"Pendurado",a.suspensao?"impedido":"pendurado"))
+      if (!alertas.length) disciplina.textContent=dados.jogos.some(j=>j.eventos) ? "Sem alertas de cartões nas súmulas lançadas." : "Ainda não há súmulas finalizadas."
+      const lideres=dados.atletas.filter(a=>a.gols>0).sort((a,b)=>b.gols-a.gols || a.nome.localeCompare(b.nome,"pt-BR"))
+      gols.replaceChildren()
+      lideres.slice(0,3).forEach((a,i)=>gols.appendChild(atletaLinha(a,a.gols+(a.gols===1?" gol":" gols"),"gols-time",i+1)))
+      if (!lideres.length) gols.textContent="Nenhum gol registrado nesta competição."
+    } catch {
+      if (mesma(s) && v===consulta) disciplina.textContent=gols.textContent="Não foi possível consultar as súmulas."
+    } finally {
+      if (s.consultaCopa===pendente) s.consultaCopa=null
+    }
+  }
+
+  function boletim() {
+    if (equipe() && ativa()) sumulas.abrir(ativa())
+  }
+
+  function avisos() {
+    const lista=el("recadosClube")
+    lista.replaceChildren()
+    for(const j of proximos().slice(0,3)){
+      const botao=criar("button",horario(j)+" · "+(nomeRival(j)||tipo(j))+" · "+(j.local || "Local a definir"),"bt-claro")
+      botao.onclick=()=>{el("avisosClube").close();abrirPartida(j.id)}
+      lista.appendChild(botao)
+    }
+    for(const aviso of avisosDisciplina) lista.appendChild(criar("p",aviso))
+    if (!lista.childElementCount) lista.textContent="Nenhum aviso no momento."
+    el("avisosClube").showModal()
+  }
+
+  function mudarSecao(id,itens) {
+    el("secaoAtual").textContent=itens[id]?.[1] || "SYNGEST"
+    for (const [secao,[botao]] of Object.entries(itens)) {
+      el(botao)?.classList.toggle("menu-ativo",secao===id)
+    }
+    todos(".anoClube").forEach(n=>n.hidden=true)
+    if (id==="painel") {
+      el("novoJogoPainel").hidden=!admin() || !el("btnCriarJogo")
+      painel()
+    }
+  }
+
+  function recolher() {
+    const reduzido=el("sistema").classList.toggle("compacto")
+    el("recolherClubes").setAttribute("aria-expanded",String(!reduzido))
+    el("recolherClubes").setAttribute("aria-label",reduzido?"Expandir menu":"Recolher menu")
+  }
+
+  function trocar() {
+    if (!atual?.multiplas) return
+    el("cancelarTroca").hidden=false
+    selecionarTurma()
+  }
+
+  return {iniciar,encerrar,carregar,listar,editar,selecionarRival,vinculo,decorar,atualizarConfrontos,
+    painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,
+    times,identificacao(){
+      const clube = criar("span",null,"time-linha")
+      clube.append(escudo(atual.nome,atual.imagem),criar("span",atual.nome))
+      return clube
+    },
+    modalidadeAtual(id,valor){
+      if (!mesma(atual) || id!==atual.id) return
+      atual.esporte=modalidade(valor)
+      cabecalho()
+    },
+    filtrarAno(valor){ano=valor;el("copaPainel").value="";painel()}}
+})()
+
 // Uma única rota por seção. O perfil e o cadastro determinam os atalhos.
 const navegacaoMobile = (() => {
   const porId = id => document.getElementById(id)
@@ -2580,6 +3321,7 @@ const navegacaoMobile = (() => {
   const tela = window.matchMedia("(max-width: 768px)")
   const itens = {
     painel: ["menuPainel", "Painel", "M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"],
+    meuPainel: ["menuMeuPainel", "Meu Painel", "M3 10l9-7 9 7v11h-6v-7H9v7H3z"],
     jogadores: ["menuJogadores", "Elenco", "M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7.5M21 21v-2a6 6 0 0 0-4-5.7"],
     jogos: ["menuJogos", "Jogos", "M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"],
     competicao: ["menuCompeticao", "Competição", "M6 3h12v6a6 6 0 0 1-12 0zM6 5H2a7 7 0 0 0 5 7M18 5h4a7 7 0 0 1-5 7M12 15v6M7 21h10"],
@@ -2613,6 +3355,8 @@ const navegacaoMobile = (() => {
     fechar()
     barra.hidden = true
     document.body.dataset.perfilMenu = perfil || ""
+    porId("menuMeuPainel").hidden = perfil!=="JOGADOR"
+    porId("grupoGestao").textContent = perfil==="JOGADOR" ? "Minha turma" : "Gestão"
     botoes.forEach(botao => botao.remove())
     botoes = []
     atual = ""
@@ -2623,14 +3367,14 @@ const navegacaoMobile = (() => {
     const modo = document.body.dataset.tipoGestao
     const competicao = document.body.dataset.competicao === "admin"
     const principais = jogador
-      ? ["jogadores", "jogos", "ranking", "historico", "sair"]
+      ? ["meuPainel", "jogadores", "jogos", "ranking"]
       : ["painel", "jogadores", "jogos", competicao ? "competicao" : "financeiro"]
 
     for(const [secao, [id, nome, desenho]] of Object.entries(itens)){
       const origem = porId(id)
       const principal = principais.includes(secao)
       if(!origem || origem.hidden || origem.style.display === "none") continue
-      if(jogador && !principal) continue
+      if(jogador && !principal && !["historico","sair"].includes(secao)) continue
       if(secao === "competicao" && !competicao) continue
       if(!modo && ["painel","financeiro","relatorios"].includes(secao)) continue
       const botao = document.createElement("button")
@@ -2638,6 +3382,9 @@ const navegacaoMobile = (() => {
       botao.id = id + "Mobile"
       botao.dataset.secao = secao
       botao.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg>${nome}`
+      origem.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg><span>${nome}</span>`
+      origem.title = nome
+      origem.setAttribute("aria-label",nome)
       botao.onclick = () => {
         fechar()
         if(!origem.hidden && origem.style.display !== "none") origem.click()
@@ -2646,11 +3393,12 @@ const navegacaoMobile = (() => {
       else extras.appendChild(botao)
       botoes.push(botao)
     }
-    mais.hidden = jogador
+    mais.hidden = !extras.childElementCount
     barra.hidden = false
   }
 
   function selecionar(id){
+    clubes.mudarSecao(id,itens)
     let noMenu = false
     for(const botao of botoes){
       if(botao.dataset.secao === id){
@@ -2680,6 +3428,8 @@ function configurarModoGestao(turma){
   configurarFinanceiro(modo)
   abaCompeticao.configurar(modo, turma)
   if(!modo){
+    acessos.limpar()
+    clubes.encerrar()
     navegacaoMobile.configurar(null)
     limparRelatorios()
     fecharModalAvaliacao()
@@ -2689,27 +3439,36 @@ function configurarModoGestao(turma){
 
 async function iniciarSistema(){
 
-  let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
-
-  let turmaSelecionada = localStorage.getItem("turmaSelecionada")
-
-  if(turmaSelecionada){
-    turmaSelecionada = JSON.parse(turmaSelecionada)
-  }
-
   configurarModoGestao(null)
-  document.getElementById("telaLogin").style.display = "none"
-  document.getElementById("sistema").style.display = "flex"
-
-  // 🔥 USUÁRIO AINDA NÃO SELECIONOU UMA TURMA
-  if(!turmaSelecionada){
-
-    await selecionarTurma()
+  historicoJogos=[]
+  jogosAgendados=[]
+  let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
+  if (!usuario) return
+  document.getElementById("sistema").style.display="none"
+  let lista
+  try {
+    lista = await acessos.sincronizar()
+  } catch {
+    logout()
+    mostrarToast("Não foi possível verificar o acesso. Entre novamente.","error")
     return
   }
+  if (!lista) return
+  if (!lista.turmas.length) {
+    logout()
+    mostrarToast("Sua conta não possui turmas vinculadas. Fale com o administrador.","error")
+    return
+  }
+  const turmaSelecionada=lista.turma
+  document.getElementById("telaLogin").style.display="none"
+  if (!turmaSelecionada) {
+    selecionarTurma(lista.turmas)
+    return
+  }
+  document.getElementById("sistema").style.display="flex"
 
 // 🔐 CONTROLE DE MENUS POR PERFIL
-if(turmaSelecionada.perfil === "JOGADOR"){
+  if(acessos.jogador()){
 
   document.getElementById("menuPainel").style.display = "none"
   document.getElementById("menuRelatorios").style.display = "none"
@@ -2722,11 +3481,10 @@ if(turmaSelecionada.perfil === "JOGADOR"){
 
   document.getElementById("cadastroJogador").style.display = "none"
     navegacaoMobile.configurar("JOGADOR")
-
-  
-await carregarJogadores()
-
-mostrarSecao("jogadores")
+    clubes.iniciar({...turmaSelecionada,perfil:"JOGADOR"},usuario)
+    acessos.botaoVisao()
+    carregarJogosAgendados()
+    await mostrarSecao("meuPainel")
 
   if(turmaSelecionada.tipo_gestao === "mensalistas"){
     await verificarAvaliacoesPendentes()
@@ -2778,6 +3536,8 @@ return
   // Ative o painel só depois dos carregamentos que também chamam atualizarPainel().
   const modo = configurarModoGestao(cadastro)
   navegacaoMobile.configurar(turmaSelecionada.perfil)
+  clubes.iniciar(turmaSelecionada,usuario,cadastro)
+  acessos.botaoVisao()
   if(!modo){
     mostrarToast("Confira o tipo de gestão no cadastro da turma.", "error")
     mostrarSecao("jogadores")
@@ -2792,6 +3552,7 @@ return
   mostrarAniversarios()
   mostrarRanking()
   carregarJogosAgendados()
+  if(mensalistas && turmaSelecionada.jogador_id) await verificarAvaliacoesPendentes()
 
 let dataSalva = localStorage.getItem("dataJogo")
 let localSalvo = localStorage.getItem("localJogo")
@@ -2818,7 +3579,7 @@ document.getElementById("localJogo").addEventListener("input", function(){
 
 function turmaDoJogadorMensalista(){
   const turma = JSON.parse(localStorage.getItem("turmaSelecionada"))
-  if(turma?.perfil !== "JOGADOR" || turma.tipo_gestao !== "mensalistas") return null
+  if(!turma?.jogador_id || turma.tipo_gestao !== "mensalistas") return null
   return Number(turma.turma_id) || null
 }
 
@@ -3731,296 +4492,13 @@ function abrirConfiguracoes(){
 
 }
 
-function preencherDadosUsuario(){
-
-  const jogadorId = document.getElementById("jogadorUsuario").value
-
-  // Se nenhum jogador foi selecionado, limpa os campos
-  if(!jogadorId){
-
-    document.getElementById("nomeUsuario").value = ""
-    document.getElementById("emailUsuario").value = ""
-    document.getElementById("cpfUsuario").value = ""
-
-    return
-  }
-
-  // Procura o jogador selecionado
-  const jogador = jogadores.find(
-    j => Number(j.id) === Number(jogadorId)
-  )
-
-  if(!jogador){
-    console.warn("Jogador não encontrado:", jogadorId)
-    return
-  }
-
-  // Preenche os dados automaticamente
-  document.getElementById("nomeUsuario").value = jogador.nome || ""
-  document.getElementById("emailUsuario").value = jogador.email || ""
-  document.getElementById("cpfUsuario").value = jogador.cpf || ""
-
-}
-
-async function cadastrarUsuario(){
-
-  const nome = document.getElementById("nomeUsuario").value.trim()
-  const email = document.getElementById("emailUsuario").value.trim()
-  const cpf = document.getElementById("cpfUsuario").value.trim()
-  const perfil = document.getElementById("perfilUsuario").value
-  const jogadorId = document.getElementById("jogadorUsuario").value
-
-  const turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    mostrarToast("Nenhuma turma selecionada")
-    return
-  }
-
-  const turmaId = Number(turmaSelecionada.turma_id)
-
-  if(!nome){
-    mostrarToast("Preencha o nome")
-    return
-  }
-
-  if(!email && !cpf){
-    mostrarToast("Informe o e-mail ou CPF")
-    return
-  }
-
-  if(perfil === "JOGADOR" && !jogadorId){
-    mostrarToast("Selecione o jogador")
-    return
-  }
-
-  try {
-
-    const token = localStorage.getItem("token")
-
-    const resposta = await fetch(
-      `${API}/usuarios/${turmaId}`,
-      {
-        method: "POST",
-
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-
-        body: JSON.stringify({
-          nome,
-          email: email || null,
-          cpf: cpf || null,
-          perfil,
-          jogador_id: jogadorId ? Number(jogadorId) : null
-        })
-      }
-    )
-
-    const dados = await resposta.json()
-
-    if(!resposta.ok){
-      mostrarToast(dados.erro || "Erro ao cadastrar usuário")
-      return
-    }
-
-    mostrarToast("Usuário cadastrado")
-
-    carregarUsuarios()
-
-    // Limpar campos
-    document.getElementById("nomeUsuario").value = ""
-    document.getElementById("emailUsuario").value = ""
-    document.getElementById("cpfUsuario").value = ""
-    document.getElementById("perfilUsuario").value = "JOGADOR"
-    document.getElementById("jogadorUsuario").value = ""
-
-  } catch(err) {
-
-    console.error("ERRO AO CADASTRAR USUÁRIO:", err)
-
-    mostrarToast("Erro ao cadastrar usuário")
-  }
-}
-
-function alterarPerfilUsuario(){
-
-  const perfil = document.getElementById("perfilUsuario").value
-
-  const campoJogador = document.getElementById("jogadorUsuario")
-
-  const campoNome = document.getElementById("nomeUsuario")
-  const campoEmail = document.getElementById("emailUsuario")
-  const campoCpf = document.getElementById("cpfUsuario")
-
-  if(perfil === "JOGADOR"){
-
-    // Jogador é obrigatório
-    campoJogador.disabled = false
-
-    // Dados vêm automaticamente do jogador
-    campoNome.readOnly = true
-    campoEmail.readOnly = true
-    campoCpf.readOnly = true
-
-    preencherDadosUsuario()
-
-  } else {
-
-    // Administrador não precisa estar vinculado a um jogador
-    campoJogador.value = ""
-    campoJogador.disabled = true
-
-    // Administrador pode informar seus próprios dados
-    campoNome.readOnly = false
-    campoEmail.readOnly = false
-    campoCpf.readOnly = false
-
-  }
-
-}
-
-async function carregarUsuarios(){
-
-  const turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    console.warn("Nenhuma turma selecionada")
-    return
-  }
-
-  const turmaId = Number(turmaSelecionada.turma_id)
-  const token = localStorage.getItem("token")
-
-  try {
-
-    const res = await fetch(
-      `${API}/usuarios/${turmaId}`,
-      {
-        headers: {
-          "Authorization": `Bearer ${token}`
-        }
-      }
-    )
-
-    const dados = await res.json()
-
-    if(!res.ok){
-      console.error("Erro ao carregar usuários:", dados)
-      mostrarToast(dados.erro || "Erro ao carregar usuários")
-      return
-    }
-
-    const lista = document.getElementById("listaUsuarios")
-
-    lista.innerHTML = ""
-
-    dados.forEach(usuario => {
-
-      lista.innerHTML += `
-        <tr>
-          <td>${usuario.nome || ""}</td>
-          <td>${usuario.email || ""}</td>
-          <td>${usuario.cpf || ""}</td>
-          <td>${usuario.perfil || ""}</td>
-          <td>
-            <button
-              class="btn-editar"
-              onclick="editarUsuario(${usuario.id})">
-              ✏️ Editar
-            </button>
-
-            <button
-              class="btn-excluir"
-              onclick="excluirUsuario(${usuario.id})">
-              🗑️ Excluir
-            </button>
-          </td>
-        </tr>
-      `
-    })
-
-  } catch(err) {
-
-    console.error("ERRO AO CARREGAR USUÁRIOS:", err)
-
-    mostrarToast("Erro ao carregar usuários")
-  }
-}
-
-let usuarioParaExcluir = null
-
-
-function excluirUsuario(id){
-
-  usuarioParaExcluir = id
-
-  document.getElementById("modalConfirmacao").style.display = "flex"
-}
-
-
-function fecharModalConfirmacao(){
-
-  usuarioParaExcluir = null
-
-  document.getElementById("modalConfirmacao").style.display = "none"
-}
-
-
-async function confirmarExclusaoUsuario(){
-
-  if(!usuarioParaExcluir) return
-
-  try {
-
-    await apiDelete(`/usuarios/${usuarioParaExcluir}`)
-
-    mostrarToast("Usuário excluído")
-
-    fecharModalConfirmacao()
-
-    carregarUsuarios()
-
-  } catch(err) {
-
-    console.error("Erro ao excluir usuário:", err)
-
-    mostrarToast("Erro ao excluir usuário", "error")
-
-  }
-}
-
-let usuarioEditando = null
-
-function editarUsuario(id){
-
-  let usuario = document.querySelectorAll("#listaUsuarios li")
-
-  // 🔥 melhorar isso depois com find no backend
-  usuarioEditando = id
-
-  let usuarioLogado = JSON.parse(localStorage.getItem("usuarioLogado"))
-
-  apiGet(`/usuarios/${usuarioLogado.turma_id}`)
-  .then(dados => {
-
-    let u = dados.find(u => u.id === id)
-
-    if(!u) return
-
-    document.getElementById("nomeUsuario").value = u.nome
-    document.getElementById("loginUsuario").value = u.login
-    document.getElementById("senhaUsuario").value = ""
-
-  })
-}
 
 function abrirAbaConfig(aba){
+  if (!acessos.podeVer("configuracoes")) return
+  document.querySelectorAll(".menu-config button").forEach(btn=>{
+    btn.classList.toggle("aba-ativa",btn.getAttribute("onclick").includes("'"+aba+"'"))
+  })
+  if(aba==="adversarios") clubes.listar()
 
   let abas = document.querySelectorAll(".aba-config")
 
@@ -4038,71 +4516,38 @@ function abrirAbaConfig(aba){
 
   // 🔥 carregamento automático
   if(aba === "usuarios"){
-    carregarUsuarios()
+    return acessos.listar()
   }
 
-  if(aba === "sistema"){
-    document.getElementById("nomeSistema").value =
-      localStorage.getItem("nomeSistema") || ""
-  }
-
-  if(aba === "permissoes"){
-  carregarUsuariosPermissoes()
-}
 }
 
-async function selecionarTurma(){
-
-  console.log("🔥 entrou na função de seleção de turma")
-
-  let turmas = []
-
-  try {
-
-    const turmasSalvas = localStorage.getItem("turmasUsuario")
-
-    if(turmasSalvas){
-      turmas = JSON.parse(turmasSalvas)
+async function selecionarTurma(turmas) {
+  if (!turmas) {
+    try {
+      const anterior=JSON.parse(localStorage.getItem("turmaSelecionada"))
+      const lista=await acessos.sincronizar()
+      if(!lista) return
+      if(!lista.turma || lista.turma.perfil!==anterior?.perfil ||
+          lista.turma.jogador_id!==anterior?.jogador_id ||
+          lista.turma.usuario_turma_id!==anterior?.usuario_turma_id) {
+        location.reload()
+        return
+      }
+      turmas=lista.turmas
+    } catch {
+      mostrarToast("Não foi possível atualizar suas turmas.","error")
+      return
     }
-
-    console.log("✅ turmas do usuário:", turmas)
-
-  } catch (err) {
-
-    console.error("❌ erro ao carregar turmas:", err)
-
-    mostrarToast("Erro ao carregar suas turmas")
-
-    return
   }
-
-  if(!turmas || turmas.length === 0){
-
-    mostrarToast("Você não possui nenhuma turma vinculada")
-
-    return
+  const select=document.getElementById("selectTurma")
+  select.replaceChildren(new Option("Selecione uma turma",""))
+  for(const turma of turmas) {
+    const perfil=acessos.nomePerfil(turma)
+    select.appendChild(new Option(turma.turma_nome+" · "+perfil,turma.turma_id))
   }
-
-  // 🔥 GARANTE QUE O MODAL ABRE
-  document.getElementById("modalTurma").style.display = "flex"
-
-  let select = document.getElementById("selectTurma")
-
-  select.innerHTML =
-    "<option value=''>Selecione uma turma</option>"
-
-  turmas.forEach(t => {
-
-    select.innerHTML += `
-      <option value="${t.turma_id}">
-        ${t.turma_nome} - ${t.perfil}
-      </option>
-    `
-
-  })
-
-  console.log("🔥 modal de seleção aberto")
+  document.getElementById("modalTurma").style.display="flex"
 }
+
 
 function confirmarTurma(){
 
@@ -4134,6 +4579,8 @@ function confirmarTurma(){
     return
   }
 
+  sessionStorage.removeItem("visaoAtleta")
+  for (const chave of ["dataJogo","localJogo","jogoAberto","presencas"]) localStorage.removeItem(chave)
   // 🔥 Guarda a turma completa selecionada
   localStorage.setItem(
     "turmaSelecionada",
@@ -4152,47 +4599,13 @@ async function salvarConfiguracoesSistema(){
     return
   }
 
-  let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
-
-  if(!usuario || !usuario.turma_id){
-    mostrarToast("Erro: turma não identificada")
-    return
-  }
-
-  // 🔥 AQUI ESTÁ A CHAVE
-  await apiPut(`/turmas/${usuario.turma_id}`, {
-  nome: nome
-})
-
-  mostrarToast("Nome salvo com sucesso!")
-
-  atualizarTituloSistema()
-}
-
-async function atualizarTituloSistema(){
-
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    return
-  }
-
-  let turmaId = Number(turmaSelecionada.turma_id)
-
-  let res = await fetch(
-    apiGet(`/turmas/${turmaId}`)
-  )
-
-  let turma = await res.json()
-
-  let titulo = document.getElementById("tituloSistema")
-
-  if(turma && turma.nome){
-    titulo.innerText = "⚽ " + turma.nome
-  } else {
-    titulo.innerText = "⚽ Sistema Para controle de Turmas Esportivas"
+  const turma = JSON.parse(localStorage.getItem("turmaSelecionada"))
+  if (!turma || !acessos.administrador()) return
+  try {
+    await apiPut("/turmas/"+turma.turma_id, {nome})
+    location.reload()
+  } catch (erro) {
+    mostrarToast(erro?.erro || erro?.message || "Não foi possível salvar o nome.","error")
   }
 }
 
@@ -4215,6 +4628,7 @@ async function salvarModalidade(){
     modalidade: modalidade
   })
 
+  clubes.modalidadeAtual(turmaId,modalidade)
   mostrarToast("Modalidade atualizada!")
 
   carregarModalidade()
@@ -4289,6 +4703,7 @@ function mostrarPagina(pagina){
 }
 
 async function mostrarSecao(id){
+  if (!acessos.podeVer(id)) return
   if(id === "competicao" && !abaCompeticao.permitida()) return
   if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
   if(id === "painel"){
@@ -4297,6 +4712,7 @@ async function mostrarSecao(id){
     if(modo === "equipe_amadora") atualizarPainel()
   }
 
+  if (id!=="meuPainel") meuPainel.limpar()
   document.querySelectorAll(".secao").forEach(sec => {
     sec.classList.remove("ativa")
     sec.style.display = "none"
@@ -4318,8 +4734,14 @@ async function mostrarSecao(id){
   }
 
   if(id === "jogos"){
-  sumulas.carregar()
-    await carregarJogosAgendados()
+    await Promise.all([sumulas.carregar(),carregarJogosAgendados()])
+  }
+
+  if(document.body.dataset.perfilMenu==="JOGADOR"){
+    if (id==="meuPainel") await meuPainel.carregar()
+    if (id==="jogadores") await carregarJogadores()
+    if (id==="historico") await carregarHistorico()
+    if (id==="ranking") await carregarRanking()
   }
 
   if(id === "competicao") await abaCompeticao.carregar()
@@ -4412,6 +4834,9 @@ if(idFiltros === "filtrosParticipacoes"){
 }
 
 function logout(){
+  sessionStorage.removeItem("visaoAtleta")
+  for (const chave of ["turmasUsuario","dataJogo","localJogo","jogoAberto","presencas"]) localStorage.removeItem(chave)
+  document.getElementById("modalTurma").style.display="none"
 
   //  LIMPA SESSÃO
   localStorage.removeItem("usuarioLogado")
@@ -4429,13 +4854,11 @@ function logout(){
   document.getElementById("telaLogin").style.display = "flex"
 
 }
-function pode(m, a){
-  return permissoes.some(p =>
-    p.modulo === m &&
-    p.acao === a &&
-    p.permitido
-  )
-}
+
+// Não mantenha na aba dados do perfil anterior após uma troca em outra aba.
+window.addEventListener("storage",evento=>{
+  if (["token","turmaSelecionada"].includes(evento.key)) location.reload()
+})
 
 document.addEventListener("DOMContentLoaded", async function(){
 
@@ -4447,40 +4870,8 @@ document.addEventListener("DOMContentLoaded", async function(){
     return
   }
 
-let podeConfig = await usuarioTemPermissao("configuracoes", "acessar")
-
-console.log("Permissão config:", podeConfig)
-
-if(!podeConfig){
-  document.getElementById("btnConfiguracoes").style.display = "none"
-}
-
-
-try{
-
-  let podeCriar = await usuarioTemPermissao(
-    "jogos",
-    "criar"
-  )
-
-  if(!podeCriar){
-
-    document.getElementById(
-      "btnCriarJogo"
-    )?.remove()
-
-  }
-
-}catch(err){
-
-  console.log(
-    "Erro permissões jogos:",
-    err
-  )
-
-}
-
   await iniciarSistema()
+  if (!acessos.administrador()) return
 
   // 🔥 RESTAURAR JOGO 
 let jogoAbertoStorage = localStorage.getItem("jogoAberto")
@@ -4523,6 +4914,8 @@ if(jogoAbertoStorage){
     </select>
 
     <button onclick="confirmarTurma()">Entrar</button>
+  <button id="cancelarTroca" class="bt-claro" hidden onclick="document.getElementById('modalTurma').style.display='none'">Cancelar</button>
+  <button class="bt-claro" type="button" onclick="logout()">Sair da conta</button>
 
   </div>
 </div>

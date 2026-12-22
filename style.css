@@ -2635,3 +2635,510 @@ hr{
     justify-self: end;
   }
 }
+
+/* SYNGEST — navegação, identidade do clube e painel */
+#sistema {background:#f4f7fc;--azul:#225fe9;--marinho:#0c172d;--borda:#dfe6f1;--tinta:#0e1b31}
+#sistema .content {padding:0 26px 42px;min-width:0}
+#sistema .secao {padding:24px;border-radius:16px;border:1px solid var(--borda);box-shadow:0 3px 14px #0c234405}
+#sistema :is(#financeiro,#jogos) {width:100%!important;margin:0!important;min-height:0}
+#sistema :is(.sidebar,#barraClube,.icone-kpi) svg:not(.simbolo-sg) {
+  width:21px;height:21px;flex-shrink:0;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
+}
+#sistema :is(.sidebar,#barraClube,.conta-sg) button {box-shadow:none;transform:none}
+#sistema .sidebar {
+  width:242px;height:100vh;height:100dvh;padding:22px 14px 14px;background:linear-gradient(168deg,#0d192f,#081124);
+  gap:3px;box-shadow:none;scrollbar-width:thin;scrollbar-color:#324461 transparent
+}
+.marca-sg,.conta-sg,.trocarClube,#barraClube,.barra-acoes,#linhaClube,.par-times,.lado-time,.time-linha,.escudo-sistema,.adversario-item,#rivalJogo:not([hidden]),.editar-imagem,.linha-resumo,.quadro-time header,.janela-time header,.janela-time footer {
+  display:flex;align-items:center;gap:12px;min-width:0
+}
+.marca-sg {padding:0 10px 18px;color:#fff;font-size:25px;font-weight:850;letter-spacing:-1px;gap:9px}
+.simbolo-sg {width:32px;height:39px;flex:none}
+#sistema .sidebar button {
+  display:flex;align-items:center;gap:12px;padding:11px 14px;margin:0;min-height:43px;
+  background:transparent;color:#e0e7f5;border:0;border-radius:9px;font-size:15px;font-weight:500;flex-shrink:0
+}
+#sistema .sidebar button:hover {background:#1a2d4f;color:white}
+#sistema .sidebar button.menu-ativo {background:var(--azul);color:white;font-weight:600}
+#sistema .sidebar .trocarClube {
+  padding:12px;margin:2px 0 7px;border-radius:12px;background:#ffffff06;border:1px solid #44516a
+}
+#sistema .trocarClube:disabled {opacity:1;cursor:default}
+#sistema .trocarClube:not(:disabled)::after {content:"";width:7px;height:7px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);margin-left:auto;flex:none}
+.trocarClube > span + span,.conta-sg > div {display:block;min-width:0;overflow-wrap:anywhere;text-align:left}
+.trocarClube strong,.conta-sg strong {font-weight:650;display:block;line-height:1.3}
+.trocarClube small,.conta-sg small {display:block;color:#aab9ce;font-size:13px;margin-top:3px}
+.grupo-nav {margin:14px 12px 5px;color:#94a6c3;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.055em}
+body[data-perfil-menu="JOGADOR"] :is(.grupo-admin,.grupo-visao,#rivalJogo button),
+body:not([data-tipo-gestao="equipe_amadora"]) [data-equipe],
+body:not([data-tipo-gestao="mensalistas"]) .preco-mensalidade,
+#sistema [hidden],.janela-time [hidden] {display:none!important}
+.conta-sg {border-top:1px solid #273650;padding:18px 10px 9px;margin-top:auto;font-size:14px;color:white}
+.iniciais-conta,.foto-resumo {
+  width:38px;height:38px;display:grid;place-items:center;flex:none;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-size:14px;font-weight:700
+}
+.brasao {width:40px;height:44px;flex:none;display:inline-grid;place-items:center;vertical-align:middle}
+.brasao img {width:100%;height:100%;display:block;object-fit:contain;min-height:0;min-width:0}
+.brasao > span {
+  display:grid;place-items:center;width:92%;height:96%;font-size:15px;font-weight:800;letter-spacing:-.025em;color:white;
+  background:linear-gradient(135deg,#549aff,#164dce 75%);clip-path:polygon(50% 0,100% 14%,96% 67%,82% 84%,50% 100%,18% 84%,4% 67%,0 14%)
+}
+#barraClube {
+  height:70px;margin:0 -26px 24px;padding:0 26px;gap:20px;background:white;border-bottom:1px solid var(--borda);
+  font-size:18px;font-weight:700;color:var(--tinta)
+}
+#barraClube button {display:grid;place-items:center;margin:0;min-width:40px;min-height:40px;border:0;color:var(--tinta);background:none;padding:8px}
+#barraClube button:hover {background:#eff6ff}
+#secaoAtual {border-left:1px solid var(--borda);padding-left:20px}
+.barra-acoes {margin-left:auto}
+#barraClube .anoClube,#linhaClube .anoClube {
+  width:auto;margin:0;border:1px solid #cbd5e1;padding:8px 10px;color:var(--tinta);font-weight:600;background:#fff
+}
+#avisosTime {position:relative}
+#avisosTime.com-avisos::after {content:"";width:9px;height:9px;background:#2563eb;border:2px solid white;border-radius:50%;position:absolute;right:5px;top:6px}
+#linhaClube,.marca-sg.mini,#barraClube .iniciais-conta {display:none}
+@media(min-width:769px) {
+  #sistema.compacto .sidebar {width:78px;padding-inline:10px}
+  #sistema.compacto .sidebar :is(button span:not(.brasao),.grupo-nav,.marca-sg span,.conta-sg div,.trocarClube) {display:none}
+  #sistema.compacto .sidebar :is(button,.marca-sg,.conta-sg) {justify-content:center}
+}
+
+/* Escudos e adversários */
+#configuracoes .menu-config {gap:8px;flex-wrap:wrap}
+#configuracoes .menu-config button,.bt-claro,.janela-time .bt-claro {
+  background:#f6f9fe;color:#1e429f;border:1px solid #d4e0f3;box-shadow:none;min-height:42px;margin:0
+}
+#configuracoes .menu-config .aba-ativa {background:#225fe9;color:white;border-color:#225fe9}
+#configuracoes .aba-config {min-width:0;padding:16px;border-radius:14px;box-shadow:none}
+#configuracoes .aba-config h3 {margin:14px 0 8px}
+#configuracoes .time-linha h3,#configuracoes .escudo-sistema h3 {margin:0 0 3px}
+.time-linha,.escudo-sistema,.adversario-item,#rivalJogo:not([hidden]) {flex-wrap:wrap}
+.time-linha,.quadro-time header,.janela-time header {justify-content:space-between}
+.escudo-sistema,#rivalJogo:not([hidden]) {padding:16px;background:#f5f8fd;border:1px solid #dfe6f1;border-radius:12px;margin:12px 0 20px}
+.escudo-sistema .brasao,.editar-imagem .brasao {width:64px;height:68px}
+.escudo-sistema .brasao > span,.editar-imagem .brasao > span {font-size:22px}
+.adversario-item {border-bottom:1px solid #e5ebf3;padding:12px 0}
+.adversario-item strong,.escudo-sistema > div:nth-child(2) {flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
+.busca-adversario,.janela-time label,#rivalJogo label,.formulario-cadastro-jogo > label {display:block;font-size:14px;font-weight:600;color:#334155}
+.busca-adversario {margin:20px 0 8px}
+.busca-adversario input,.janela-time input,#rivalJogo select,#rivalJogo input,.formulario-cadastro-jogo > label select {display:block;width:100%;min-width:0;margin:6px 0;min-height:44px}
+#rivalJogo label {flex:1 1 220px;min-width:0}
+#rivalJogo button {align-self:end;margin-bottom:6px}
+#rivalJogo #campoRivalLivre {flex-basis:100%}
+.formulario-cadastro-jogo > label {margin:8px 0}
+.formulario-cadastro-jogo > label select {max-width:420px}
+#dadosCopaJogo label {min-width:0}
+.janela-time {
+  width:min(490px,94vw);margin:auto;max-height:90vh;max-height:90dvh;overflow:auto;padding:22px;
+  border:0;border-radius:18px;background:#fff;color:#11213b;box-shadow:0 24px 70px #0a17383d
+}
+.janela-time::backdrop {background:#08152c99;backdrop-filter:blur(3px)}
+.janela-time header {margin-bottom:14px}
+.janela-time h2 {margin:0;font-size:21px}
+.janela-time .fechar-time {background:#f1f5f9;color:#35445d;width:44px;height:44px;box-shadow:none;margin:0;padding:0;font-size:24px}
+.janela-time footer {justify-content:flex-end;margin-top:20px;gap:10px;flex-wrap:wrap}
+.janela-time footer button {margin:0;min-height:44px}
+.editar-imagem {margin-top:16px;padding:14px;border:1px dashed #b8c8df;border-radius:12px;background:#f8faff}
+.editar-imagem > div {min-width:0}
+.editar-imagem input {background:white;padding:7px;font-size:14px}
+.editar-imagem small,#nomeDaEquipe,.time-linha p,#nomeCopaGols {font-size:13px;color:#64748b}
+.link-time,.janela-time .link-time {padding:5px 0;margin:0;background:transparent;color:#1d4ed8;box-shadow:none;font-size:13px;font-weight:600}
+.janela-time .link-time,#erroTime {color:#b91c1c}
+.janela-time #arquivoTime::file-selector-button {
+  border:0;border-radius:7px;background:#eaf1ff;color:#164bba;font:inherit;font-size:14px;
+  font-weight:600;cursor:pointer;padding:8px 10px;margin-right:9px
+}
+#erroTime:not(:empty) {margin-top:14px}
+#recadosClube {display:grid;gap:12px;overflow-wrap:anywhere}
+#recadosClube button {text-align:left}
+#sistema .historico-header .par-times {flex-basis:100%;justify-content:flex-start;flex-wrap:wrap;margin-bottom:6px;color:var(--tinta)}
+#sistema .historico-header:has(.par-times) {display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+.par-times strong {overflow-wrap:anywhere}
+.historico-header .lado-time {gap:8px}
+.historico-header .brasao {width:31px;height:34px}
+.historico-header .brasao span {font-size:12px}
+.historico-header .par-times > b {color:#708197}
+.historico-card {scroll-margin-top:20px}
+
+/* Visão geral */
+#sistema #painel {padding:0;border:none;background:transparent;box-shadow:none;color:var(--tinta)}
+#painel .painel-cabecalho {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 20px}
+#painel .painel-cabecalho > div {min-width:0}
+#painel .painel-cabecalho h1 {font-size:clamp(26px,2.3vw,35px);font-weight:800;letter-spacing:-.04em;margin:0;line-height:1.18}
+#painel #tituloSistema {color:#64748b;font-size:16px;font-weight:500;margin:6px 0 0;overflow-wrap:anywhere}
+#novoJogoPainel {flex-shrink:0;margin:0;background:#225fe9;padding:12px 18px;font-size:15px;min-height:44px;box-shadow:0 2px 3px #17387812}
+#painel #painelEquipe {grid-template-columns:repeat(4,minmax(0,1fr))}
+#painel .painel-indicadores {gap:16px;margin-bottom:20px}
+#painel .painel-indicadores > .card,#painel .painel-conteudo > .card,#painel .quadro-time,#painel .outro-jogo {
+  border:1px solid #dfe6f1;box-shadow:0 2px 5px #33415504;background:#fff;border-radius:15px;transform:none
+}
+#painel .painel-indicadores > .card {padding:18px;min-height:122px;position:relative}
+#painel .painel-indicadores > .card::before,#painel .painel-conteudo .card::before {display:none}
+#painel .painel-indicadores h3 {font-size:14px;line-height:1.3;text-transform:none;letter-spacing:0;font-weight:600;margin:0 40px 8px 0;color:#536079}
+#painel .painel-indicadores .indicador-valor {font-size:clamp(20px,1.7vw,30px);font-weight:800;letter-spacing:-.035em;line-height:1.2;overflow-wrap:anywhere}
+#painel #painelEquipe .indicador-valor {color:#101d34;font-size:32px}
+#painel .indicador-detalhe {font-size:12px}
+.icone-kpi {position:absolute;top:15px;right:14px;display:grid;place-items:center;width:37px;height:37px;border-radius:12px;background:#e6efff;color:#225fe9}
+.card:nth-child(2) .icone-kpi {background:#def8ee;color:#07835e}
+.card:nth-child(3) .icone-kpi {background:#eee8ff;color:#7646d4}
+#painel .painel-conteudo {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
+body[data-tipo-gestao="equipe_amadora"] #painel .painel-conteudo {grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+#painel .painel-conteudo > .painel-proximos-jogos,#painel .painel-conteudo > .painel-aniversarios {grid-column:1/-1;grid-row:auto;margin:0}
+body[data-tipo-gestao="equipe_amadora"] #painel .painel-proximos-jogos {grid-column:auto}
+#painel .quadro-time,#painel .painel-conteudo > .card {min-width:0;margin:0;padding:19px;overflow-wrap:anywhere}
+#painel .quadro-time h3,#painel .painel-conteudo > .card h3 {font-size:19px;letter-spacing:-.025em;color:var(--tinta);margin:0}
+.quadro-time header {margin-bottom:12px}
+.quadro-time select {min-width:0;max-width:100%;width:100%;margin:0 0 8px;padding:7px;font-size:13px}
+.quadro-time :is(#artilheirosPainel,#disciplinaPainel,#ultimosPainel) {color:#64748b;font-size:14px}
+.linha-resumo {padding:12px 0;border-bottom:1px solid #e8edf5;line-height:1.3;color:#14223c}
+.linha-resumo:last-child {border:0;padding-bottom:0}
+.linha-resumo > :last-child {margin-left:auto;text-align:right}
+.linha-resumo > :last-child:not(small) {white-space:nowrap}
+.linha-resumo small {display:block;font-size:12px;color:#64748b}
+.linha-resumo > small:first-child {flex:none}
+.linha-resumo .brasao {width:30px;height:34px}
+.linha-resumo .brasao span {font-size:12px}
+.foto-resumo {width:36px;height:36px;font-size:12px;overflow:hidden}
+.foto-resumo img {width:100%;height:100%;object-fit:cover}
+.impedido,.pendurado {font-size:12px;font-weight:600;border-radius:7px;padding:5px 8px;color:#b91c1c;background:#fee2e2}
+.pendurado {color:#965300;background:#fff1ca}
+#painelProximosJogos {display:flex;flex-direction:column;gap:10px;height:100%}
+#painel .outro-jogo {display:flex;align-items:center;text-align:left;gap:15px;color:var(--tinta);padding:12px 16px;width:100%;margin:0;min-height:46px}
+.outro-jogo span {color:#64748b;font-size:13px;flex:none}
+.destaque-jogo {
+  position:relative;isolation:isolate;overflow:hidden;flex:1;min-height:258px;display:flex;flex-direction:column;justify-content:space-between;
+  align-items:center;text-align:center;border-radius:16px;padding:20px;gap:15px;color:white;
+  background:radial-gradient(ellipse at 91% 14%,#d2e8ff8f,#6796cb40 11%,transparent 35%),
+    linear-gradient(168deg,#08162c 25%,#102a4d 72%,#081524 100%)
+}
+.destaque-jogo::before {
+  content:"";position:absolute;z-index:-1;top:13%;right:7%;width:39px;height:22px;transform:rotate(8deg);
+  background:radial-gradient(circle at center,#fff 35%,#cee6ff80 55%,transparent 68%) 0 0/8px 8px;
+  filter:drop-shadow(0 0 5px #def1ff) drop-shadow(0 0 15px #96ceff)
+}
+.destaque-jogo::after {
+  content:"";position:absolute;z-index:-1;bottom:0;left:0;width:100%;height:26%;
+  background:linear-gradient(12deg,transparent 0 21%,#e2f5d56b 21.5% 22%,transparent 22.5%),
+    linear-gradient(168deg,transparent 0 68%,#e2f5d56b 68.5% 69%,transparent 69.5%),
+    linear-gradient(0deg,#143c2b50,#09182cb0 88%,#0a182c),
+    repeating-linear-gradient(105deg,#377949 0 55px,#2b6e40 55px 110px)
+}
+#painel .destaque-jogo p,#painel .abrir-jogo {color:white}
+#painel .abrir-jogo {display:flex;flex:1;flex-direction:column;align-items:center;justify-content:space-between;gap:15px;
+  background:transparent;box-shadow:none;padding:0;margin:0;width:100%;font-size:16px;transform:none}
+.titulo-jogo {display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px;line-height:1.25;text-align:left;padding-right:65px}
+.titulo-jogo strong {font-size:21px;letter-spacing:-.02em}
+.titulo-jogo small {font-size:12px;border:1px solid #ffffff80;padding:5px 9px;border-radius:7px}
+.destaque-jogo .brasao {width:64px;height:70px;filter:drop-shadow(0 3px 6px #050b1b55)}
+.destaque-jogo .brasao span {font-size:22px}
+.destaque-jogo .lado-time:nth-child(3) .brasao span {background:linear-gradient(140deg,#5e7fa0,#283f61)}
+.abrir-jogo .par-times {justify-content:center;align-items:center;gap:15px;width:100%}
+.abrir-jogo .lado-time {flex:1 1 0;flex-direction:column;justify-content:center;line-height:1.2;gap:8px;max-width:100%;font-size:18px}
+.abrir-jogo .par-times b {font-size:24px;color:#c2cfe5}
+.detalhes-agenda {font-size:14px;display:flex;justify-content:center;flex-wrap:wrap;gap:4px 12px}
+.detalhes-agenda span + span {border-left:1px solid #ffffff70;padding-left:12px}
+@media (min-width:1250px) {
+  .abrir-jogo .lado-time:first-child:not(:only-child) {flex-direction:row-reverse;justify-content:flex-start}
+  .abrir-jogo .lado-time:nth-child(3) {flex-direction:row;justify-content:flex-start}
+}
+@media (min-width:769px) and (max-width:1080px) {
+  #sistema .sidebar {width:184px;padding:14px 10px}
+  #sistema .sidebar button {padding:10px;gap:8px;font-size:14px}
+  .marca-sg {font-size:19px;padding-inline:3px}
+  #sistema .content {padding-inline:16px}
+  #barraClube {margin-inline:-16px}
+  #painel .painel-indicadores,#painel #painelEquipe {grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-tipo-gestao="equipe_amadora"] #painel .painel-conteudo {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:900px) {
+  #painel .painel-conteudo,body[data-tipo-gestao="equipe_amadora"] #painel .painel-conteudo {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:768px) {
+  #sistema .content {padding:0 max(12px,env(safe-area-inset-right)) var(--espaco-menu) max(12px,env(safe-area-inset-left))}
+  #sistema .secao {padding:14px}
+  #barraClube {height:auto;min-height:60px;margin:0 -12px 14px;padding:max(9px,env(safe-area-inset-top)) 14px 9px;background:var(--marinho);color:white;gap:5px}
+  #barraClube :is(#recolherClubes,#secaoAtual,.anoClube) {display:none}
+  #barraClube .marca-sg.mini {display:flex;padding:0;font-size:20px;gap:6px}
+  .mini .simbolo-sg {width:24px;height:32px}
+  #barraClube .iniciais-conta {display:grid;width:33px;height:33px;background:#3b82f6;color:white;font-size:13px}
+  #barraClube #avisosTime {color:white;background:none}
+  #linhaClube {display:flex;justify-content:space-between;gap:8px;margin-bottom:18px}
+  #sistema #linhaClube .anoClube {min-width:0;max-width:43%;padding:7px 4px;font-size:14px!important;min-height:48px}
+  #linhaClube .trocarClube {border:1px solid #d4dfef;background:white;color:var(--tinta);padding:7px 10px;margin:0;
+    min-width:0;box-shadow:none;display:flex;align-items:center;gap:9px;font-size:14px;flex:1;max-width:100%}
+  #linhaClube .trocarClube small {color:#64748b;font-size:12px}
+  #linhaClube .brasao {width:31px;height:34px}
+  #linhaClube .brasao span {font-size:12px}
+  #painel #tituloSistema {display:none}
+  #painel .painel-cabecalho {margin-bottom:14px}
+  #painel .painel-cabecalho h1 {font-size:24px}
+  #novoJogoPainel {font-size:14px;padding:10px 12px}
+  #painel .painel-indicadores,#painel #painelEquipe {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+  #painel .painel-indicadores > .card {padding:12px;min-height:96px}
+  #painel .painel-indicadores h3 {font-size:13px;margin:0 0 6px 0}
+  #painel #painelEquipe .indicador-valor {font-size:25px}
+  #painel #painelEquipe .indicador-detalhe {display:none}
+  #painel .painel-indicadores .indicador-valor {font-size:clamp(16px,4vw,20px)}
+  .icone-kpi {width:29px;height:29px;top:auto;bottom:12px;right:10px;border-radius:9px}
+  #sistema .icone-kpi svg:not(.simbolo-sg) {width:17px;height:17px}
+  #painelMensalistas .icone-kpi {display:none}
+  #painel .painel-conteudo {gap:14px}
+  #painel .quadro-time,#painel .painel-conteudo > .card {padding:14px}
+  .destaque-jogo {padding:15px;min-height:234px}
+  .titulo-jogo {padding-right:50px}
+  .titulo-jogo strong {font-size:18px}
+  .destaque-jogo::before {right:4%}
+  .destaque-jogo .brasao {width:49px;height:54px}
+  .abrir-jogo .lado-time,.detalhes-agenda {font-size:14px}
+  .detalhes-agenda {font-size:12px;gap:6px}
+  .linha-resumo {gap:9px}
+  .janela-time {padding:16px}
+  .editar-imagem {align-items:start;flex-direction:column;padding:12px}
+  #configuracoes .aba-config {padding:10px}
+  #configuracoes .time-linha button,.escudo-sistema button,#rivalJogo button {width:100%}
+  #rivalJogo:not([hidden]) {gap:8px;padding:10px}
+  #rivalJogo label {flex-basis:145px}
+  #rivalJogo .brasao {width:28px;height:32px}
+}
+@media(max-width:380px) {
+  #painel .painel-indicadores > .card {padding:10px}
+  #painel .painel-indicadores h3 {font-size:12px}
+  .janela-time footer button {flex:1 1 120px}
+  .titulo-jogo {padding-right:0}
+  .destaque-jogo::before {display:none}
+}
+
+
+/* Acesso por turma, também em telas de computador */
+body:not([data-perfil-menu="ADMIN"]) #sistema :is(.cadastro-jogo-header,#formularioCadastroJogo,#btnCriarJogo,
+  #configuracoes,#btnConfiguracoes,#menuRelatorios,#menuFinanceiro,#cadastroJogador,#secao_inativos,
+  h2[onclick="toggleSecao('inativos')"]) {display:none!important}
+#aba-usuarios .time-linha {gap:12px;align-items:center}
+#aba-usuarios #turmaAcessos, #alvoAcesso {overflow-wrap:anywhere;color:#526482}
+#aba-usuarios #tabelaAcessos {width:100%;margin-top:18px;table-layout:auto}
+#tabelaAcessos td {overflow-wrap:anywhere;vertical-align:middle}
+#tabelaAcessos td:last-child {text-align:right}
+#tabelaAcessos small {display:block;color:#64748b}
+#tabelaAcessos .perfil-admin, #tabelaAcessos .perfil-atleta {
+  display:inline-block;padding:5px 10px;border-radius:18px;line-height:1.2;font-weight:600;font-size:13px
+}
+.perfil-admin {color:#1749b5;background:#e8f0ff}
+.perfil-atleta {color:#08654a;background:#dcfce7}
+#configuracoes #listaUsuarios button {font-size:14px;padding:9px 12px;margin:3px}
+#configuracoes #listaUsuarios button + button:last-child {color:#b91c1c;border-color:#fed3d3;background:#fffafa}
+#dialogAcesso {max-height:90dvh;overflow-y:auto}
+#dialogAcesso header {margin-bottom:6px}
+#dadosAcesso {padding:0;min-width:0;border:0;margin:12px 0}
+#dadosAcesso label {display:block;font-weight:600;font-size:14px;margin-top:12px}
+#dadosAcesso :is(input,select) {width:100%;margin:6px 0 0;font-weight:400;min-height:44px}
+#dadosAcesso input:read-only {color:#536079;background:#f1f5f9}
+#avisoAcesso {padding:12px 14px;background:#eff6ff;color:#234375;border-radius:10px;font-size:14px;margin:16px 0 0}
+#erroAcesso:not(:empty) {color:#b91c1c;margin-top:12px}
+#dialogAcesso .remover-vinculo {background:#b91c1c}
+@media(max-width:900px) {
+  #aba-usuarios #tabelaAcessos {table-layout:fixed}
+  #tabelaAcessos td:last-child {text-align:left}
+  #aba-usuarios .time-linha button {width:100%;margin-inline:0}
+}
+
+#dadosAcesso #opcaoAdminAtleta:not([hidden]) {
+  display:flex; align-items:center; gap:10px; min-height:46px; padding:10px 12px;
+  border:1px solid #c7d9fb; border-radius:10px; background:#f4f8ff; color:#193875;
+  cursor:pointer; line-height:1.35
+}
+#dadosAcesso #adminAtleta {
+  width:19px; height:19px; min-height:0; flex:none; margin:0;
+  accent-color:#2357da; cursor:pointer
+}
+#dadosAcesso #perfilUsuario:disabled {background:#f3f6fb; color:#46597d; opacity:1}
+#tabelaAcessos .perfil-admin {white-space:normal; text-align:center}
+#jogos .minha-presenca {background:#f1f6ff; border-radius:10px; padding:12px 14px!important; margin:8px 0}
+#jogos .titulo-minha-presenca {display:block; color:#1e50bc; font-size:14px; margin-bottom:6px}
+@media (max-height:900px) {
+  #dialogAcesso {max-height:95dvh}
+  #dialogAcesso #dadosAcesso label {margin-top:8px}
+  #dialogAcesso #avisoAcesso {margin-top:10px; padding:10px 12px; line-height:1.4}
+  #dialogAcesso #dadosAcesso {margin:8px 0}
+  #dialogAcesso footer {margin-top:12px}
+}
+
+/* Meu Painel */
+#barraClube #trocarVisao {
+  display:flex;align-items:center;gap:7px;width:auto;padding:8px 13px;background:#edf4ff;
+  border:1px solid #d8e6ff;color:#194bb8;font-size:14px;font-weight:650;border-radius:10px
+}
+#barraClube #trocarVisao:hover {background:#dceaff}
+#barraClube #trocarVisao svg {width:17px;height:17px}
+#sistema #meuPainel {
+  color:var(--tinta);background:none;border:0;box-shadow:none;padding:0;overflow-wrap:anywhere;
+  max-width:1240px;margin:0 auto;text-align:left
+}
+#meuPainel :is(h1,h2,h3,p) {margin:0;text-align:left;line-height:1.3}
+.mp-perfil {
+  position:relative;display:flex;gap:22px;align-items:center;isolation:isolate;overflow:hidden;
+  padding:32px 36px;border-radius:18px;color:white;background:linear-gradient(113deg,#091e43 3%,#153f92 65%,#2968e3)
+}
+.mp-campo {position:absolute;right:-20px;top:50%;height:140%;transform:translateY(-50%);color:#ffffff29;z-index:-1}
+#fotoAtleta {
+  display:grid;place-items:center;position:relative;overflow:hidden;flex:none;width:94px;height:94px;
+  border-radius:50%;font-size:32px;font-weight:750;background:#dfebff;color:#123986;
+  border:3px solid #fff;box-shadow:0 0 0 5px #ffffff21
+}
+#fotoAtleta img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#clubeAtleta .time-linha {font-size:15px;color:#e5efff;gap:9px;line-height:1.2;font-weight:600;justify-content:flex-start}
+#clubeAtleta .brasao {width:24px;height:26px}
+#clubeAtleta .brasao > span {background:white;color:#154ab9;font-size:10px}
+#meuPainel h1 {color:white;font-size:clamp(23px,2.1vw,33px);font-weight:750;letter-spacing:-.025em;margin:6px 0}
+#detalhesAtleta {color:#dae7ff;font-size:16px}
+.mp-titulo {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 10px}
+#meuPainel h2 {font-size:21px;letter-spacing:-.02em;color:var(--tinta)}
+#meuPainel button {
+  min-height:46px;margin:0;padding:10px 16px;box-shadow:none;transform:none;border:1px solid transparent;
+  background:var(--azul);border-radius:10px;font-size:15px;font-weight:650;color:white;line-height:1.25
+}
+#meuPainel button:not(:disabled):hover {background:#154dc6}
+#meuPainel .mp-titulo button {background:none;width:auto;color:#204fb9;padding:8px 0;display:flex;align-items:center;gap:7px}
+#meuPainel .mp-titulo button:hover {background:none;text-decoration:underline}
+#meuPainel .mp-titulo button span {font-size:20px}
+#partidaAtleta,.mp-estado {
+  display:grid;border:1px solid var(--borda);background:white;box-shadow:0 3px 14px #0c234405;
+  border-radius:18px;overflow:hidden
+}
+.mp-estado {justify-items:center;text-align:center;gap:10px;padding:46px 22px;color:#53637c;line-height:1.45}
+.mp-estado strong {color:var(--tinta);font-size:19px}
+#partidaAtleta {grid-template-columns:minmax(0,1.65fr) minmax(296px,1fr)}
+.mp-partida {text-align:center;padding:28px 24px;align-self:center}
+#torneioAtleta {font-size:15px;color:#355383;font-weight:600;line-height:1.45;text-wrap:balance}
+#timesAtleta .par-times {justify-content:center;gap:15px;margin:26px 0;align-items:center}
+#timesAtleta .lado-time {flex:1;min-width:0;flex-direction:column;line-height:1.2;gap:10px;font-size:19px}
+#timesAtleta .brasao {width:68px;height:74px}
+#timesAtleta .brasao span {font-size:23px}
+#timesAtleta .lado-time:nth-child(3) .brasao span {background:linear-gradient(135deg,#647b9f,#1d3559)}
+#timesAtleta b {color:#7789a4;font-size:25px;font-weight:500}
+.mp-info {display:flex;flex-wrap:wrap;justify-content:center;gap:10px 22px;border-top:1px solid #e8edf4;padding-top:18px;font-size:15px;color:#384e6d}
+.mp-info > span {display:flex;align-items:center;gap:7px;line-height:1.35;text-align:left}
+.mp-info svg {width:19px;height:19px;flex:none;stroke:#235ed7;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.mp-presenca {background:#f9fbff;border-left:1px solid var(--borda);padding:28px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:14px}
+#meuPainel h3 {color:var(--tinta);font-size:19px}
+#statusAtleta {padding:6px 12px;border-radius:20px;font-weight:650;font-size:14px;background:#fff0cc;color:#8b4b06}
+#statusAtleta[data-resposta="CONFIRMADO"] {background:#d9f7eb;color:#006147}
+#statusAtleta[data-resposta="RECUSADO"] {background:#ffe4e6;color:#a11b36}
+#meuPainel #prazoAtleta {font-size:15px;line-height:1.45;color:#50627a}
+.mp-acoes {display:grid;gap:10px;width:100%}
+#meuPainel #naoVouAtleta {background:#fff;color:#314764;border-color:#cbd6e5}
+#meuPainel #naoVouAtleta:hover {background:#ebf1fa}
+#erroAtleta {color:#a11b36;font-size:14px}
+#erroAtleta:empty {display:none}
+@media(max-width:1000px){
+  #partidaAtleta {grid-template-columns:100%}
+  .mp-presenca {border-left:0;border-top:1px solid var(--borda)}
+  .mp-acoes {grid-template-columns:1.6fr 1fr}
+  .mp-acoes button:only-child,.mp-acoes button:has(+ [hidden]),.mp-acoes [hidden]+button {grid-column:1/-1}
+}
+@media(max-width:768px){
+  #barraClube #trocarVisao {background:#ffffff13;border-color:#ffffff47;color:white;font-size:12px;gap:5px;padding:7px}
+  #barraClube .barra-acoes {gap:5px}
+  #barraClube .barra-acoes:has(#trocarVisao:not([hidden])) .iniciais-conta {display:none}
+  .mp-perfil {padding:21px 16px;gap:15px;border-radius:14px}
+  .mp-campo {opacity:.6;right:-130px}
+  #fotoAtleta {width:62px;height:62px;border-width:2px;font-size:21px;box-shadow:0 0 0 3px #ffffff21}
+  #meuPainel h1 {font-size:20px;line-height:1.2;margin:6px 0}
+  #clubeAtleta .time-linha {font-size:13px;gap:6px}
+  #clubeAtleta .brasao {width:19px;height:21px}
+  #clubeAtleta .brasao > span {font-size:8px}
+  #detalhesAtleta,#meuPainel .mp-titulo button,#torneioAtleta,.mp-info,#meuPainel #prazoAtleta {font-size:14px}
+  #meuPainel h2 {font-size:19px}
+  .mp-titulo {margin:10px 0 4px}
+  .mp-partida,.mp-presenca {padding:18px 16px}
+  #timesAtleta .par-times {margin:16px 0}
+  #timesAtleta .brasao {width:51px;height:55px}
+  #timesAtleta .brasao span {font-size:17px}
+  #timesAtleta .lado-time {font-size:16px;gap:7px}
+  .mp-info {padding-top:14px;justify-content:flex-start;gap:8px;flex-direction:column}
+  .mp-presenca {gap:10px}
+  #meuPainel h3 {font-size:17px}
+  #meuPainel .mp-acoes button {font-size:14px;padding:10px 6px}
+}
+@media(max-width:370px){
+  #barraClube:has(#trocarVisao:not([hidden])) .marca-sg.mini span {display:none}
+  .mp-acoes {grid-template-columns:1fr}
+}
+
+/* Participação individual */
+#periodoAtleta {
+  width:auto;max-width:100%;margin:0;min-height:44px;padding:8px 12px;border:1px solid #cbd6e5;
+  border-radius:10px;color:var(--tinta);font:inherit;font-size:15px;font-weight:600;background-color:white;cursor:pointer
+}
+#resumoParticipacoes {display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,1.85fr);gap:18px;align-items:start}
+#resumoParticipacoes > div {
+  min-width:0;padding:24px;border:1px solid var(--borda);border-radius:18px;background:white;box-shadow:0 3px 14px #0c234405
+}
+.mp-medidor,.mp-totais > div,.mp-sequencia,.mp-lista-topo,#paginasAtleta {
+  display:flex;align-items:center;justify-content:space-between;gap:12px
+}
+.mp-medidor {flex-direction:column;margin:22px 0 14px;gap:20px}
+#anelFrequencia {
+  display:grid;place-items:center;width:136px;aspect-ratio:1;flex:none;border-radius:50%;
+  background:radial-gradient(closest-side,white 81%,transparent 83%),conic-gradient(var(--azul) var(--frequencia,0%),#e6edf7 0)
+}
+#taxaFrequencia {font-size:27px;letter-spacing:-.04em;line-height:1.1;font-variant-numeric:tabular-nums}
+.mp-totais {display:grid;gap:9px;width:100%;min-width:0}
+.mp-totais > div {color:#40526b;font-size:15px}
+.mp-totais strong {color:var(--tinta);font-size:17px}
+.mp-totais span {display:inline-flex;align-items:center;gap:8px}
+.mp-totais span::before {content:"";width:9px;height:9px;border-radius:4px;background:var(--azul)}
+.mp-totais > div+div span::before {background:#bccbe1}
+#meuPainel .mp-frequencia p {font-size:14px;color:#526681;line-height:1.5}
+#meuPainel #semRegistroAtleta {margin-top:5px}
+.mp-sequencia {margin-top:19px;border-radius:12px;background:#eff5ff;padding:14px;color:#164fb7;justify-content:flex-start}
+.mp-sequencia svg {width:28px;height:28px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mp-sequencia span {display:block;font-weight:550;font-size:13px;margin-bottom:2px}
+.mp-sequencia strong {display:block;font-size:16px;line-height:1.3}
+#historicoAtleta {scroll-margin-top:12px}
+#faixaAtleta {color:#526681;font-size:14px;white-space:nowrap}
+#partidasAtleta {list-style:none;margin:12px 0 0;padding:0}
+#partidasAtleta li {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;
+  padding:14px 0;color:var(--tinta);margin:0;background:none;box-shadow:none;text-align:left;border-radius:0
+}
+#partidasAtleta li+li {border-top:1px solid #e8edf4}
+#partidasAtleta time {display:grid;place-items:center;width:49px;background:#eff5ff;border-radius:11px;padding:6px 2px;color:#1c51af;line-height:1.12}
+#partidasAtleta time strong {font-size:19px}
+#partidasAtleta time span {text-transform:uppercase;font-weight:650;font-size:12px;letter-spacing:.04em}
+#partidasAtleta div {font-size:16px;line-height:1.3}
+#partidasAtleta small {display:block;color:#53647d;font-size:14px;margin-top:3px}
+#partidasAtleta li > span {border-radius:30px;font-size:13px;font-weight:650;line-height:1.25;padding:6px 10px;text-align:center}
+.mp-foi {background:#daf7eb;color:#006147}
+.mp-faltou {background:#ffeded;color:#9e2534}
+.mp-indefinido {background:#edf1f7;color:#45576f}
+#paginasAtleta {border-top:1px solid var(--borda);padding-top:12px;gap:6px}
+#meuPainel #paginasAtleta button {color:#194fb7;background:#eff5ff;font-size:14px;padding:10px 12px;min-height:44px;width:auto}
+#meuPainel #paginasAtleta button:disabled {background:#f6f8fa;color:#64748b;cursor:default;opacity:1}
+#meuPainel #paginasAtleta button:not(:disabled):hover {background:#dfebff}
+@media(max-width:1070px) {
+  #resumoParticipacoes {grid-template-columns:100%;gap:14px}
+  .mp-medidor {flex-direction:row;margin:16px 0;justify-content:flex-start}
+  .mp-totais {max-width:280px}
+  #anelFrequencia {width:110px}
+  #taxaFrequencia {font-size:23px}
+}
+@media(max-width:768px) {
+  #participacoesAtleta .mp-titulo {margin:17px 0 12px;flex-wrap:wrap}
+  #periodoAtleta {padding:8px;font-size:14px}
+  #resumoParticipacoes > div {padding:18px 16px}
+  #partidasAtleta li {gap:9px}
+  #partidasAtleta time {width:40px}
+  #partidasAtleta li > span {font-size:12px;padding:5px 8px}
+  #partidasAtleta div {font-size:15px}
+  #partidasAtleta small,#faixaAtleta {font-size:13px}
+  #meuPainel #paginasAtleta button {font-size:13px;padding:8px}
+  #anelFrequencia {width:98px}
+  #taxaFrequencia {font-size:21px}
+}
+@media(max-width:380px) {
+  #periodoAtleta {width:100%}
+  .mp-medidor {gap:12px}
+  #partidasAtleta li {grid-template-columns:auto minmax(0,1fr);align-items:start;row-gap:5px}
+  #partidasAtleta li > span {grid-column:2;justify-self:start}
+  .mp-totais > div {font-size:14px;gap:4px}
+}

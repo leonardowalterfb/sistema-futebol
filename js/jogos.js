@@ -28,10 +28,9 @@ const sumulas = (() => {
     const ativo = !el("dadosCopaJogo").hidden && !!el("competicaoJogo").value
     el("tipoJogo").disabled = ativo
     if(ativo) el("tipoJogo").value="desafio"
-    for(const id of ["rodadaJogo","adversarioJogo"]){
-      el(id).parentElement.hidden = !ativo
-      if(!ativo) el(id).value=""
-    }
+    el("rodadaJogo").parentElement.hidden = !ativo
+    if(!ativo) el("rodadaJogo").value=""
+    if(typeof clubes!=="undefined") clubes.selecionarRival()
   }
   async function carregar(){
     limparCadastro()
@@ -66,7 +65,7 @@ const sumulas = (() => {
     return {competicao_id:Number(el("competicaoJogo").value),rodada,adversario}
   }
   function identificar(card,c){
-    if(c) card.appendChild(criar("p",nomeCopa(c)+" · "+tituloJogo(c),"identificacao-copa"))
+    if(c) card.appendChild(criar("p",nomeCopa(c)+" · "+c.rodada,"identificacao-copa"))
   }
   function fechar(){
     if(!sessao) return
@@ -444,6 +443,8 @@ async function criarJogo(){
 
   try {
 
+    const rival = clubes.vinculo()
+    if (!rival) return
     const copa = sumulas.vinculo()
     if(!copa) return
     const resultado = await apiPost("/jogos", {
@@ -452,7 +453,7 @@ async function criarJogo(){
   local: local,
   turma_id: turmaId,
   tipo_jogo: tipoJogo,
-      ...copa
+      ...copa, ...rival
 })
 
     if(!resultado || !resultado.ok){
@@ -474,6 +475,7 @@ async function criarJogo(){
     document.getElementById("localJogo").value = ""
     document.getElementById("competicaoJogo").value = ""
     sumulas.selecionar()
+    clubes.selecionarRival(true)
 
   } catch(err){
 
@@ -504,6 +506,7 @@ async function carregarJogosAgendados(){
   try {
 
     let jogos = await apiGet(`/jogos/${turmaId}`)
+    if (turmaId !== Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)) return
 
     jogosAgendados = jogos
   .filter(jogo => jogo.status === "AGENDADO")
@@ -581,68 +584,12 @@ function mostrarJogosAgendados(){
   </div>
 `)
     sumulas.identificar(lista.lastElementChild,jogo.competicao)
+    clubes.decorar(lista.lastElementChild,jogo)
   }
 }
 
 function mostrarProximosJogosPainel(){
-
-  const container = document.getElementById("painelProximosJogos")
-
-  if(!container) return
-
-  const hoje = new Date()
-  hoje.setHours(0, 0, 0, 0)
-
-const proximos = (jogosAgendados || [])
-  .filter(jogo => {
-    const dataJogo = new Date(jogo.data)
-    return dataJogo >= hoje
-  })
-  .slice(0, 3)
-
-  if(proximos.length === 0){
-
-    container.innerHTML = `
-      <div class="historico-card">
-        <div class="historico-header">
-          <span>📭 Nenhum próximo jogo agendado.</span>
-        </div>
-      </div>
-    `
-
-    return
-  }
-
-  container.innerHTML = proximos.map(jogo => {
-
-    const dataFormatada = formatarDataBR(jogo.data)
-    const horaFormatada = jogo.hora
-      ? jogo.hora.substring(0, 5)
-      : "--:--"
-
-    const tipoJogo =
-      String(jogo.tipo_jogo || "rachao").toLowerCase() === "desafio"
-        ? "🔵 Desafio"
-        : "🟢 Rachão"
-
-    return `
-      <div class="historico-card"
-           onclick="abrirJogo(${jogo.id})"
-           style="cursor:pointer;">
-
-        <div class="historico-header">
-          <div>
-            <strong>📅 ${dataFormatada}</strong>
-            <span>🕒 ${horaFormatada}</span>
-            <span>📍 ${jogo.local || "Local não informado"}</span>
-          </div>
-
-          <span>${tipoJogo}</span>
-        </div>
-
-      </div>
-    `
-  }).join("")
+  clubes.painel()
 }
 
 async function abrirJogo(jogoId){
@@ -663,8 +610,9 @@ async function abrirJogo(jogoId){
 
   try {
 
+    const ehJogador = acessos.jogador()
     const resultado = await apiGet(
-      `/jogos/${jogoId}/presencas`
+      `/jogos/${jogoId}/presencas` + (ehJogador ? "?visao=jogador" : "")
     )
 
     const jogo = resultado.jogo
@@ -674,9 +622,6 @@ async function abrirJogo(jogoId){
     const turmaSelecionada = JSON.parse(
       localStorage.getItem("turmaSelecionada")
     )
-
-    const ehJogador =
-      turmaSelecionada?.perfil === "JOGADOR"
 
     const detalhe = document.createElement("div")
 
@@ -888,6 +833,13 @@ if(jogadoresConfirmados.length > 0){
     p => p.tipo_participante !== "CONVIDADO" &&
        p.convidado_id == null
     )
+    // Só destaque o administrador se o seu atleta estiver na lista deste jogo.
+    const minhaPresenca = mensalistasJogo.find(p =>
+      resultado.meu_jogador_id != null && Number(p.jogador_id)===Number(resultado.meu_jogador_id))
+    if (minhaPresenca) {
+      mensalistasJogo.splice(mensalistasJogo.indexOf(minhaPresenca),1)
+      mensalistasJogo.unshift(minhaPresenca)
+    }
 
   const convidadosJogo = presencasJogo.filter(
   p => p.tipo_participante === "CONVIDADO" ||
@@ -1282,7 +1234,7 @@ if(tipoJogo === "desafio"){
       ${blocoComposicao}
 
 
-<h4>👥 ${jogo.competicao ? "Atletas inscritos" : "Mensalistas"} (${mensalistasJogo.length})</h4>
+<h4>👥 ${jogo.competicao ? "Atletas inscritos" : turmaSelecionada.tipo_gestao==="mensalistas" ? "Mensalistas" : "Atletas"} (${mensalistasJogo.length})</h4>
 
 ${mensalistasJogo.map(p => {
 
@@ -1331,7 +1283,8 @@ ${mensalistasJogo.map(p => {
   }
 
   return `
-    <div style="padding:10px 0;border-bottom:1px solid #eee;">
+    <div class="${p===minhaPresenca ? 'minha-presenca' : ''}" style="padding:10px 0;border-bottom:1px solid #eee;">
+      ${p===minhaPresenca ? '<strong class="titulo-minha-presenca">Minha presença</strong>' : ''}
           <div class="resumo-presenca">
         <strong>${p.nome}</strong>
         <span>${statusTexto}</span>
@@ -1616,7 +1569,7 @@ async function responderPresenca(
     mostrarToast(
       resposta === "CONFIRMADO"
         ? "Presença confirmada!"
-        : "Convite recusado."
+        : resposta==="PENDENTE" ? "Resposta alterada para pendente." : "Convite recusado."
     )
 
     // Fecha o detalhe atual
@@ -1788,6 +1741,7 @@ async function finalizarJogo(jogoId){
 
     // Atualiza histórico
     await carregarHistorico()
+    if (turmaDoJogadorMensalista()) await verificarAvaliacoesPendentes()
 
   } catch(err){
 
@@ -2282,7 +2236,9 @@ async function carregarHistorico(){
 
   let turmaId = Number(turmaSelecionada.turma_id)
 
-  historicoJogos = (await apiGet(`/jogos/${turmaId}`))
+  const jogos = await apiGet(`/jogos/${turmaId}`)
+  if (turmaId !== Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)) return
+  historicoJogos = jogos
   .filter(jogo => jogo.status === "FINALIZADO")
 
   mostrarHistorico()
@@ -2576,6 +2532,7 @@ function mostrarHistorico(){
       </div>
     `
   }
+  clubes.atualizarConfrontos()
 }
 
 async function removerJogo(id){

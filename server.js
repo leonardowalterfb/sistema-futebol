@@ -42,6 +42,7 @@ pool.query("SELECT NOW()")
   .then(() => console.log("✅ Banco conectado"))
   .catch(err => console.error("❌ Erro ao conectar:", err))
 app.use(cors())
+app.use("/identidade", express.json({limit:"512kb"}))
 app.use(express.json())
 
 function verificarToken(req, res, next){
@@ -74,67 +75,66 @@ function verificarToken(req, res, next){
   }
 }
 
+// O perfil pertence ao vínculo. A mesma conta pode ter papéis distintos.
+async function consultarVinculo(db, usuario, turma) {
+  if (!idElencoValido(Number(turma))) return null
+  const {rows} = await db.query(`
+    SELECT id, perfil, jogador_id FROM usuarios_turmas
+    WHERE usuario_id = $1 AND turma_id = $2`, [usuario, turma])
+  if (rows.length !== 1 || !["ADMIN","JOGADOR"].includes(rows[0].perfil)) return null
+  return rows[0]
+}
+
+async function administraTurma(usuario, turma, db = pool) {
+  return (await consultarVinculo(db, usuario, turma))?.perfil === "ADMIN"
+}
+
 async function verificarAcessoTurma(req, res, next) {
-
-  const turmaId = Number(req.params.turmaId)
-
-  if (!Number.isInteger(turmaId)) {
-    return res.status(400).json({
-      erro: "Turma inválida"
-    })
-  }
-
+  const turma = Number(req.params.turmaId)
+  if (!idElencoValido(turma)) return res.status(400).json({erro:"Turma inválida."})
   try {
-
-    // Verifica se o usuário existe e se é master
-    const usuarioResult = await pool.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [req.usuario.id]
-    )
-
-    if (usuarioResult.rows.length === 0) {
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const usuario = usuarioResult.rows[0]
-
-    // Usuário master pode acessar qualquer turma
-    if (usuario.is_master === true) {
-      return next()
-    }
-
-    // Usuário normal precisa possuir vínculo com a turma
-    const acesso = await pool.query(
-      `SELECT id, perfil, jogador_id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [req.usuario.id, turmaId]
-    )
-
-    if (acesso.rows.length === 0) {
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    // Guarda o vínculo da turma na requisição
-    req.usuarioTurma = acesso.rows[0]
-
+    req.usuarioTurma = await consultarVinculo(pool, req.usuario.id, turma)
+    if (!req.usuarioTurma) return res.status(403).json({erro:"Você não tem acesso a esta turma."})
+    res.set("Cache-Control","private, no-store")
     next()
-
   } catch (err) {
-
-    console.error("Erro ao verificar acesso à turma:", err)
-
-    return res.status(500).json({
-      erro: "Erro ao verificar acesso à turma"
-    })
+    res.status(500).json({erro:"Não foi possível verificar o acesso à turma."})
   }
+}
+
+function somenteAdmin(req, res, next) {
+  if (req.usuarioTurma?.perfil !== "ADMIN") {
+    return res.status(403).json({erro:"Apenas administradores desta turma podem acessar este recurso."})
+  }
+  next()
+}
+
+const acessoAdminTurma = [verificarToken, verificarAcessoTurma, somenteAdmin]
+
+function turmasDaConta(usuario) {
+  return pool.query(`
+    SELECT ut.id AS usuario_turma_id, ut.turma_id, ut.perfil, ut.jogador_id,
+           t.nome AS turma_nome, t.tipo_gestao
+    FROM usuarios_turmas ut JOIN turmas t ON t.id = ut.turma_id
+    WHERE ut.usuario_id = $1 AND ut.perfil IN ('ADMIN','JOGADOR')
+    ORDER BY t.nome, t.id`, [usuario])
+}
+
+app.get("/turmas", verificarToken, async (req,res) => {
+  try {
+    const lista = await turmasDaConta(req.usuario.id)
+    res.set("Cache-Control","private, no-store").json(lista.rows)
+  } catch {
+    res.status(500).json({erro:"Não foi possível carregar suas turmas."})
+  }
+})
+
+function limparCpfConta(cpf) {
+  return String(cpf ?? "").replace(/\D/g, "")
+}
+
+function emailConta(email) {
+  return String(email ?? "").trim().toLowerCase()
 }
 
 async function incluirUrlAssinadaFoto(jogador) {
@@ -159,36 +159,91 @@ async function incluirUrlAssinadaFoto(jogador) {
   }
 }
 
-async function temPermissao(usuarioId, turmaId, modulo, acao){
 
-  // 🔥 verifica se é master
-  const user = await pool.query(
-    `SELECT is_master
-     FROM usuarios
-     WHERE id = $1`,
-    [usuarioId]
-  )
+// Horário do jogo em Brasília. A consulta e a resposta usam o mesmo prazo.
+const inicioPartida = "(j.data::date + COALESCE(j.hora::time, time '00:00')) AT TIME ZONE 'America/Sao_Paulo'"
 
-  if(user.rows[0]?.is_master){
-    return true
+app.get("/meu-painel/:turmaId", verificarToken, verificarAcessoTurma, async (req,res)=>{
+  const turma = Number(req.params.turmaId)
+  const atleta = req.usuarioTurma.jogador_id
+  if (!atleta) return res.status(403).json({erro:"Sua conta não está vinculada a um atleta nesta turma."})
+  try {
+    const {rows} = await pool.query(`
+      SELECT a.nome, a.posicao, a.numero_camisa, a.foto_url,
+             row_to_json(partida) AS jogo
+      FROM jogadores a
+      LEFT JOIN LATERAL (
+        SELECT j.id, j.data::date::text AS data, j.hora, j.local, j.tipo_jogo, p.resposta,
+               FLOOR(EXTRACT(EPOCH FROM (${inicioPartida} - CURRENT_TIMESTAMP))*1000)::bigint AS prazo_ms
+        FROM presencas p JOIN jogos j ON j.id = p.jogo_id
+        WHERE p.jogador_id = a.id AND j.turma_id = a.turma_id
+          AND j.status = 'AGENDADO' AND ${inicioPartida} > CURRENT_TIMESTAMP
+        ORDER BY j.data, j.hora, j.id LIMIT 1
+      ) partida ON true
+      WHERE a.turma_id = $1 AND a.id = $2 AND a.status = 'ativo'`, [turma, atleta])
+    if (!rows.length) return res.json({atleta:null,jogo:null})
+    const {jogo,...perfil} = rows[0]
+    if (jogo) await incluirCompeticoes(pool,[jogo])
+    res.json({atleta:await incluirUrlAssinadaFoto(perfil),jogo})
+  } catch {
+    res.status(500).json({erro:"Não foi possível carregar seu painel."})
   }
+})
 
-  // 🔥 verifica a permissão do usuário dentro da turma
-  const result = await pool.query(
-    `SELECT p.permitido
-     FROM permissoes p
-     INNER JOIN usuarios_turmas ut
-       ON ut.id = p.usuario_turma_id
-     WHERE ut.usuario_id = $1
-       AND ut.turma_id = $2
-       AND p.modulo = $3
-       AND p.acao = $4`,
-    [usuarioId, turmaId, modulo, acao]
-  )
-
-  return result.rows.length > 0 &&
-         result.rows[0].permitido === true
-}
+// Estatísticas e lista compartilham o mesmo recorte de jogos finalizados do atleta.
+app.get("/meu-painel/:turmaId/participacoes", verificarToken, verificarAcessoTurma, async (req,res)=>{
+  const turma = Number(req.params.turmaId)
+  const atleta = req.usuarioTurma.jogador_id
+  if (!atleta) return res.status(403).json({erro:"Vincule um atleta a esta conta para ver o histórico."})
+  const {periodo="ano",pagina="1"} = req.query
+  const tamanho = 5
+  if (!["ano","30","90","todos"].includes(periodo) || typeof pagina!=="string" || !/^[1-9]\d{0,6}$/.test(pagina)) {
+    return res.status(400).json({erro:"Confira o período e a página do histórico."})
+  }
+  try {
+    const {rows} = await pool.query(`
+      WITH calendario AS (
+        SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date AS hoje
+      ), partidas AS (
+        SELECT DISTINCT ON (j.id) j.id, j.data::date AS data, j.hora, j.local, j.tipo_jogo,
+               p.presente_real, p.resposta
+        FROM presencas p JOIN jogos j ON j.id = p.jogo_id
+        CROSS JOIN calendario
+        WHERE j.turma_id = $1 AND p.jogador_id = $2 AND j.status = 'FINALIZADO'
+          AND j.data < hoje + 1
+          AND j.data >= CASE $3::text
+            WHEN 'ano' THEN date_trunc('year',hoje)::date
+            WHEN '30' THEN hoje - 29
+            WHEN '90' THEN hoje - 89
+            ELSE '-infinity'::date END
+        ORDER BY j.id, p.id DESC
+      ), ordenadas AS (
+        SELECT *, COUNT(presente_real) OVER (ORDER BY data DESC,hora DESC NULLS LAST,id DESC) AS apurados
+        FROM partidas
+      ), resumo AS (
+        SELECT COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE presente_real)::int AS presencas,
+               COUNT(*) FILTER (WHERE NOT presente_real)::int AS ausencias,
+               COALESCE(MIN(apurados) FILTER (WHERE NOT presente_real)-1, COUNT(presente_real))::int AS sequencia
+        FROM ordenadas
+      )
+      SELECT resumo.*, COALESCE((
+        SELECT json_agg(pag ORDER BY pag.data DESC,pag.hora DESC NULLS LAST,pag.id DESC)
+        FROM (SELECT id,data::text AS data,hora,local,tipo_jogo,presente_real,resposta
+              FROM partidas ORDER BY partidas.data DESC,hora DESC NULLS LAST,id DESC
+              LIMIT $4 OFFSET $5) pag
+      ),'[]'::json) AS jogos
+      FROM resumo WHERE EXISTS (
+        SELECT 1 FROM jogadores WHERE turma_id=$1 AND id=$2 AND status='ativo'
+      )`, [turma,atleta,periodo,tamanho,(Number(pagina)-1)*tamanho])
+    if (!rows.length) return res.status(403).json({erro:"O atleta não está ativo nesta turma."})
+    const dados = rows[0]
+    await incluirCompeticoes(pool,dados.jogos)
+    res.json({...dados, tamanho, pagina:Number(pagina)})
+  } catch {
+    res.status(500).json({erro:"Não foi possível carregar seu histórico."})
+  }
+})
 
 // ================= JOGADORES =================
 app.get(
@@ -202,7 +257,7 @@ app.get(
       const { turmaId } = req.params
 
       // JOGADOR
-      if(req.usuarioTurma?.perfil === "JOGADOR"){
+      if(req.usuarioTurma?.perfil === "JOGADOR" || req.query.visao === "jogador"){
 
         const result = await pool.query(
           `SELECT
@@ -215,9 +270,7 @@ app.get(
           [turmaId]
         )
 
-        return res.json(
-  await Promise.all(result.rows.map(incluirUrlAssinadaFoto))
-)
+        return res.json(result.rows)
       }
 
       // ADMIN
@@ -252,12 +305,7 @@ app.post("/jogadores", verificarToken, async (req, res) => {
     // VALIDA PERMISSÃO
     const usuarioId = req.usuario.id
 
-    const pode = await temPermissao(
-      usuarioId,
-      j.turma_id,
-      "jogadores",
-      "cadastrar"
-    )
+    const pode = await administraTurma(usuarioId, j.turma_id)
 
     if(!pode){
       return res.status(403).json({
@@ -402,12 +450,7 @@ if (jogador.rows.length === 0) {
 
 const turmaId = jogador.rows[0].turma_id
 
-const pode = await temPermissao(
-  usuarioId,
-  turmaId,
-  "jogadores",
-  "editar"
-)
+const pode = await administraTurma(usuarioId, turmaId)
 
 if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
@@ -502,24 +545,7 @@ app.put(
 
       const jogador = resultadoJogador.rows[0]
 
-      const vinculoProprio = await pool.query(
-        `SELECT 1
-         FROM usuarios_turmas
-         WHERE usuario_id = $1
-           AND turma_id = $2
-           AND jogador_id = $3
-           AND perfil = 'JOGADOR'`,
-        [req.usuario.id, jogador.turma_id, id]
-      )
-
-      const podeEditar = await temPermissao(
-        req.usuario.id,
-        jogador.turma_id,
-        "jogadores",
-        "editar"
-      )
-
-      if (!podeEditar && vinculoProprio.rows.length === 0) {
+      if (!await administraTurma(req.usuario.id, jogador.turma_id)) {
         return res.status(403).json({ erro: "Sem permissão" })
       }
 
@@ -627,12 +653,7 @@ if (jogador.rows.length === 0) {
 
 const turmaId = jogador.rows[0].turma_id
 
-const pode = await temPermissao(
-  usuarioId,
-  turmaId,
-  "jogadores",
-  "excluir"
-)
+const pode = await administraTurma(usuarioId, turmaId)
 
 if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
@@ -645,7 +666,7 @@ if(!pode){
 
 // ================= PAGAMENTOS =================
 app.get(
-  "/pagamentos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+  "/pagamentos/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const result = await pool.query(
       "SELECT * FROM pagamentos WHERE turma_id=$1",
@@ -664,17 +685,16 @@ app.post("/pagamentos", verificarToken, async (req, res) => {
 
 const { jogador_id, jogador, mes, valor, data, turma_id } = req.body
 
-const pode = await temPermissao(
-  usuarioId,
-  turma_id,
-  "financeiro",
-  "registrar"
-)
+const pode = await administraTurma(usuarioId, turma_id)
 
 if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
 }
 
+    if (jogador_id != null) {
+      const atleta = await pool.query("SELECT 1 FROM jogadores WHERE id=$1 AND turma_id=$2",[jogador_id,turma_id])
+      if (!atleta.rowCount) return res.status(400).json({erro:"Jogador fora desta turma."})
+    }
     const existe = await pool.query(
       "SELECT id FROM pagamentos WHERE jogador_nome=$1 AND mes=$2 AND turma_id=$3",
       [jogador, mes, turma_id]
@@ -718,12 +738,7 @@ app.delete("/pagamentos/:id", verificarToken, async (req, res) => {
 
     const turmaId = pagamento.rows[0].turma_id
 
-    const pode = await temPermissao(
-      usuarioId,
-      turmaId,
-      "financeiro",
-      "excluir"
-    )
+    const pode = await administraTurma(usuarioId, turmaId)
 
     if(!pode){
       return res.status(403).json({
@@ -747,7 +762,7 @@ app.delete("/pagamentos/:id", verificarToken, async (req, res) => {
 })
 
 // ================= DESPESAS =================
-app.get("/despesas/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+app.get("/despesas/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const result = await pool.query(
       "SELECT * FROM despesas WHERE turma_id=$1",
@@ -766,12 +781,7 @@ app.post("/despesas", verificarToken, async (req, res) => {
 
 const { descricao, valor, data, turma_id } = req.body
 
-const pode = await temPermissao(
-  usuarioId,
-  turma_id,
-  "financeiro",
-  "registrar"
-)
+const pode = await administraTurma(usuarioId, turma_id)
 
 if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
@@ -811,12 +821,7 @@ if (despesa.rows.length === 0) {
 
 const turmaId = despesa.rows[0].turma_id
 
-const pode = await temPermissao(
-  usuarioId,
-  turmaId,
-  "financeiro",
-  "excluir"
-)
+const pode = await administraTurma(usuarioId, turmaId)
 
 if(!pode){
   return res.status(403).json({
@@ -835,536 +840,160 @@ if(!pode){
 })
 
 // ================= USUÁRIOS =================
-app.get("/usuarios/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+// O administrador gerencia o vínculo local. Os dados da conta são compartilhados.
+app.get("/usuarios/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
-
-    const turmaId = Number(req.params.turmaId)
-
-    const result = await pool.query(
-      `
-      SELECT
-        u.id,
-        u.nome,
-        u.email,
-        u.cpf,
-        ut.id AS usuario_turma_id,
-        ut.perfil,
-        ut.jogador_id,
-        j.nome AS jogador_nome
-      FROM usuarios_turmas ut
-      INNER JOIN usuarios u
-        ON u.id = ut.usuario_id
-      LEFT JOIN jogadores j
-        ON j.id = ut.jogador_id
-      WHERE ut.turma_id = $1
-      ORDER BY u.nome
-      `,
-      [turmaId]
-    )
-
-    res.json(result.rows)
-
-  } catch (err) {
-
-    console.error("ERRO AO CARREGAR USUÁRIOS:", err)
-
-    res.status(500).json({
-      erro: "Erro ao carregar usuários"
-    })
+    const lista = await pool.query(`
+      SELECT u.id, u.nome, u.email, u.cpf, ut.id AS usuario_turma_id,
+             ut.perfil, ut.jogador_id, j.nome AS jogador_nome
+      FROM usuarios_turmas ut JOIN usuarios u ON u.id = ut.usuario_id
+      LEFT JOIN jogadores j ON j.id = ut.jogador_id AND j.turma_id = ut.turma_id
+      WHERE ut.turma_id = $1 ORDER BY u.nome, ut.id`, [req.params.turmaId])
+    // Um vínculo novo não deve revelar outro identificador completo da conta.
+    res.json(lista.rows.map(u => {
+      const email = emailConta(u.email)
+      const cpf = limparCpfConta(u.cpf)
+      return {...u, email:email ? email.slice(0,2)+"•••"+(email.includes("@") ? email.slice(email.indexOf("@")) : "") : null,
+        cpf:cpf ? "•••.•••.•••-"+cpf.slice(-2) : null}
+    }))
+  } catch {
+    res.status(500).json({erro:"Não foi possível listar os usuários da turma."})
   }
 })
 
-app.post("/usuarios/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
-  try {
+function exigirCadastro(condicao, erro, status = 400, codigo) {
+  if (!condicao) throw Object.assign(new Error(erro), {statusVinculo:status, codigo})
+}
 
-    const {
-      nome,
-      email,
-      cpf,
-      perfil,
-      jogador_id
-    } = req.body
+function dadosDeAcesso(dados) {
+  const nome = String(dados.nome || "").trim()
+  const cpf = limparCpfConta(dados.cpf)
+  const email = emailConta(dados.email)
+  exigirCadastro(!dados.cpf || (/^[\d.\s-]+$/.test(dados.cpf) && cpf.length===11), "Informe os 11 dígitos do CPF.")
+  exigirCadastro(!email || (email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)), "Informe um e-mail válido.")
+  exigirCadastro(cpf || email, "Informe o e-mail ou CPF da conta.")
+  return {nome,email,cpf}
+}
 
-    const turmaId = Number(req.params.turmaId)
+function conferirIdentidade(conta, dados) {
+  const cpf = limparCpfConta(conta.cpf)
+  const email = emailConta(conta.email)
+  const mesmo = (cpf && cpf===dados.cpf) || (email && email===dados.email)
+  const conflito = (cpf && dados.cpf && cpf!==dados.cpf) || (email && dados.email && email!==dados.email)
+  exigirCadastro(mesmo && !conflito, "Os dados não conferem com a mesma conta. Confira o e-mail e o CPF.",409)
+}
 
-    if (!nome || !nome.trim()) {
-      return res.status(400).json({
-        erro: "Nome é obrigatório"
-      })
+async function identificarConta(db, dados, modo) {
+  const {nome,cpf,email} = dados
+  const resultado = await db.query(`SELECT id, cpf, email FROM usuarios
+    WHERE ($1 <> '' AND lower(btrim(email)) = $1)
+       OR ($2 <> '' AND regexp_replace(cpf::text, '[^0-9]', '', 'g') = $2)
+    ORDER BY id FOR UPDATE`, [email,cpf])
+  exigirCadastro(resultado.rowCount <= 1,"Há mais de uma conta para os dados informados. Confira o e-mail e o CPF.",409)
+  if (resultado.rowCount) {
+    const conta = resultado.rows[0]
+    conferirIdentidade(conta,dados)
+    exigirCadastro(modo==="vincular","Já existe uma conta. Selecione “Vincular conta existente” para usar o mesmo login.",409,"CONTA_EXISTENTE")
+    return conta.id
+  }
+  exigirCadastro(modo==="criar","Conta não encontrada. Confira os dados ou escolha “Criar conta”.",404)
+  exigirCadastro(nome && nome.length<=120 && !/[<>\u0000-\u001f]/.test(nome),"Informe o nome da pessoa.")
+  const criada = await db.query(`INSERT INTO usuarios (nome,email,cpf,senha,primeiro_acesso)
+    VALUES ($1,$2,$3,NULL,true) RETURNING id`, [nome,email || null,cpf || null])
+  return criada.rows[0].id
+}
+
+async function gravarVinculo(db,req) {
+  const turma = Number(req.params.turmaId)
+  const autor = Number(req.usuario.id)
+  const id = Number(req.params.vinculoId)
+  const dados = req.body || {}
+  const perfil = dados.perfil
+  const criar = req.method==="POST"
+  // Serializa gravações de identidade, inclusive quando duas turmas cadastram o mesmo CPF.
+  await db.query("SELECT pg_advisory_xact_lock(71291,4023)")
+  exigirCadastro(await administraTurma(autor,turma,db),"Apenas administradores desta turma podem alterar acessos.",403)
+  let atual
+  if (!criar) {
+    exigirCadastro(idElencoValido(id),"Vínculo inválido.")
+    const alvo = await db.query(`SELECT ut.usuario_id, ut.jogador_id, ut.perfil, u.email, u.cpf
+      FROM usuarios_turmas ut JOIN usuarios u ON u.id=ut.usuario_id
+      WHERE ut.id=$1 AND ut.turma_id=$2 FOR UPDATE OF ut`,[id,turma])
+    atual = alvo.rows[0]
+    exigirCadastro(atual,"Vínculo não encontrado nesta turma.",404)
+    if (Number(atual.usuario_id)===autor) {
+      // O próprio administrador só pode ajustar o atleta, mantendo seu acesso.
+      exigirCadastro(req.method==="PUT" && atual.perfil==="ADMIN" && perfil==="ADMIN" &&
+        Object.hasOwn(dados,"jogador_id"),"Você não pode remover ou rebaixar o próprio acesso.",403)
     }
-
-    if (!email && !cpf) {
-      return res.status(400).json({
-        erro: "Informe o e-mail ou CPF"
-      })
+    if (req.method==="DELETE") {
+      await db.query("DELETE FROM permissoes WHERE usuario_turma_id=$1",[id])
+      await db.query("DELETE FROM usuarios_turmas WHERE id=$1 AND turma_id=$2",[id,turma])
+      return {ok:true}
     }
-
-    if (!["ADMIN", "JOGADOR"].includes(perfil)) {
-      return res.status(400).json({
-        erro: "Perfil inválido"
-      })
-    }
-
-    if (perfil === "JOGADOR" && !jogador_id) {
-      return res.status(400).json({
-        erro: "Selecione o jogador"
-      })
-    }
-
-    // Apenas administrador ou usuário master pode cadastrar usuários
-    if (
-      req.usuario.is_master !== true &&
-      req.usuarioTurma?.perfil !== "ADMIN"
-    ) {
-      return res.status(403).json({
-        erro: "Você não tem permissão para cadastrar usuários"
-      })
-    }
-
-    // Verifica se e-mail já existe
-    if (email && email.trim()) {
-
-      const emailExistente = await pool.query(
-        `
-        SELECT id
-        FROM usuarios
-        WHERE LOWER(email) = LOWER($1)
-        `,
-        [email.trim()]
-      )
-
-      if (emailExistente.rows.length > 0) {
-        return res.status(409).json({
-          erro: "Este e-mail já está cadastrado"
-        })
-      }
-    }
-
-    // Verifica se CPF já existe
-    if (cpf && cpf.trim()) {
-
-      const cpfExistente = await pool.query(
-        `
-        SELECT id
-        FROM usuarios
-        WHERE cpf = $1
-        `,
-        [cpf.trim()]
-      )
-
-      if (cpfExistente.rows.length > 0) {
-        return res.status(409).json({
-          erro: "Este CPF já está cadastrado"
-        })
-      }
-    }
-
-    // Se for jogador, verifica se o jogador pertence à turma
-if (jogador_id) {
-
-  const jogador = await pool.query(
-    `
-    SELECT id
-    FROM jogadores
-    WHERE id = $1
-      AND turma_id = $2
-    `,
-    [jogador_id, turmaId]
-  )
-
-  if (jogador.rows.length === 0) {
-    return res.status(400).json({
-      erro: "O jogador não pertence a esta turma"
-    })
   }
 
-  // Verifica se o jogador já possui uma conta nesta turma
-  const usuarioExistente = await pool.query(
-    `
-    SELECT ut.id
-    FROM usuarios_turmas ut
-    WHERE ut.jogador_id = $1
-      AND ut.turma_id = $2
-    `,
-    [jogador_id, turmaId]
-  )
+  exigirCadastro(["ADMIN","JOGADOR"].includes(perfil),"Escolha o perfil nesta turma.")
+  let atleta = null
+  // Ao promover um jogador, mantenha o vínculo. Só um null explícito o retira.
+  const selecionado = dados.jogador_id === undefined ? atual?.jogador_id : dados.jogador_id
+  if (perfil==="JOGADOR" || selecionado != null) {
+    const jogadorId = Number(selecionado)
+    exigirCadastro(idElencoValido(jogadorId),"Selecione um atleta da turma.")
+    const lista = await db.query(`SELECT id,nome,email,cpf FROM jogadores
+      WHERE turma_id=$1 AND id=$2 AND status='ativo' FOR UPDATE`,[turma,jogadorId])
+    atleta = lista.rows[0]
+    exigirCadastro(atleta,"Selecione um atleta ativo desta turma.")
+    exigirCadastro(limparCpfConta(atleta.cpf) || emailConta(atleta.email),
+      "Informe o CPF ou e-mail no cadastro do atleta antes de vinculá-lo.")
+    const ocupado = await db.query(`SELECT 1 FROM usuarios_turmas
+      WHERE turma_id=$1 AND jogador_id=$2 AND id<>$3`,[turma,jogadorId,criar ? 0 : id])
+    exigirCadastro(!ocupado.rowCount,"O atleta já tem uma conta vinculada nesta turma.",409)
+  }
 
-  if (usuarioExistente.rows.length > 0) {
-    return res.status(409).json({
-      erro: "Este jogador já possui uma conta de acesso nesta turma"
-    })
+  if (criar) {
+    const modo = dados.modo ?? "criar"
+    exigirCadastro(["criar","vincular"].includes(modo),"Escolha como adicionar a conta.")
+    // A conta de quem joga é identificada pelos dados do atleta da turma.
+    const identificacao = dadosDeAcesso(atleta || dados)
+    if (atleta && (dados.email || dados.cpf)) conferirIdentidade(identificacao, dadosDeAcesso(dados))
+    const usuario = await identificarConta(db,identificacao,modo)
+    const existente = await db.query("SELECT 1 FROM usuarios_turmas WHERE usuario_id=$1 AND turma_id=$2",[usuario,turma])
+    exigirCadastro(!existente.rowCount,"A conta já tem acesso a esta turma. Use Editar perfil.",409)
+    const novo = await db.query(`INSERT INTO usuarios_turmas (usuario_id,turma_id,perfil,jogador_id)
+      VALUES ($1,$2,$3,$4) RETURNING id`,[usuario,turma,perfil,atleta?.id ?? null])
+    return {ok:true,usuarioId:usuario,usuario_turma_id:novo.rows[0].id}
+  }
+
+  if (atleta) conferirIdentidade(atual, dadosDeAcesso(atleta))
+  await db.query(`UPDATE usuarios_turmas SET perfil=$1,jogador_id=$2
+    WHERE id=$3 AND turma_id=$4`,[perfil,atleta?.id ?? null,id,turma])
+  return {ok:true, jogador_id:atleta?.id ?? null}
+}
+
+async function salvarAcesso(req,res) {
+  let db
+  try {
+    db=await pool.connect()
+    await db.query("BEGIN")
+    const resultado=await gravarVinculo(db,req)
+    await db.query("COMMIT")
+    res.status(req.method==="POST"?201:200).json(resultado)
+  } catch (erro) {
+    if (db) await db.query("ROLLBACK").catch(()=>{})
+    if (erro.statusVinculo) return res.status(erro.statusVinculo).json({erro:erro.message,codigo:erro.codigo})
+    if (erro.code==="23505") return res.status(409).json({erro:"Conta ou vínculo já cadastrado. Confira os dados."})
+    console.error("Falha ao salvar vínculo",erro.code)
+    res.status(500).json({erro:"Não foi possível salvar o acesso nesta turma."})
+  } finally {
+    db?.release()
   }
 }
 
-    // Cria o usuário sem senha.
-    // Ele deverá definir a senha no primeiro acesso.
-    const usuarioResult = await pool.query(
-      `
-      INSERT INTO usuarios (
-        nome,
-        email,
-        cpf,
-        senha,
-        primeiro_acesso
-      )
-      VALUES ($1, $2, $3, NULL, true)
-      RETURNING id
-      `,
-      [
-        nome.trim(),
-        email ? email.trim() : null,
-        cpf ? cpf.trim() : null
-      ]
-    )
+app.post("/usuarios/:turmaId", ...acessoAdminTurma, salvarAcesso)
+app.put("/usuarios/:turmaId/:vinculoId", ...acessoAdminTurma, salvarAcesso)
+app.delete("/usuarios/:turmaId/:vinculoId", ...acessoAdminTurma, salvarAcesso)
 
-    const usuarioId = usuarioResult.rows[0].id
-
-    // Cria o vínculo do usuário com a turma
-    await pool.query(
-      `
-      INSERT INTO usuarios_turmas (
-        usuario_id,
-        turma_id,
-        perfil,
-        jogador_id
-      )
-      VALUES ($1, $2, $3, $4)
-      `,
-      [
-        usuarioId,
-        turmaId,
-        perfil,
-        jogador_id || null
-      ]
-    )
-
-    res.json({
-      ok: true,
-      usuarioId
-    })
-
-  } catch (err) {
-
-    console.error("ERRO AO CADASTRAR USUÁRIO:", err)
-
-    res.status(500).json({
-      erro: "Erro ao cadastrar usuário"
-    })
-  }
-})
-
-app.delete("/usuarios/:id", verificarToken, async (req, res) => {
-
-  try {
-
-    const usuarioId = Number(req.params.id)
-
-    if(!Number.isInteger(usuarioId)){
-      return res.status(400).json({
-        erro: "Usuário inválido"
-      })
-    }
-
-    // Não permite excluir o próprio usuário logado
-    if(usuarioId === req.usuario.id){
-      return res.status(400).json({
-        erro: "Você não pode excluir o próprio usuário"
-      })
-    }
-
-    // Remove permissões vinculadas aos vínculos do usuário
-    await pool.query(
-      `
-      DELETE FROM permissoes
-      WHERE usuario_turma_id IN (
-        SELECT id
-        FROM usuarios_turmas
-        WHERE usuario_id = $1
-      )
-      `,
-      [usuarioId]
-    )
-
-    // Remove os vínculos com as turmas
-    await pool.query(
-      `
-      DELETE FROM usuarios_turmas
-      WHERE usuario_id = $1
-      `,
-      [usuarioId]
-    )
-
-    // Remove o usuário
-    await pool.query(
-      `
-      DELETE FROM usuarios
-      WHERE id = $1
-      `,
-      [usuarioId]
-    )
-
-    res.json({
-      ok: true
-    })
-
-  } catch(err) {
-
-    console.error("ERRO AO EXCLUIR USUÁRIO:", err)
-
-    res.status(500).json({
-      erro: "Erro ao excluir usuário"
-    })
-  }
-})
-
-// ===============PERMISSÕES================
-
-app.get(
-  "/permissoes/:turmaId/:usuarioId",
-  verificarToken,
-  async (req, res) => {
-
-    try {
-
-      const turmaId = Number(req.params.turmaId)
-      const usuarioId = Number(req.params.usuarioId)
-
-      if(
-        !Number.isInteger(turmaId) ||
-        !Number.isInteger(usuarioId)
-      ){
-        return res.status(400).json({
-          erro: "Turma ou usuário inválidos"
-        })
-      }
-
-      // Verifica se o usuário logado é master
-      const usuarioLogado = await pool.query(
-        `SELECT is_master
-         FROM usuarios
-         WHERE id = $1`,
-        [req.usuario.id]
-      )
-
-      if(usuarioLogado.rows.length === 0){
-        return res.status(401).json({
-          erro: "Usuário não encontrado"
-        })
-      }
-
-      const isMaster =
-        usuarioLogado.rows[0].is_master === true
-
-      // Se não for master, precisa ser ADMIN da turma
-      if(!isMaster){
-
-        const acesso = await pool.query(
-          `SELECT id
-           FROM usuarios_turmas
-           WHERE usuario_id = $1
-             AND turma_id = $2
-             AND perfil = 'ADMIN'`,
-          [
-            req.usuario.id,
-            turmaId
-          ]
-        )
-
-        if(acesso.rows.length === 0){
-          return res.status(403).json({
-            erro: "Somente administradores podem consultar permissões"
-          })
-        }
-      }
-
-      // Verifica se o usuário selecionado pertence à turma
-      const usuarioTurma = await pool.query(
-        `SELECT id
-         FROM usuarios_turmas
-         WHERE usuario_id = $1
-           AND turma_id = $2`,
-        [
-          usuarioId,
-          turmaId
-        ]
-      )
-
-      if(usuarioTurma.rows.length === 0){
-        return res.status(404).json({
-          erro: "Usuário não possui vínculo com esta turma"
-        })
-      }
-
-      const usuarioTurmaId =
-        usuarioTurma.rows[0].id
-
-      const result = await pool.query(
-        `SELECT
-           modulo,
-           acao,
-           permitido
-         FROM permissoes
-         WHERE usuario_turma_id = $1
-         ORDER BY modulo, acao`,
-        [usuarioTurmaId]
-      )
-
-      res.json(result.rows)
-
-    } catch(err) {
-
-      console.error(
-        "ERRO AO BUSCAR PERMISSÕES:",
-        err
-      )
-
-      res.status(500).json({
-        erro: "Erro ao buscar permissões"
-      })
-    }
-  }
-)
-
-app.post("/permissoes", verificarToken, async (req, res) => {
-  try {
-
-    const {
-      usuario_id,
-      turma_id,
-      permissoes
-    } = req.body
-
-    const usuarioId = Number(usuario_id)
-    const turmaId = Number(turma_id)
-
-    if(
-      !Number.isInteger(usuarioId) ||
-      !Number.isInteger(turmaId)
-    ){
-      return res.status(400).json({
-        erro: "Usuário ou turma inválidos"
-      })
-    }
-
-    if(!Array.isArray(permissoes)){
-      return res.status(400).json({
-        erro: "Lista de permissões inválida"
-      })
-    }
-
-    // Verifica acesso do usuário logado à turma
-    const acesso = await pool.query(
-      `SELECT id, perfil
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [
-        req.usuario.id,
-        turmaId
-      ]
-    )
-
-    // Master pode acessar qualquer turma
-    const usuarioMaster = await pool.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [req.usuario.id]
-    )
-
-    if(usuarioMaster.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster =
-      usuarioMaster.rows[0].is_master === true
-
-    if(
-      !isMaster &&
-      (
-        acesso.rows.length === 0 ||
-        acesso.rows[0].perfil !== "ADMIN"
-      )
-    ){
-      return res.status(403).json({
-        erro: "Somente administradores podem alterar permissões"
-      })
-    }
-
-    // Busca o vínculo do usuário que terá as permissões
-    const usuarioTurma = await pool.query(
-      `SELECT id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [
-        usuarioId,
-        turmaId
-      ]
-    )
-
-    if(usuarioTurma.rows.length === 0){
-      return res.status(404).json({
-        erro: "Usuário não possui vínculo com esta turma"
-      })
-    }
-
-    const usuarioTurmaId =
-      usuarioTurma.rows[0].id
-
-    // Remove as permissões antigas
-    await pool.query(
-      `DELETE FROM permissoes
-       WHERE usuario_turma_id = $1`,
-      [usuarioTurmaId]
-    )
-
-    // Insere as novas permissões
-    for(const p of permissoes){
-
-      if(
-        !p ||
-        !p.modulo ||
-        !p.acao
-      ){
-        continue
-      }
-
-      await pool.query(
-        `INSERT INTO permissoes (
-          usuario_turma_id,
-          modulo,
-          acao,
-          permitido
-        )
-        VALUES ($1,$2,$3,$4)`,
-        [
-          usuarioTurmaId,
-          p.modulo,
-          p.acao,
-          p.permitido === true
-        ]
-      )
-    }
-
-    res.json({
-      ok: true
-    })
-
-  } catch(err){
-
-    console.error(
-      "ERRO AO SALVAR PERMISSÕES:",
-      err
-    )
-
-    res.status(500).json({
-      erro: "Erro ao salvar permissões"
-    })
-  }
-})
 
 // ================= LOGIN =================
 app.post("/login", async (req, res) => {
@@ -1379,16 +1008,13 @@ app.post("/login", async (req, res) => {
     }
 
     const valor = identificador.trim()
-
-    // 🔎 Procura por e-mail ou CPF
+    const cpf = /^[\d.\s-]+$/.test(valor) ? limparCpfConta(valor) : ""
     const result = await pool.query(
-      `SELECT *
-       FROM usuarios
-       WHERE LOWER(email) = LOWER($1)
-          OR cpf = $1
-       LIMIT 1`,
-      [valor]
+      `SELECT * FROM usuarios WHERE lower(btrim(email)) = lower($1)
+       OR ($2 <> '' AND regexp_replace(cpf::text, '[^0-9]', '', 'g') = $2) LIMIT 2`,
+      [valor,cpf]
     )
+    if (result.rowCount > 1) return res.status(401).json({erro:"Identificador ambíguo. Confira o cadastro."})
 
     const user = result.rows[0]
 
@@ -1415,22 +1041,7 @@ app.post("/login", async (req, res) => {
       })
     }
 
-    // 🔎 Busca as turmas do usuário
-    const turmasResult = await pool.query(
-      `SELECT
-          ut.id AS usuario_turma_id,
-          ut.turma_id,
-          ut.perfil,
-          ut.jogador_id,
-          t.nome AS turma_nome,
-          t.tipo_gestao
-       FROM usuarios_turmas ut
-       INNER JOIN turmas t
-         ON t.id = ut.turma_id
-       WHERE ut.usuario_id = $1
-       ORDER BY t.nome`,
-      [user.id]
-    )
+    const turmasResult = await turmasDaConta(user.id)
 
     // 🔐 TOKEN
     const token = jwt.sign(
@@ -1708,38 +1319,9 @@ app.get("/jogos/:id/presencas", verificarToken, async (req, res) => {
 
     const turmaId = jogo.rows[0].turma_id
 
-    // Verifica acesso à turma
-    const acesso = await pool.query(
-      `SELECT perfil, jogador_id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, turmaId]
-    )
-
-    const usuario = await pool.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    )
-
-    if(usuario.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster = usuario.rows[0].is_master === true
-
-    if(!isMaster && acesso.rows.length === 0){
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    // ADMIN vê todos
-    if(isMaster || acesso.rows[0].perfil === "ADMIN"){
+    const vinculo = await consultarVinculo(pool, usuarioId, turmaId)
+    if (!vinculo) return res.status(403).json({erro:"Você não tem acesso a esta turma."})
+    if (vinculo.perfil === "ADMIN" && req.query.visao !== "jogador") {
 
       await incluirCompeticoes(pool, jogo.rows)
 const presencas = await pool.query(
@@ -1771,12 +1353,13 @@ const presencas = await pool.query(
 
       return res.json({
         jogo: jogo.rows[0],
+        meu_jogador_id: vinculo.jogador_id,
         presencas: presencas.rows
       })
     }
 
     // JOGADOR vê sua própria resposta // e também quem já confirmou presença
-const jogadorId = acesso.rows[0].jogador_id
+const jogadorId = vinculo.jogador_id
 
 if(!jogadorId){
   return res.status(403).json({
@@ -1873,11 +1456,10 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
     const jogoResult = await pool.query(
       `SELECT
          id,
-         data,
-         hora,
+         ${inicioPartida} > CURRENT_TIMESTAMP AS no_prazo,
          turma_id,
          status
-       FROM jogos
+       FROM jogos j
        WHERE id = $1`,
       [jogoId]
     )
@@ -1897,49 +1479,9 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
       })
     }
 
-    // ---------------------------------------------
-    // BUSCA USUÁRIO
-    // ---------------------------------------------
-
-    const usuarioResult = await pool.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    )
-
-    if(usuarioResult.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster =
-      usuarioResult.rows[0].is_master === true
-
-    // ---------------------------------------------
-    // BUSCA ACESSO À TURMA
-    // ---------------------------------------------
-
-    const acesso = await pool.query(
-      `SELECT
-         perfil,
-         jogador_id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, jogo.turma_id]
-    )
-
-    if(!isMaster && acesso.rows.length === 0){
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    const ehAdmin =
-      isMaster ||
-      acesso.rows[0]?.perfil === "ADMIN"
+    const vinculo = await consultarVinculo(pool, usuarioId, jogo.turma_id)
+    if (!vinculo) return res.status(403).json({erro:"Você não tem acesso a esta turma."})
+    const ehAdmin = vinculo.perfil === "ADMIN"
 
     let jogadorId = null
     let convidadoId = null
@@ -1948,7 +1490,9 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
     // ADMIN
     // ---------------------------------------------
 
-    if(ehAdmin){
+    // Sem alvo explícito, a resposta é do próprio atleta, inclusive se administra.
+    const gerenciar = ehAdmin && (jogador_id != null || convidado_id != null)
+    if(gerenciar){
 
       const temJogador =
         jogador_id !== undefined &&
@@ -2040,10 +1584,8 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
 
     else {
 
-      if(acesso.rows[0].perfil !== "JOGADOR"){
-        return res.status(403).json({
-          erro: "Somente jogadores podem responder ao convite"
-        })
+      if (convidado_id != null || (jogador_id != null && Number(jogador_id)!==Number(vinculo.jogador_id))) {
+        return res.status(403).json({erro:"Você só pode responder por sua própria presença."})
       }
 
       if(resposta === "PENDENTE"){
@@ -2052,7 +1594,7 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
         })
       }
 
-      jogadorId = acesso.rows[0].jogador_id
+      jogadorId = vinculo.jogador_id
 
       if(!jogadorId){
         return res.status(403).json({
@@ -2066,66 +1608,8 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
     // VERIFICA PRAZO
     // ---------------------------------------------
 
-    if(!ehAdmin){
-
-      const agoraPartes = new Intl.DateTimeFormat("en-US", {
-        timeZone: "America/Sao_Paulo",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false
-      }).formatToParts(new Date())
-
-      const partes = {}
-
-      for(const parte of agoraPartes){
-
-        if(parte.type !== "literal"){
-          partes[parte.type] = parte.value
-        }
-
-      }
-
-      const agoraComparacao = Date.UTC(
-        Number(partes.year),
-        Number(partes.month) - 1,
-        Number(partes.day),
-        Number(partes.hour),
-        Number(partes.minute),
-        Number(partes.second)
-      )
-
-      const horaJogo = jogo.hora
-        ? String(jogo.hora).substring(0, 8)
-        : "00:00:00"
-
-      const [ano, mes, dia] = String(jogo.data)
-        .substring(0, 10)
-        .split("-")
-        .map(Number)
-
-      const [hora, minuto, segundo] = horaJogo
-        .split(":")
-        .map(Number)
-
-      const jogoComparacao = Date.UTC(
-        ano,
-        mes - 1,
-        dia,
-        hora || 0,
-        minuto || 0,
-        segundo || 0
-      )
-
-      if(agoraComparacao >= jogoComparacao){
-        return res.status(403).json({
-          erro: "O prazo para responder este jogo já terminou"
-        })
-      }
-
+    if(!gerenciar && !jogo.no_prazo){
+      return res.status(403).json({erro:"O prazo para responder este jogo já terminou"})
     }
 
     // ---------------------------------------------
@@ -2170,6 +1654,13 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
              END
          WHERE jogo_id = $2
            AND jogador_id = $3
+           AND ($4::boolean OR EXISTS (
+             SELECT 1 FROM jogos j
+             JOIN jogadores a ON a.turma_id=j.turma_id AND a.id=$3
+             JOIN usuarios_turmas u ON u.jogador_id=a.id AND u.turma_id=j.turma_id
+             WHERE j.id=$2 AND j.status='AGENDADO' AND ${inicioPartida} > CURRENT_TIMESTAMP
+               AND u.usuario_id=$5 AND a.status='ativo'
+           ))
          RETURNING
            id,
            jogo_id,
@@ -2180,7 +1671,7 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
         [
           resposta,
           jogoId,
-          jogadorId
+          jogadorId, gerenciar, usuarioId
         ]
       )
 
@@ -2278,65 +1769,8 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, r
       })
     }
 
-    // ---------------------------------------------
-    // VERIFICA USUÁRIO
-    // ---------------------------------------------
-
-    const usuario = await client.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    )
-
-    if(usuario.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster = usuario.rows[0].is_master === true
-
-    // ---------------------------------------------
-    // VERIFICA ACESSO À TURMA
-    // ---------------------------------------------
-
-    const acesso = await client.query(
-      `SELECT perfil
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, jogo.turma_id]
-    )
-
-    if(!isMaster && acesso.rows.length === 0){
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    // Somente ADMIN pode finalizar
-    if(!isMaster && acesso.rows[0].perfil !== "ADMIN"){
-      return res.status(403).json({
-        erro: "Somente administradores podem finalizar jogos"
-      })
-    }
-
-    // ---------------------------------------------
-    // VERIFICA PERMISSÃO SALVAR JOGO
-    // ---------------------------------------------
-
-    const pode = await temPermissao(
-      usuarioId,
-      jogo.turma_id,
-      "jogos",
-      "salvar"
-    )
-
-    if(!pode){
-      return res.status(403).json({
-        erro: "Sem permissão para salvar o jogo"
-      })
+    if (!await administraTurma(usuarioId, jogo.turma_id, client)) {
+      return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
     }
 
     // ---------------------------------------------
@@ -2784,50 +2218,8 @@ app.post("/jogos/:jogoId/convidados", verificarToken, async (req, res) => {
       });
     }
 
-    const usuarioResult = await client.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    );
-
-    if (usuarioResult.rows.length === 0) {
-      return res.status(401).json({ erro: "Usuário não encontrado" });
-    }
-
-    const isMaster = usuarioResult.rows[0].is_master === true;
-
-    const acesso = await client.query(
-      `SELECT perfil
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, jogo.turma_id]
-    );
-
-    if (!isMaster && acesso.rows.length === 0) {
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      });
-    }
-
-    if (!isMaster && acesso.rows[0].perfil !== "ADMIN") {
-      return res.status(403).json({
-        erro: "Somente administradores podem adicionar convidados"
-      });
-    }
-
-    const pode = await temPermissao(
-      usuarioId,
-      jogo.turma_id,
-      "jogos",
-      "salvar"
-    );
-
-    if (!pode) {
-      return res.status(403).json({
-        erro: "Sem permissão para adicionar convidados"
-      });
+    if (!await administraTurma(usuarioId, jogo.turma_id, client)) {
+      return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
     }
 
     await incluirCompeticoes(client, [jogo])
@@ -2912,56 +2304,8 @@ app.post("/jogos", verificarToken, async (req, res) => {
       })
     }
 
-    // Verifica se o usuário realmente pertence à turma
-    const acesso = await client.query(
-      `SELECT perfil
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, turmaId]
-    )
-
-    // MASTER pode acessar qualquer turma
-    const usuario = await client.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    )
-
-    if(usuario.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster = usuario.rows[0].is_master === true
-
-    if(!isMaster && acesso.rows.length === 0){
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    // Somente ADMIN pode criar jogo
-    if(!isMaster && acesso.rows[0].perfil !== "ADMIN"){
-      return res.status(403).json({
-        erro: "Somente administradores podem criar jogos"
-      })
-    }
-
-    // Verifica a permissão específica
-    const pode = await temPermissao(
-      usuarioId,
-      turmaId,
-      "jogos",
-      "criar"
-    )
-
-    if(!pode){
-      return res.status(403).json({
-        erro: "Sem permissão"
-      })
+    if (!await administraTurma(usuarioId, turmaId, client)) {
+      return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
     }
 
     await client.query("BEGIN")
@@ -2988,9 +2332,11 @@ app.post("/jogos", verificarToken, async (req, res) => {
     )
 
     const jogoId = result.rows[0].id
+    const nomeAdversario = req.body.adversario_id == null ? null :
+      await vincularAdversario(client, turmaId, jogoId, tipoJogo, req.body.adversario_id)
 
       if(req.body.competicao_id != null){
-      await vincularCompeticao(client, req, turmaId, jogoId, tipoJogo)
+      await vincularCompeticao(client, req, turmaId, jogoId, tipoJogo, nomeAdversario)
     } else {
     // Cria uma presença pendente para cada jogador ativo da turma
       await client.query(
@@ -3068,56 +2414,8 @@ app.delete("/jogos/:id", verificarToken, async (req, res) => {
 
     const turmaId = jogo.rows[0].turma_id
 
-    // Verifica se o usuário é master
-    const usuario = await pool.query(
-      `SELECT is_master
-       FROM usuarios
-       WHERE id = $1`,
-      [usuarioId]
-    )
-
-    if(usuario.rows.length === 0){
-      return res.status(401).json({
-        erro: "Usuário não encontrado"
-      })
-    }
-
-    const isMaster = usuario.rows[0].is_master === true
-
-    // Verifica acesso do usuário à turma
-    const acesso = await pool.query(
-      `SELECT perfil
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
-      [usuarioId, turmaId]
-    )
-
-    if(!isMaster && acesso.rows.length === 0){
-      return res.status(403).json({
-        erro: "Você não tem acesso a esta turma"
-      })
-    }
-
-    // Somente ADMIN pode excluir
-    if(!isMaster && acesso.rows[0].perfil !== "ADMIN"){
-      return res.status(403).json({
-        erro: "Somente administradores podem excluir jogos"
-      })
-    }
-
-    // Verifica permissão específica
-    const pode = await temPermissao(
-      usuarioId,
-      turmaId,
-      "jogos",
-      "excluir"
-    )
-
-    if(!pode){
-      return res.status(403).json({
-        erro: "Sem permissão"
-      })
+    if (!await administraTurma(usuarioId, turmaId, pool)) {
+      return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
     }
 
     // Exclui o jogo
@@ -3164,10 +2462,9 @@ app.get("/avaliacoes/pendentes/:turmaId", verificarToken, async (req, res) => {
 
     // Identifica o jogador vinculado à conta nesta turma
     const vinculo = await pool.query(
-      `SELECT jogador_id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = $2`,
+      `SELECT ut.jogador_id FROM usuarios_turmas ut
+       JOIN jogadores atleta ON atleta.id=ut.jogador_id AND atleta.turma_id=ut.turma_id
+       WHERE ut.usuario_id=$1 AND ut.turma_id=$2 AND ut.perfil IN ('JOGADOR','ADMIN')`,
       [usuarioId, turmaId]
     )
 
@@ -3268,14 +2565,10 @@ app.post("/avaliacoes", verificarToken, async (req, res) => {
 
     // Identifica o jogador vinculado à conta
     const vinculo = await pool.query(
-      `SELECT jogador_id
-       FROM usuarios_turmas
-       WHERE usuario_id = $1
-         AND turma_id = (
-           SELECT turma_id
-           FROM jogos
-           WHERE id = $2
-         )`,
+      `SELECT ut.jogador_id FROM usuarios_turmas ut
+       JOIN jogadores atleta ON atleta.id=ut.jogador_id AND atleta.turma_id=ut.turma_id
+       JOIN jogos jogo ON jogo.turma_id=ut.turma_id
+       WHERE ut.usuario_id=$1 AND jogo.id=$2 AND ut.perfil IN ('JOGADOR','ADMIN')`,
       [usuarioId, jogoId]
     )
 
@@ -3377,6 +2670,10 @@ app.get("/avaliacoes/:jogoId", verificarToken, async (req, res) => {
       })
     }
 
+    const alvo = await pool.query("SELECT turma_id FROM jogos WHERE id=$1",[jogoId])
+    if (!alvo.rowCount || !await administraTurma(req.usuario.id, alvo.rows[0].turma_id)) {
+      return res.status(403).json({erro:"Apenas administradores da turma podem consultar as avaliações."})
+    }
     const resultado = await pool.query(
       `SELECT
          a.jogo_id,
@@ -3417,22 +2714,7 @@ app.get("/avaliacoes/:jogoId", verificarToken, async (req, res) => {
 
 // TURMAS
 
-app.get("/turmas", async (req, res) => {
-  try {
-    const result = await pool.query(
-      "SELECT * FROM turmas ORDER BY id"
-    )
-
-    res.json(result.rows)
-
-  } catch (err) {
-    console.error("ERRO TURMAS:", err)
-    res.status(500).json({ erro: "Erro ao buscar turmas" })
-  }
-})
-
-
-app.get("/avaliacoes/ranking/:turmaId", verificarToken, async (req, res) => {
+app.get("/avaliacoes/ranking/:turmaId", ...acessoAdminTurma, async (req, res) => {
 
   try {
 
@@ -3490,9 +2772,9 @@ app.get("/avaliacoes/ranking/:turmaId", verificarToken, async (req, res) => {
 })
 
 
-app.get("/turmas/:id", async (req, res) => {
+app.get("/turmas/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
-    const { id } = req.params
+    const id = req.params.turmaId
 
     const result = await pool.query(
       "SELECT * FROM turmas WHERE id = $1",
@@ -3509,33 +2791,35 @@ app.get("/turmas/:id", async (req, res) => {
 
 // ===============MODALIDADE================
 
-app.put("/turmas/:id", async (req, res) => {
-
-  const { id } = req.params
-  const { modalidade } = req.body
-
-  try{
-
-    await pool.query(
-      "UPDATE turmas SET modalidade = $1 WHERE id = $2",
-      [modalidade, id]
-    )
-
-    res.json({ ok: true })
-
-  }catch(err){
-    console.log(err)
-    res.status(500).json({ erro: "Erro ao atualizar turma" })
+app.put("/turmas/:turmaId", ...acessoAdminTurma, async (req,res) => {
+  const {nome,modalidade}=req.body || {}
+  const id = req.params.turmaId
+  try {
+    if (nome != null) {
+      if (typeof nome!=="string" || !nome.trim() || nome.length>120 || /[<>]/.test(nome)) {
+        return res.status(400).json({erro:"Nome de turma inválido."})
+      }
+      await pool.query("UPDATE turmas SET nome=$1 WHERE id=$2",[nome.trim(),id])
+    } else {
+      if (!["futebol","futebol7","volei","basquete","handebol","futsal"].includes(modalidade)) {
+        return res.status(400).json({erro:"Modalidade inválida."})
+      }
+      await pool.query("UPDATE turmas SET modalidade=$1 WHERE id=$2",[modalidade,id])
+    }
+    res.json({ok:true})
+  } catch {
+    res.status(500).json({erro:"Erro ao atualizar turma."})
   }
 })
 
 //============== OUTRAS RECEITAS ================
 
-app.post("/receitas", async (req, res) => {
+app.post("/receitas", verificarToken, async (req, res) => {
 
   const { descricao, valor, turma_id } = req.body
 
   try{
+    if (!await administraTurma(req.usuario.id,turma_id)) return res.status(403).json({erro:"Sem acesso ao financeiro desta turma."})
 
     await pool.query(
       "INSERT INTO receitas (descricao, valor, turma_id) VALUES ($1,$2,$3)",
@@ -3549,7 +2833,7 @@ app.post("/receitas", async (req, res) => {
   }
 })
 
-app.get("/receitas/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+app.get("/receitas/:turmaId", ...acessoAdminTurma, async (req, res) => {
 
   const { turmaId } = req.params
 
@@ -3567,12 +2851,16 @@ app.get("/receitas/:turmaId", verificarToken, verificarAcessoTurma, async (req, 
   }
 })
 
-app.delete("/receitas/:id", async (req, res) => {
+app.delete("/receitas/:id", verificarToken, async (req, res) => {
 
   const { id } = req.params
 
   try{
-    await pool.query("DELETE FROM receitas WHERE id = $1", [id])
+    const alvo = await pool.query("SELECT turma_id FROM receitas WHERE id=$1",[id])
+    if (!alvo.rowCount || !await administraTurma(req.usuario.id,alvo.rows[0].turma_id)) {
+      return res.status(403).json({erro:"Sem acesso ao financeiro desta turma."})
+    }
+    await pool.query("DELETE FROM receitas WHERE id=$1 AND turma_id=$2",[id,alvo.rows[0].turma_id])
     res.json({ ok: true })
   }catch(err){
     res.status(500).json({ erro: "Erro ao excluir receita" })
@@ -3580,7 +2868,7 @@ app.delete("/receitas/:id", async (req, res) => {
 })
 
 // ================= DASHBOARD =================
-app.get("/dashboard/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+app.get("/dashboard/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const { turmaId } = req.params
 
@@ -3672,7 +2960,7 @@ const totalMesAtual =
 })
 
 // ================= PARTICIPAÇÕES DA TURMA =================
-app.get("/dashboard/:turmaId/participacoes", verificarToken, verificarAcessoTurma, async (req, res) => {
+app.get("/dashboard/:turmaId/participacoes", ...acessoAdminTurma, async (req, res) => {
 
   try {
 
@@ -3727,7 +3015,7 @@ const resultado = await pool.query(
 
 
  // ================= RELATÓRIO DE PARTICIPAÇÕES =================
-app.get("/relatorios/:turmaId/participacoes", verificarToken, verificarAcessoTurma, async (req, res) => {
+app.get("/relatorios/:turmaId/participacoes", ...acessoAdminTurma, async (req, res) => {
 
   try {
 
@@ -3797,6 +3085,175 @@ app.get("/relatorios/:turmaId/participacoes", verificarToken, verificarAcessoTur
 
 
 // ================= COMPETIÇÕES =================
+// Identidade visual. Uma imagem pequena por time, nunca uma cópia por partida.
+const rotaTimes = "/identidade/:turmaId"
+
+async function temCadastroTimes(db) {
+  const r = await db.query("SELECT to_regclass('adversarios_turma') IS NOT NULL AS pronta")
+  return r.rows[0].pronta
+}
+
+async function prepararCadastroTimes() {
+  if (await temCadastroTimes(pool)) return
+  const db = await pool.connect()
+  try {
+    await db.query("BEGIN")
+    await db.query("SELECT pg_advisory_xact_lock(71291, 4022)")
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS escudos_turmas (
+        turma_id INTEGER PRIMARY KEY REFERENCES turmas(id) ON DELETE CASCADE,
+        escudo BYTEA NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS adversarios_turma (
+        id SERIAL PRIMARY KEY,
+        turma_id INTEGER NOT NULL REFERENCES turmas(id) ON DELETE CASCADE,
+        nome VARCHAR(120) NOT NULL CHECK (btrim(nome) <> ''),
+        escudo BYTEA
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS adversarios_nome_por_turma
+        ON adversarios_turma (turma_id, lower(nome));
+      CREATE TABLE IF NOT EXISTS jogos_adversarios (
+        jogo_id INTEGER PRIMARY KEY REFERENCES jogos(id) ON DELETE CASCADE,
+        adversario_id INTEGER NOT NULL REFERENCES adversarios_turma(id) ON DELETE RESTRICT,
+        nome_no_jogo VARCHAR(120) NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS jogos_por_adversario ON jogos_adversarios(adversario_id)
+    `)
+    await db.query("COMMIT")
+  } catch (err) {
+    await db.query("ROLLBACK")
+    throw err
+  } finally {
+    db.release()
+  }
+}
+
+function escudoPublico(bytes) {
+  return bytes ? "data:image/webp;base64," + bytes.toString("base64") : null
+}
+
+async function normalizarEscudo(dado) {
+  if (dado === null) return null
+  const erro = () => Object.assign(new Error("Use um escudo PNG, JPG ou WebP válido."), { statusCadastro: 400 })
+  if (typeof dado !== "string" || dado.length > 480000 ||
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(dado)) throw erro()
+  try {
+    const imagem = sharp(Buffer.from(dado.split(",")[1], "base64"), { limitInputPixels: 16000000, failOn: "error" })
+    const info = await imagem.metadata()
+    if (!["png","jpeg","webp"].includes(info.format) || info.pages > 1) throw erro()
+    return await imagem.rotate().resize(256, 256, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 88 }).toBuffer()
+  } catch {
+    throw erro()
+  }
+}
+
+function responderErroTimes(res, err) {
+  if (err.statusCadastro) return res.status(err.statusCadastro).json({erro: err.message})
+  if (err.code === "23505") return res.status(409).json({erro: "Já existe um adversário com esse nome nesta turma."})
+  console.error("Erro no cadastro de times:", err.code)
+  return res.status(500).json({erro: "Não foi possível acessar o cadastro de times."})
+}
+
+app.get(rotaTimes, verificarToken, verificarAcessoTurma, async (req, res) => {
+  try {
+    const turma = Number(req.params.turmaId)
+    if (!idElencoValido(turma)) return res.status(400).json({erro: "Turma inválida."})
+    if (!await temCadastroTimes(pool)) return res.json({escudo:null, adversarios:[]})
+    const [clube, lista] = await Promise.all([
+      pool.query("SELECT escudo FROM escudos_turmas WHERE turma_id=$1", [turma]),
+      pool.query(`SELECT a.id, a.nome, a.escudo FROM adversarios_turma a WHERE a.turma_id=$1
+        AND ($2::boolean OR EXISTS (SELECT 1 FROM jogos_adversarios v JOIN jogos j ON j.id=v.jogo_id
+          WHERE v.adversario_id=a.id AND j.turma_id=a.turma_id)) ORDER BY lower(a.nome), a.id`,
+        [turma,req.usuarioTurma.perfil==="ADMIN"])
+    ])
+    res.json({
+      escudo: escudoPublico(clube.rows[0]?.escudo),
+      adversarios: lista.rows.map(a => ({id:a.id, nome:a.nome, escudo:escudoPublico(a.escudo)}))
+    })
+  } catch (err) { responderErroTimes(res,err) }
+})
+
+async function adminDoTime(req,res,next) {
+  const turma = Number(req.params.turmaId)
+  if (!idElencoValido(turma)) return res.status(400).json({erro:"Turma inválida."})
+  try {
+    const acesso = await pool.query(`SELECT 1 FROM turmas t
+      JOIN usuarios_turmas u ON u.turma_id=t.id
+      WHERE t.id=$1 AND u.usuario_id=$2 AND u.perfil='ADMIN'
+      AND t.tipo_gestao IN ('mensalistas','equipe_amadora')`, [turma,req.usuario.id])
+    if (!acesso.rowCount) return res.status(403).json({erro:"Somente administradores da turma podem editar os times."})
+    req.timeId = turma
+    next()
+  } catch (err) { responderErroTimes(res,err) }
+}
+
+const edicaoTime = [verificarToken, verificarAcessoTurma, adminDoTime]
+app.put(rotaTimes + "/escudo", ...edicaoTime, async (req,res) => {
+  try {
+    const escudo = await normalizarEscudo(req.body?.escudo)
+    if (escudo) {
+      await prepararCadastroTimes()
+      await pool.query(`INSERT INTO escudos_turmas (turma_id,escudo) VALUES ($1,$2)
+        ON CONFLICT (turma_id) DO UPDATE SET escudo=excluded.escudo`, [req.timeId,escudo])
+    } else if (await temCadastroTimes(pool)) {
+      await pool.query("DELETE FROM escudos_turmas WHERE turma_id=$1", [req.timeId])
+    }
+    res.json({escudo:escudoPublico(escudo)})
+  } catch (err) { responderErroTimes(res,err) }
+})
+
+async function salvarAdversario(req,res) {
+  try {
+    const editar = req.method === "PUT"
+    const id = Number(req.params.adversarioId)
+    const nome = typeof req.body?.nome === "string" ? req.body.nome.normalize("NFC").trim().replace(/\s+/g," ") : ""
+    if (!nome || nome.length>120 || /[<>\u0000-\u001f]/.test(nome)) {
+      return res.status(400).json({erro:"Informe o nome do adversário com até 120 caracteres."})
+    }
+    if (editar && !idElencoValido(id)) return res.status(400).json({erro:"Adversário inválido."})
+    const alterarImagem = req.body.escudo !== undefined
+    const escudo = alterarImagem ? await normalizarEscudo(req.body.escudo) : null
+    await prepararCadastroTimes()
+    const r = editar
+      ? await pool.query(`UPDATE adversarios_turma SET nome=$1, escudo=CASE WHEN $5 THEN $2 ELSE escudo END
+          WHERE turma_id=$3 AND id=$4 RETURNING id,nome,escudo`, [nome,escudo,req.timeId,id,alterarImagem])
+      : await pool.query(`INSERT INTO adversarios_turma (nome,escudo,turma_id)
+          VALUES ($1,$2,$3) RETURNING id,nome,escudo`, [nome,escudo,req.timeId])
+    const time = r.rows[0]
+    if (!time) return res.status(404).json({erro:"Adversário não encontrado nesta turma."})
+    res.status(editar ? 200 : 201).json({...time,escudo:escudoPublico(time.escudo)})
+  } catch (err) { responderErroTimes(res,err) }
+}
+app.post(rotaTimes + "/adversarios", ...edicaoTime, salvarAdversario)
+app.put(rotaTimes + "/adversarios/:adversarioId", ...edicaoTime, salvarAdversario)
+
+async function vincularAdversario(db, turma, jogo, tipo, id) {
+  exigirSumula(tipo === "desafio" && idElencoValido(id), "Selecione um adversário válido para o desafio.")
+  if (!await temCadastroTimes(db)) exigirSumula(false, "Adversário não encontrado nesta turma.", 404)
+  const r = await db.query(`INSERT INTO jogos_adversarios (jogo_id,adversario_id,nome_no_jogo)
+    SELECT $1,id,nome FROM adversarios_turma WHERE id=$2 AND turma_id=$3 RETURNING nome_no_jogo`,
+    [jogo,id,turma])
+  exigirSumula(r.rowCount, "Adversário não encontrado nesta turma.", 404)
+  return r.rows[0].nome_no_jogo
+}
+
+async function incluirAdversarios(db, jogos) {
+  if (!jogos.length || !await temCadastroTimes(db)) return
+  const r = await db.query(`SELECT v.jogo_id, v.adversario_id, v.nome_no_jogo
+    FROM jogos_adversarios v JOIN jogos j ON j.id=v.jogo_id
+    JOIN adversarios_turma a ON a.id=v.adversario_id AND a.turma_id=j.turma_id
+    WHERE v.jogo_id=ANY($1::int[])`, [jogos.map(j=>j.id)])
+  const vinculos = new Map(r.rows.map(v=>[Number(v.jogo_id),v]))
+  for (const j of jogos) {
+    const v = vinculos.get(Number(j.id))
+    if (v) {
+      j.adversario_id = v.adversario_id
+      j.adversario_nome = v.nome_no_jogo
+    }
+  }
+}
+
 // O primeiro cadastro válido cria a estrutura. Consultar uma lista vazia não grava dados.
 let criacaoCompeticoes
 
@@ -4286,8 +3743,9 @@ async function estruturaJogos(db){
   return rows[0].pronta
 }
 
-async function vincularCompeticao(db, req, turmaId, jogoId, tipo){
-  const { competicao_id: id, rodada, adversario } = req.body
+async function vincularCompeticao(db, req, turmaId, jogoId, tipo, nomeAdversario){
+  const { competicao_id: id, rodada } = req.body
+  const adversario = nomeAdversario || req.body.adversario
   exigirSumula(idElencoValido(id) && tipo === "desafio", "Selecione uma competição válida para o desafio.")
   exigirSumula(typeof rodada === "string" && rodada.trim() && rodada.length <= 60 &&
     typeof adversario === "string" && adversario.trim() && adversario.length <= 120,
@@ -4334,6 +3792,7 @@ async function vincularCompeticao(db, req, turmaId, jogoId, tipo){
 }
 
 async function incluirCompeticoes(db, jogos){
+  await incluirAdversarios(db, jogos)
   if(!jogos.length || !await estruturaJogos(db)) return
   const { rows } = await db.query(`
     SELECT v.jogo_id, c.id, c.nome, c.temporada, v.rodada, v.adversario
