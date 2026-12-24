@@ -4,22 +4,9 @@ function atualizarGraficoMensalidades(){
 
   if(!grafico) return
 
-  const mesAtual = new Date().toLocaleString("pt-BR", {
-    month: "long"
-  })
-
-  const mesFormatado =
-    mesAtual.charAt(0).toUpperCase() + mesAtual.slice(1)
-
-  const jogadoresAtivos = jogadores.filter(
-    jogador => jogador.status === "ativo"
-  )
-
-  const idsPagaram = new Set(
-    pagamentos
-      .filter(pagamento => pagamento.mes === mesFormatado)
-      .map(pagamento => Number(pagamento.jogador_id))
-  )
+  const mesFormatado = cobrancas.mesAtual(), ano = cobrancas.ano()
+  const jogadoresAtivos = jogadores.filter(j=>cobrancas.elegivel(j,mesFormatado,ano))
+  const idsPagaram = cobrancas.pagos(pagamentos,mesFormatado,ano)
 
   const totalAtivos = jogadoresAtivos.length
 
@@ -45,7 +32,7 @@ function atualizarGraficoMensalidades(){
     `${percentualPago}%`
 
   document.getElementById("mensalidadeDescricao").textContent =
-    `${mesFormatado} · ${totalAtivos} jogadores ativos`
+    `${mesFormatado} · ${totalAtivos} com cobrança`
 
   grafico.style.background = totalAtivos > 0
     ? `conic-gradient(

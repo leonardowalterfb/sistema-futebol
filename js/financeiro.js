@@ -2,12 +2,97 @@ let pagamentos = []
 let despesas = []
 let receitas = []
 
-function configurarFinanceiro(modo){
+// As telas de cobrança usam a mesma competência e o mesmo histórico de isenção.
+const cobrancas = (() => {
+  const meses = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho",
+    "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"]
+  const hoje = () => new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"}).slice(0,7)
+  const ano = () => Number(hoje().slice(0,4))
+  const mesAtual = () => meses[Number(hoje().slice(-2))-1]
+  const chave = (mes,a) => a+"-"+String(meses.indexOf(mes)+1).padStart(2,"0")
+  const anoDe = p => Number(p.ano || String(p.data || "").slice(0,4))
+  const inicio = j => String(j.data_cadastro || j.dataCadastro || "").slice(0,7)
+  const isento = (j,ref) => j.mensalista_isento===true || ref<String(j.cobranca_desde || "").slice(0,7)
+  const elegivel = (j,mes,a=ano()) => {
+    const ref = chave(mes,a)
+    return j.status==="ativo" && meses.includes(mes) && !!inicio(j) && ref>=inicio(j) && !isento(j,ref)
+  }
+  const pagos = (lista,mes,a=ano()) => new Set(lista.filter(p=>p.mes===mes && anoDe(p)===a).map(p=>Number(p.jogador_id)))
+
+  function extrato(dados,a) {
+    const linhas = []
+    const lista = dados.pagamentos.filter(p=>anoDe(p)===a)
+    let pendentes = 0
+    for (const mes of meses) {
+      const ref = chave(mes,a)
+      const registros = lista.filter(p=>p.mes===mes)
+      if (registros.length) {
+        for (const p of registros) linhas.push({mes,situacao:"Pago",valor:Number(p.valor),data:p.data})
+      } else if (inicio(dados) && ref>=inicio(dados) && ref<=dados.referencia) {
+        const dispensa = isento(dados,ref)
+        if (!dispensa) pendentes++
+        linhas.push({mes,situacao:dispensa?"Isento":"Pendente",valor:dispensa?null:Number(dados.valor_mensalidade)||null})
+      }
+    }
+    const total = lista.reduce((s,p)=>s+Math.round(Number(p.valor)*100),0)/100
+    return {linhas:linhas.reverse(),total,pendentes}
+  }
+  return {meses,hoje,ano,mesAtual,chave,anoDe,inicio,isento,elegivel,pagos,extrato}
+})()
+
+let valorDaTurma = 0
+
+function definirValorDaTurma(valor) {
+  valorDaTurma = Number(valor)>0 ? Number(valor) : 0
+  const campo = document.getElementById("valorMensalidade")
+  campo.value = valorDaTurma || getMensalidade() || ""
+  document.getElementById("orientacaoValor").textContent = valorDaTurma
+    ? "O valor salvo vale para todos os dispositivos desta turma."
+    : "Confira e salve o valor para liberar os lançamentos e mostrar a mensalidade aos jogadores."
+  atualizarBotaoPagamento()
+}
+
+function listarPagantes() {
+  const seletor = document.getElementById("jogadorPagamento")
+  const mes = document.getElementById("mesPagamento").value
+  const anterior = seletor.value
+  seletor.replaceChildren()
+  if (document.body.dataset.tipoGestao!=="mensalistas") return
+  const ano = cobrancas.ano()
+  const aptos = jogadores.filter(j=>cobrancas.elegivel(j,mes,ano))
+  const placeholder = document.createElement("option")
+  placeholder.value = ""
+  placeholder.textContent = aptos.length ? "Selecione o jogador" : "Nenhum jogador com cobrança neste mês"
+  seletor.append(placeholder)
+  for (const j of aptos) {
+    const opcao = document.createElement("option")
+    opcao.value = String(j.id)
+    opcao.textContent = j.nome
+    seletor.append(opcao)
+  }
+  if (aptos.some(j=>String(j.id)===anterior)) seletor.value = anterior
+  seletor.disabled = !aptos.length
+  atualizarBotaoPagamento()
+}
+
+function invalidarAdimplencia() {
+  window.adimplenciaRelatorioPDF = null
+  const painel = document.getElementById("resultadoRelatorioAdimplencia")
+  painel.replaceChildren()
+  painel.style.display = "none"
+}
+
+function configurarFinanceiro(modo,turma){
   const equipe = modo === "equipe_amadora"
   const campo = id => document.getElementById(id)
 
   if(!modo){
     // Evita reaproveitar lançamentos da sessão anterior.
+    valorDaTurma = 0
+    campo("valorMensalidade").value = ""
+    campo("orientacaoValor").textContent = ""
+    campo("mensalistaIsento").checked = false
+    campo("jogadorPagamento").replaceChildren()
     pagamentos = []
     receitas = []
     despesas = []
@@ -22,6 +107,11 @@ function configurarFinanceiro(modo){
     return
   }
 
+  if (modo==="mensalistas") {
+    definirValorDaTurma(turma.valor_mensalidade)
+    campo("mesReferenciaAdimplencia").value = cobrancas.mesAtual()
+    listarPagantes()
+  }
   campo("tituloEntradas").textContent = equipe ? "Controle de entradas" : "Outras Entradas"
   campo("tituloSaidas").textContent = equipe ? "Controle de saídas" : "💸 Controle de Despesas"
   campo("descricaoReceita").placeholder = equipe ? "Descrição da entrada" : "Descrição"
@@ -72,9 +162,9 @@ async function registrarPagamento(){
 
   let mes = document.getElementById("mesPagamento").value
 
-  let pagamentoExistente = pagamentos.find(p =>
-    p.jogador_id == jogadorId && p.mes === mes
-  )
+  if (!cobrancas.elegivel(jogador,mes)) return mostrarToast("Este jogador não tem cobrança neste mês.")
+  if (!valorDaTurma) return mostrarToast("Confira a mensalidade em Configurações.")
+  const pagamentoExistente = cobrancas.pagos(pagamentos,mes).has(jogadorId)
 
   if (pagamentoExistente) {
     mostrarToast("Esse jogador já pagou esse mês!")
@@ -93,11 +183,9 @@ async function registrarPagamento(){
   let turmaId = Number(turmaSelecionada.turma_id)
 
   let pagamento = {
-    jogador: jogador.nome,
     jogador_id: jogador.id,
     mes: mes,
-    valor: parseFloat(getMensalidade()),
-    data: new Date().toISOString(),
+    valor: valorDaTurma,
     turma_id: turmaId
   }
 
@@ -129,13 +217,7 @@ function selecionarMesAtual() {
   const seletor = document.getElementById("mesPagamento");
   if (!seletor) return;
 
-  const meses = [
-    "Janeiro", "Fevereiro", "Março", "Abril",
-    "Maio", "Junho", "Julho", "Agosto",
-    "Setembro", "Outubro", "Novembro", "Dezembro"
-  ];
-
-  seletor.value = meses[new Date().getMonth()];
+  seletor.value = cobrancas.mesAtual()
 }
 
 async function carregarPagamentos(){
@@ -159,7 +241,8 @@ async function carregarPagamentos(){
   if(!turmaFinanceiraAtual(turmaId)) return
   pagamentos = dados
 
-  console.log("Pagamentos carregados:", pagamentos)
+  invalidarAdimplencia()
+  listarPagantes()
 
   renderPagamentos()
   renderizarPainelCompleto()
@@ -173,9 +256,11 @@ function mostrarPagamentos(){
   lista.innerHTML = ""
 
   let pagamentosPorMes = {}
+  const ano = cobrancas.ano()
 
   // 🔹 Agrupar por mês
   for(let i=0;i<pagamentos.length;i++){
+    if (cobrancas.anoDe(pagamentos[i])!==ano) continue
     let mes = pagamentos[i].mes
 
     if(!pagamentosPorMes[mes]){
@@ -190,7 +275,7 @@ function mostrarPagamentos(){
     "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"
   ]
 
-  const mesAtual = ordemMeses[new Date().getMonth()]
+  const mesAtual = cobrancas.mesAtual()
 
 ordemMeses
   .filter(mes => mes === mesAtual)
@@ -586,23 +671,28 @@ let data = new Date(
   render()
 }
 
-  function atualizarBotaoPagamento(){
-  const botao = document.getElementById("btnPagamento");
-
-  if(botao){
-    botao.innerText = `Registrar Pagamento (${formatarMoeda(getMensalidade())})`
-  }
+function atualizarBotaoPagamento(){
+  const botao = document.getElementById("btnPagamento")
+  botao.disabled = !valorDaTurma || document.getElementById("jogadorPagamento").disabled
+  botao.textContent = valorDaTurma ? "Registrar pagamento ("+formatarMoeda(valorDaTurma)+")" : "Mensalidade sem valor definido"
+  document.getElementById("configurarValorAviso").hidden = !!valorDaTurma
 }
 
 async function salvarMensalidade(){
-  const valor = document.getElementById("valorMensalidade").value;
-
-  // salva localmente
-  setMensalidade(valor);
-
-  mostrarToast("Mensalidade atualizada!");
-
-  atualizarBotaoPagamento();
+  if (document.body.dataset.tipoGestao!=="mensalistas" || !acessos.administrador()) return
+  const campo = document.getElementById("valorMensalidade")
+  const valor = Number(campo.value)
+  if (!(valor>0) || !campo.checkValidity()) return mostrarToast("Informe um valor positivo com até duas casas decimais.")
+  const turma = Number(acessos.turmaId())
+  try {
+    const salvo = await apiPut("/turmas/"+turma+"/mensalidade",{valor})
+    if (!turmaFinanceiraAtual(turma) || !acessos.administrador()) return
+    definirValorDaTurma(salvo.valor_mensalidade)
+    setMensalidade(valorDaTurma)
+    mostrarToast("Mensalidade salva para a turma.")
+  } catch (e) {
+    mostrarToast(e.erro || e.message || "Não foi possível salvar a mensalidade.")
+  }
 }
 
 function formatarDataBR(dataISO){
@@ -936,7 +1026,9 @@ function mostrarPagamentosMobile(){
 
   let grupos = {}
 
+  const ano = cobrancas.ano()
   pagamentos.forEach(p => {
+    if (cobrancas.anoDe(p)!==ano) return
     let mes = p.mes || p.mes_pagamento || extrairMes(p.data)
 
 if(!grupos[mes]){
@@ -1043,8 +1135,10 @@ async function atualizarFinanceiro(){
 
   const cargas = [carregarReceitas(), carregarDespesas()]
   if(modo === "mensalistas"){
-    cargas.push(carregarPagamentos())
-    atualizarBotaoPagamento()
+    const id = Number(acessos.turmaId())
+    cargas.push(carregarPagamentos(),carregarJogadores(),apiGet("/turmas/"+id).then(t=>{
+      if (turmaFinanceiraAtual(id) && acessos.administrador()) definirValorDaTurma(t.valor_mensalidade)
+    }))
   }
   await Promise.all(cargas)
 }

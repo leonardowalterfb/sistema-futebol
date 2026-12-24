@@ -12,6 +12,8 @@ const acessos = (() => {
   const jogador = () => atual?.perfil==="JOGADOR" || (duplo() && sessionStorage.getItem("visaoAtleta")===chaveVisao())
   const administrador = () => atual?.perfil==="ADMIN" && !jogador()
   const turmaId = () => atual?.turma_id
+  const equipe = () => atual?.tipo_gestao === "equipe_amadora"
+  const mensalista = () => atual?.tipo_gestao === "mensalistas"
 
   function trocarVisao() {
     if (!duplo() || !pertence(atual)) return
@@ -257,24 +259,323 @@ const acessos = (() => {
       el("erroAcesso").textContent=erro?.erro || erro?.message || "Não foi possível salvar o acesso."
     }
   }
-  return {limpar,sincronizar,administrador,jogador,turmaId,trocarVisao,botaoVisao,podeVer,nomePerfil,abrir,listar}
+  return {limpar,sincronizar,administrador,jogador,equipe,mensalista,turmaId,turmaNome:()=>atual?.turma_nome,trocarVisao,botaoVisao,podeVer,nomePerfil,abrir,listar}
 })()
 
-// O painel mostra apenas a partida pessoal. O servidor decide quem pode responder.
+// Painel do atleta vinculado à turma atual. O servidor valida o acesso.
 const meuPainel = (() => {
   const el = id => document.getElementById(id)
   let versao = 0, timer, jogo, fim, enviando
   const ativo = () => el("meuPainel").classList.contains("ativa") && acessos.jogador()
 
+  const criar = (tag,texto) => {
+    const n = document.createElement(tag)
+    if (texto != null) n.textContent = texto
+    return n
+  }
+
+  const aniversario = (() => {
+    const vinculo = "syngest.aniversario.usuario"
+    const usuario = () => String(JSON.parse(localStorage.getItem("usuarioLogado") || "null")?.id || "")
+    let ocupado = false
+
+    function chaveAplicacao(base64) {
+      const bin = atob(base64.replace(/-/g,"+").replace(/_/g,"/"))
+      return Uint8Array.from(bin,c=>c.charCodeAt(0))
+    }
+
+    // O cache é compartilhado com o service worker mesmo com a tela fechada.
+    async function guardarAssinatura(assinatura) {
+      try {
+        if (!assinatura) return await caches.delete("syngest-aniversario-v1")
+        const cache = await caches.open("syngest-aniversario-v1")
+        await cache.put("/aniversario/assinatura",new Response(assinatura))
+      } catch { /* Sem armazenamento, o aviso continua disponível sem remetente. */ }
+    }
+
+    async function cancelar(inscricao,token) {
+      await guardarAssinatura(null)
+      if (!inscricao) return
+      const endpoint = inscricao.endpoint
+      const pedido = token ? fetch(API+"/notificacoes/aniversario/desativar",{
+        method:"POST",keepalive:true,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({endpoint})
+      }).then(r=>r.ok).catch(()=>false) : Promise.resolve(false)
+      const removida = await inscricao.unsubscribe().catch(()=>false)
+      if (!removida && !await pedido) throw Error("Confira a conexão e desative novamente.")
+    }
+
+    // O aparelho não deve continuar vinculado ao sair ou ao entrar com outra conta.
+    async function desconectar(troca=false) {
+      const dono = localStorage.getItem(vinculo)
+      if (!dono || (troca && dono===usuario())) return
+      const token = dono===usuario() ? localStorage.getItem("token") : null
+      localStorage.removeItem(vinculo)
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration()
+        await cancelar(await reg?.pushManager?.getSubscription(),token)
+      } catch { /* A saída continua mesmo se o navegador estiver indisponível. */ }
+    }
+
+    // O painel sempre dá os parabéns. O push só usa permissões já concedidas.
+    async function carregar() {
+      if (!ativo() || el("dadosAtleta").hidden || ocupado || typeof navigator==="undefined"
+        || !window.isSecureContext || !navigator.serviceWorker || !window.PushManager
+        || window.Notification?.permission!=="granted") return
+      const conta = usuario()
+      const turma = acessos.turmaId()
+      const token = localStorage.getItem("token")
+      if (!conta || !turma || !token) return
+      const valida = () => conta===usuario() && token===localStorage.getItem("token")
+        && turma===acessos.turmaId() && window.Notification?.permission==="granted"
+      const url = API+"/meu-painel/"+turma+"/aniversario"
+      const headers = {Authorization:"Bearer "+token}
+      let nova
+      ocupado = true
+      try {
+        const reg = await navigator.serviceWorker.getRegistration() || await navigator.serviceWorker.register("/service-worker.js")
+        if (!reg.active) await Promise.race([navigator.serviceWorker.ready,
+          new Promise((_,falha)=>setTimeout(()=>falha(Error()),12000))])
+        if (!valida() || !reg.pushManager) return
+        const existente = await reg.pushManager.getSubscription()
+        if (!valida() || (existente && localStorage.getItem(vinculo)!==conta)) return
+        const res = await fetch(url,{headers,cache:"no-store"})
+        if (!res.ok || !valida()) return
+        const config = await res.json()
+        if (!valida()) return
+        if (existente) return await guardarAssinatura(config.assinatura)
+        if (!config.tem_data || !reg.pushManager.permissionState) return
+        const opcoes = {userVisibleOnly:true,applicationServerKey:chaveAplicacao(config.publica)}
+        const permissao = await reg.pushManager.permissionState(opcoes)
+        if (permissao!=="granted" || !valida()) return
+        nova = await reg.pushManager.subscribe(opcoes)
+        if (!valida()) return
+        await guardarAssinatura(config.assinatura)
+        if (!valida()) return
+        const salvo = await fetch(url,{
+          method:"PUT",headers:{...headers,"Content-Type":"application/json"},
+          body:JSON.stringify({endpoint:nova.endpoint,publica:config.publica})
+        })
+        if (!salvo.ok || !valida()) return
+        localStorage.setItem(vinculo,conta)
+        nova = null
+      } catch {
+        // Falhas de rede ou de suporte ao push não interrompem o painel.
+      } finally {
+        if (nova) await cancelar(nova,token).catch(()=>{})
+        ocupado = false
+      }
+    }
+    return {carregar,desconectar}
+  })()
+
+  const mensalidades = (() => {
+    let consulta = 0, dados = null
+    const ano = () => el("anoMensalidadesAtleta")
+
+    function limpar() {
+      consulta++
+      dados = null
+      for (const id of ["mensalidadesAtleta","avisoMensalidades","extratoMensalidades","anoMensalidadesAtleta"]) el(id).hidden = true
+      for (const id of ["anoMensalidadesAtleta","mensagemMensalidades","referenciaAtleta","situacaoMensalidade",
+        "detalheMensalidade","totalPagoAtleta","totalPendenteAtleta","notaMensalidades","listaMensalidades"]) el(id).replaceChildren()
+      el("detalheExtrato").open = false
+    }
+
+    function exibir() {
+      if (!dados) return
+      const a = Number(ano().value)
+      const {linhas,total,pendentes} = cobrancas.extrato(dados,a)
+      const valor = Number(dados.valor_mensalidade)
+      const mensal = cobrancas.meses[Number(dados.referencia.slice(-2))-1]
+      const corrente = a===Number(dados.referencia.slice(0,4))
+      const atual = linhas.find(l=>l.mes===mensal)
+      const situacao = el("situacaoMensalidade")
+      el("referenciaAtleta").textContent = corrente ? mensal+" de "+a : "Resumo de "+a
+      const isento = corrente ? dados.mensalista_isento : linhas.length>0 && linhas.every(l=>l.situacao==="Isento")
+      situacao.textContent = isento ? "Mensalista isento" : corrente ? atual?.situacao || "Sem cobrança"
+        : pendentes ? "Pendente" : "Sem pendências"
+      situacao.dataset.estado = isento ? "Isento" : situacao.textContent==="Pendente" ? "Pendente" : "Pago"
+      el("detalheMensalidade").textContent = isento ? "Sem cobrança de mensalidade."
+        : !corrente ? "Situação do ano selecionado."
+        : atual?.situacao==="Pago" ? "Pagamento de "+formatarMoeda(atual.valor)+" registrado."
+        : valor>0 ? "Mensalidade de "+formatarMoeda(valor) : "Valor ainda não definido pela turma."
+      el("totalPagoAtleta").textContent = formatarMoeda(total)
+      const qtd = pendentes+(pendentes===1 ? " mês" : " meses")
+      el("totalPendenteAtleta").textContent = !pendentes ? formatarMoeda(0)
+        : valor>0 ? formatarMoeda(pendentes*valor) : qtd
+      el("notaMensalidades").textContent = pendentes
+        ? qtd+" em aberto. "+(valor>0 ? "Estimativa pelo valor atual da turma. Confira valores anteriores com o administrador."
+          : "O administrador ainda precisa salvar o valor da mensalidade.")
+        : isento ? "Os pagamentos já registrados continuam disponíveis no histórico." : "Nenhuma pendência no ano selecionado."
+      const lista = el("listaMensalidades")
+      lista.replaceChildren()
+      for (const l of linhas) {
+        const item = criar("li")
+        const mes = criar("div")
+        mes.append(criar("strong",l.mes))
+        if (l.data) mes.append(criar("small","Pago em "+l.data.slice(0,10).split("-").reverse().join("/")))
+        const selo = criar("span",l.situacao)
+        selo.dataset.estado = l.situacao
+        item.append(mes,selo,criar("strong",l.valor==null ? "—" : formatarMoeda(l.valor)))
+        lista.append(item)
+      }
+      el("detalheExtrato").hidden = !linhas.length
+    }
+
+    async function carregar() {
+      if (!ativo() || !acessos.mensalista() || el("dadosAtleta").hidden) return
+      limpar()
+      const v = consulta
+      const atual = () => v===consulta && ativo() && acessos.mensalista() && !el("dadosAtleta").hidden
+      el("mensalidadesAtleta").hidden = el("avisoMensalidades").hidden = false
+      el("mensagemMensalidades").textContent = "Carregando suas mensalidades…"
+      el("repetirMensalidades").hidden = true
+      try {
+        const d = await apiGet("/meu-painel/"+acessos.turmaId()+"/mensalidades")
+        if (!atual()) return
+        if (!d?.referencia || !Array.isArray(d.pagamentos)) throw Error()
+        dados = d
+        const anoAtual = Number(d.referencia.slice(0,4))
+        const anos = new Set([anoAtual,...d.pagamentos.map(cobrancas.anoDe).filter(Boolean)])
+        const primeiro = Number(cobrancas.inicio(d).slice(0,4)) || anoAtual
+        for (let a=anoAtual;a>=primeiro;a--) anos.add(a)
+        for (const a of [...anos].sort((a,b)=>b-a)) {
+          const item = criar("option",String(a))
+          item.value = String(a)
+          ano().append(item)
+        }
+        ano().value = String(anoAtual)
+        exibir()
+        ano().hidden = anos.size<2
+        el("avisoMensalidades").hidden = true
+        el("extratoMensalidades").hidden = false
+      } catch {
+        if (!atual()) return
+        el("mensagemMensalidades").textContent = "Não foi possível consultar suas mensalidades."
+        el("repetirMensalidades").hidden = false
+      }
+    }
+
+    return {limpar,carregar,exibir}
+  })()
+
+  const competicoes = (() => {
+    let consulta = 0, copas = []
+    const titulo = c => [c.nome,c.temporada].filter(Boolean).join(" · ")
+    const numeros = ["jogos","gols","amarelos","vermelhos"]
+
+    function limpar() {
+      consulta++
+      copas = []
+      for (const id of ["competicoesAtleta","boletimAtleta","avisoCopasAtleta","alertaDisciplinaAtleta"]) el(id).hidden = true
+      for (const id of ["alertaDisciplinaAtleta","escolhaCopaAtleta","nomeCopaAtleta","situacaoCopaAtleta",
+        "cicloAtleta","rodadasAtleta","estadoCopasAtleta"]) el(id).replaceChildren()
+      for (const campo of numeros) el(campo+"CopaAtleta").textContent = ""
+      el("historicoCopaAtleta").open = false
+    }
+
+    function mensagem(texto,repetir=false) {
+      el("avisoCopasAtleta").hidden = false
+      el("estadoCopasAtleta").textContent = texto
+      el("repetirCopasAtleta").hidden = !repetir
+    }
+
+    // O aviso acompanha o jogo exibido, independentemente da competição selecionada.
+    function alertar(c) {
+      if (!c || c.situacao==="SEM_SUSPENSAO") return
+      const aviso = el("alertaDisciplinaAtleta")
+      aviso.dataset.situacao = c.situacao
+      if (c.incompleto || String(c.proximo_id)!==String(jogo.id)) {
+        aviso.textContent = "Há partidas pendentes nesta competição. Confirme sua situação com o administrador."
+        aviso.dataset.situacao = "PENDENTE"
+      } else if (c.suspensao) {
+        aviso.textContent = "Você está suspenso para esta partida. Fale com o administrador antes de confirmar presença."
+      } else if (c.situacao==="PENDURADO") {
+        aviso.textContent = "Você está pendurado. Mais um amarelo gera suspensão."
+      } else return
+      aviso.hidden = false
+    }
+
+    function rodada(r) {
+      const item = criar("li")
+      const detalhe = criar("div")
+      const fase = /^\d+$/.test(r.rodada) ? r.rodada+"ª rodada" : r.rodada
+      const data = new Date(r.data+"T12:00:00").toLocaleDateString("pt-BR")
+      detalhe.append(criar("strong",r.adversario ? "Contra "+r.adversario : "Partida"),
+        criar("small",[fase,data].filter(Boolean).join(" · ")))
+      const registros = []
+      if (r.participou) {
+        if (r.gols) registros.push(r.gols+(r.gols===1 ? " gol" : " gols"))
+        if (r.amarelos) registros.push(r.amarelos+(r.amarelos===1 ? " amarelo" : " amarelos"))
+        if (r.vermelhos) registros.push(r.vermelhos+(r.vermelhos===1 ? " vermelho" : " vermelhos"))
+        if (!registros.length) registros.push("Sem gols ou cartões")
+      }
+      if (r.suspenso) registros.push(r.participou ? "Jogou suspenso · suspensão mantida" : "Cumpriu 1 jogo de suspensão")
+      item.append(detalhe,criar("span",registros.join(" · ")))
+      return item
+    }
+
+    function selecionar(id) {
+      const c = copas.find(item=>String(item.id)===String(id))
+      if (!c) return
+      el("nomeCopaAtleta").hidden = copas.length>1
+      el("nomeCopaAtleta").textContent = titulo(c)
+      el("escolhaCopaAtleta").value = String(c.id)
+      el("escolhaCopaAtleta").hidden = copas.length<2
+      const status = el("situacaoCopaAtleta")
+      status.dataset.situacao = c.situacao
+      status.textContent = c.suspensao ? "Suspenso por "+c.suspensao+(c.suspensao===1 ? " jogo" : " jogos")
+        : c.incompleto ? "Súmula pendente" : c.limite==null ? "Aguardando regulamento"
+        : c.situacao==="PENDURADO" ? "Pendurado" : "Sem suspensão registrada"
+      el("cicloAtleta").textContent = c.incompleto ? "Faltam súmulas. Os números e a situação disciplinar podem mudar."
+        : c.limite==null ? "O administrador ainda precisa confirmar as regras."
+        : c.limite===0 ? "Sem suspensão por acúmulo de amarelos."
+        : "Amarelos no ciclo atual · "+c.ciclo+" de "+c.limite
+      for (const campo of numeros) el(campo+"CopaAtleta").textContent = String(c[campo])
+      el("historicoCopaAtleta").open = false
+      el("historicoCopaAtleta").hidden = !c.rodadas.length
+      el("semRodadasAtleta").hidden = !!c.rodadas.length
+      el("rodadasAtleta").replaceChildren(...c.rodadas.map(rodada))
+    }
+
+    async function carregar() {
+      if (!ativo() || !acessos.equipe() || el("dadosAtleta").hidden) return
+      limpar()
+      const v = consulta
+      const atual = () => v===consulta && ativo() && acessos.equipe() && !el("dadosAtleta").hidden
+      el("competicoesAtleta").hidden = false
+      mensagem("Carregando suas competições…")
+      try {
+        const lista = await apiGet("/meu-painel/"+acessos.turmaId()+"/competicoes")
+        if (!atual()) return
+        if (!Array.isArray(lista)) throw Error()
+        if (!lista.length) return mensagem("Você ainda não está inscrito em nenhuma competição desta equipe.")
+        copas = lista
+        const proxima = jogo?.competicao && copas.find(c=>String(c.id)===String(jogo.competicao.id))
+        if (copas.length>1) {
+          for (const c of copas) {
+            const opcao = criar("option",titulo(c))
+            opcao.value = String(c.id)
+            el("escolhaCopaAtleta").append(opcao)
+          }
+        }
+        selecionar((proxima || copas[0]).id)
+        alertar(proxima)
+        el("avisoCopasAtleta").hidden = true
+        el("boletimAtleta").hidden = false
+      } catch {
+        if (atual()) mensagem("Não foi possível carregar suas competições.",true)
+      }
+    }
+
+    return {limpar,carregar,selecionar}
+  })()
+
   // O histórico carrega separado do próximo jogo para manter a confirmação disponível.
   const participacoes = (() => {
     let consulta = 0, pagina = 1
     const periodo = () => el("periodoAtleta").value
-    const criar = (tag,texto) => {
-      const n = document.createElement(tag)
-      if (texto != null) n.textContent = texto
-      return n
-    }
 
     function limpar() {
       consulta++
@@ -377,7 +678,13 @@ const meuPainel = (() => {
   function limpar() {
     versao++
     participacoes.limpar()
+    competicoes.limpar()
+    mensalidades.limpar()
+    el("votosAtleta").hidden = true
+    el("votosAtleta").textContent = ""
     clearTimeout(timer)
+    pararFila()
+    el("vagasAtleta").replaceChildren()
     jogo = null
     enviando = false
     el("dadosAtleta").hidden = el("estadoAtleta").hidden = el("partidaAtleta").hidden = true
@@ -398,7 +705,7 @@ const meuPainel = (() => {
     if (jogo) el("timesAtleta").replaceChildren(clubes.times(jogo))
   }
 
-  function perfil(a) {
+  function perfil(a,aniversarioHoje) {
     const nome = a.nome?.trim() || "Atleta"
     const foto = el("fotoAtleta")
     foto.textContent = nome.split(/\s+/).slice(0,2).map(n=>n[0]).join("").toUpperCase()
@@ -409,20 +716,61 @@ const meuPainel = (() => {
       img.src = a.foto_url
       foto.appendChild(img)
     }
-    el("nomeAtleta").textContent = "Olá, " + nome + "!"
+    el("nomeAtleta").textContent = aniversarioHoje ? "Feliz aniversário, "+nome+"! 🎉" : "Olá, "+nome+"!"
+    if (aniversarioHoje) {
+      const turma = acessos.turmaNome()?.trim()
+      const votos = el("votosAtleta")
+      votos.textContent = (turma ? turma+" te deseja " : "Desejamos a você ")+
+        "muita saúde, bons jogos e um ano cheio de conquistas!"
+      votos.hidden = false
+    }
     el("detalhesAtleta").textContent = [
       a.posicao, a.numero_camisa != null ? "Camisa " + a.numero_camisa : ""
     ].filter(Boolean).join("  ·  ")
+  }
+
+// Consulta apenas enquanto este atleta aguarda uma vaga com o painel aberto.
+  let consultaFila, revisaoFila=0
+  function pararFila(){
+    clearTimeout(consultaFila)
+    revisaoFila++
+  }
+  function acompanharFila(){
+    pararFila()
+    if(!ativo() || document.hidden || enviando || jogo?.resposta!=="ESPERA" || Date.now()>=fim) return
+    const atual=revisaoFila
+    consultaFila=setTimeout(async()=>{
+      if(atual!==revisaoFila || !ativo() || document.hidden || enviando || Date.now()>=fim) return
+      try {
+        const dados=await apiGet("/jogos/"+jogo.id+"/presencas?visao=jogador")
+        if(atual!==revisaoFila || !ativo() || enviando) return
+        const p=dados.presencas[0]
+        if(!p || dados.jogo.status!=="AGENDADO" || dados.jogo.ocorreu) return carregar()
+        jogo.resposta=p.resposta
+        jogo.posicao_fila=p.posicao_fila
+        jogo.vagas=dados.jogo.vagas
+        presenca()
+        if(p.resposta==="CONFIRMADO") mostrarToast("Abriu uma vaga e sua presença foi confirmada!")
+      } catch {
+        if(atual===revisaoFila) acompanharFila()
+      }
+    },30000)
   }
 
   function presenca() {
     const sim = jogo.resposta === "CONFIRMADO", nao = jogo.resposta === "RECUSADO"
     const status = el("statusAtleta")
     status.dataset.resposta = jogo.resposta
-    status.textContent = enviando ? "Salvando…" : sim ? "Presença confirmada" : nao ? "Você não vai" : "Aguardando sua resposta"
-    el("vouAtleta").hidden = sim
+    const espera=jogo.resposta==="ESPERA"
+    el("vagasAtleta").innerHTML=vagasJogo.resumo(jogo.vagas)
+    el("vagasAtleta").hidden=!jogo.vagas
+    status.textContent = enviando ? "Salvando…" : sim ? "Presença confirmada" : nao ? "Você não vai"
+      : espera ? vagasJogo.posicao(jogo) : "Aguardando sua resposta"
+    el("vouAtleta").hidden = sim || espera
+    el("vouAtleta").textContent = vagasJogo.lotado(jogo.vagas) ? "Entrar na fila" : "Confirmar presença"
     el("naoVouAtleta").hidden = nao
-    el("naoVouAtleta").textContent = sim ? "Alterar para “Não vou”" : "Não vou"
+    el("naoVouAtleta").textContent = espera ? "Sair da fila" : sim ? "Alterar para “Não vou”" : "Não vou"
+    acompanharFila()
     el("vouAtleta").disabled = el("naoVouAtleta").disabled = enviando
     prazo()
   }
@@ -441,6 +789,8 @@ const meuPainel = (() => {
     const dias = Math.floor(minutos/1440), horas = Math.floor(minutos/60)%24
     const tempo = dias ? dias+(dias===1?" dia":" dias")+(horas?" e "+horas+" h":"")
       : horas ? horas+" h"+(minutos%60?" e "+minutos%60+" min":"") : ms<60000 ? "menos de 1 min" : minutos+" min"
+    if(jogo.resposta==="ESPERA") el("prazoAtleta").textContent="Se abrir uma vaga, você entra automaticamente. Tempo restante de "+tempo+"."
+    else
     el("prazoAtleta").textContent = "Você tem " + tempo + " para " + (jogo.resposta==="PENDENTE" ? "responder." : "alterar sua resposta.")
     timer = setTimeout(prazo,Math.min(ms,30000))
   }
@@ -454,13 +804,16 @@ const meuPainel = (() => {
       const dados = await apiGet("/meu-painel/"+acessos.turmaId())
       if (v!==versao || !ativo()) return
       if (!dados.atleta) return aviso("Seu cadastro de atleta está inativo ou indisponível. Fale com o administrador da turma.")
-      perfil(dados.atleta)
+      perfil(dados.atleta,dados.aniversario_hoje===true)
       jogo = dados.jogo
       el("semPartida").hidden = !!jogo
       el("estadoAtleta").hidden = true
       el("dadosAtleta").hidden = false
       escudos()
+      aniversario.carregar()
       participacoes.carregar()
+      if (acessos.equipe()) competicoes.carregar()
+      if (acessos.mensalista()) mensalidades.carregar()
       if (!jogo) return
       const c = jogo.competicao
       const rodada = /^\d+$/.test(c?.rodada) ? c.rodada+"ª rodada" : c?.rodada
@@ -469,6 +822,8 @@ const meuPainel = (() => {
       const dia = new Date(jogo.data+"T12:00:00").toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"short",year:"numeric"})
       el("quandoAtleta").textContent = dia + (jogo.hora ? " às "+jogo.hora.slice(0,5) : "")
       el("ondeAtleta").textContent = jogo.local || "Local a definir"
+      el("rotaAtleta").replaceChildren()
+      locaisJogo.exibir(el("rotaAtleta"),jogo)
       fim = inicio + Number(jogo.prazo_ms)
       el("partidaAtleta").hidden = false
       presenca()
@@ -487,8 +842,11 @@ const meuPainel = (() => {
     try {
       const resultado = await apiPut("/jogos/"+jogo.id+"/presenca",{resposta})
       if (v!==versao || !ativo()) return
-      jogo.resposta = resultado.presenca.resposta
-      mostrarToast(jogo.resposta==="CONFIRMADO" ? "Presença confirmada." : "Ausência informada.")
+      const p=resultado.presenca
+      jogo.resposta=p.resposta
+      jogo.vagas=p.vagas
+      jogo.posicao_fila=p.posicao_fila
+      mostrarToast(vagasJogo.mensagem(p))
     } catch (e) {
       if (v===versao && ativo()) el("erroAtleta").textContent = e?.erro || (e instanceof TypeError ? "" : e?.message) || "Não foi possível salvar. Tente novamente."
     } finally {
@@ -502,7 +860,7 @@ const meuPainel = (() => {
   document.addEventListener("visibilitychange",()=>{
     if (!document.hidden && ativo() && !enviando) carregar()
   })
-  return {carregar,limpar,responder,escudos,participacoes}
+  return {carregar,limpar,responder,escudos,participacoes,competicoes,mensalidades,aniversario}
 })()
 
 async function usuarioTemPermissao(){

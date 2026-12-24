@@ -163,28 +163,112 @@ async function incluirUrlAssinadaFoto(jogador) {
 // Horário do jogo em Brasília. A consulta e a resposta usam o mesmo prazo.
 const inicioPartida = "(j.data::date + COALESCE(j.hora::time, time '00:00')) AT TIME ZONE 'America/Sao_Paulo'"
 
+/* A fila não altera os três estados originais de resposta no banco.
+   Para a interface, PENDENTE com data de entrada é sempre ESPERA. */
+const respostaJogoSQL = `CASE WHEN p.fila_desde IS NOT NULL THEN 'ESPERA' ELSE p.resposta END`
+const posicaoFilaSQL = `CASE WHEN p.fila_desde IS NOT NULL THEN (
+  SELECT COUNT(*)::int FROM presencas f
+  WHERE f.jogo_id=p.jogo_id AND (f.fila_desde,f.id)<=(p.fila_desde,p.id)
+) END`
+const vagasSQL = `CASE WHEN j.limite_vagas IS NOT NULL AND j.status='AGENDADO' THEN (
+  SELECT json_build_object('limite',j.limite_vagas,
+    'ocupadas',COUNT(*) FILTER (WHERE v.resposta='CONFIRMADO'),
+    'espera',COUNT(*) FILTER (WHERE v.fila_desde IS NOT NULL))
+  FROM presencas v WHERE v.jogo_id=j.id
+) END`
+
+// Todas as entradas e saídas passam pelo bloqueio da mesma partida.
+// O relógio é lido depois de obter o bloqueio, inclusive em envios concorrentes.
+async function bloquearInscricoes(db,id){
+  const {rows:[jogo]} = await db.query(
+    `SELECT id, turma_id, status, limite_vagas FROM jogos WHERE id=$1 FOR UPDATE`,[id])
+  exigirSumula(jogo,"Jogo não encontrado.",404)
+  exigirSumula(jogo.status==="AGENDADO","Esta partida não está mais agendada.",403)
+  return jogo
+}
+
+async function preencherVagas(db,jogo){
+  if(jogo.limite_vagas==null) return
+  await db.query(`WITH proximos AS (
+      SELECT p.id FROM presencas p
+      WHERE p.jogo_id=$1 AND p.fila_desde IS NOT NULL
+        AND (p.convidado_id IS NOT NULL OR EXISTS (
+          SELECT 1 FROM jogadores a WHERE a.id=p.jogador_id AND a.turma_id=$3 AND a.status='ativo'
+        ))
+      ORDER BY p.fila_desde,p.id
+      LIMIT GREATEST(0,$2::int - (SELECT COUNT(*) FROM presencas WHERE jogo_id=$1 AND resposta='CONFIRMADO'))
+    )
+    UPDATE presencas SET resposta='CONFIRMADO', fila_desde=NULL
+    WHERE id IN (SELECT id FROM proximos)`,[jogo.id,jogo.limite_vagas,jogo.turma_id])
+}
+
+async function registrarInscricao(db,jogo,jogadorId,convidadoId,resposta){
+  const {rows:[p]} = await db.query(`SELECT id, resposta, fila_desde IS NOT NULL AS espera
+    FROM presencas WHERE jogo_id=$1 AND (jogador_id=$2 OR convidado_id=$3) FOR UPDATE`,
+    [jogo.id,jogadorId,convidadoId])
+  exigirSumula(p,"Presença deste participante não encontrada.",404)
+  const pedido = resposta==="CONFIRMADO"
+  // Repetir o pedido não perde a posição, nem devolve uma vaga já garantida.
+  if(!(pedido && (p.espera || p.resposta==="CONFIRMADO"))){
+    const entrar = pedido && jogo.limite_vagas!=null
+    await db.query(`UPDATE presencas SET
+      resposta=CASE WHEN $3 THEN 'PENDENTE' ELSE $2 END,
+      resposta_em=CASE WHEN $2='PENDENTE' THEN NULL ELSE clock_timestamp() END,
+      fila_desde=CASE WHEN $3 THEN clock_timestamp() ELSE NULL END
+      WHERE id=$1`,[p.id,resposta,entrar])
+  }
+  await preencherVagas(db,jogo)
+  const {rows:[atual]} = await db.query(`SELECT p.id,p.jogo_id,p.jogador_id,p.convidado_id,p.resposta_em,
+      ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila, ${vagasSQL} AS vagas
+    FROM presencas p JOIN jogos j ON j.id=p.jogo_id WHERE p.id=$1`,[p.id])
+  return atual
+}
+
+async function liberarInscricoesFuturas(db,turmaId,atleta){
+  const {rows} = await db.query(`SELECT j.id, j.turma_id, j.limite_vagas FROM jogos j
+    WHERE j.turma_id=$1 AND j.status='AGENDADO' AND j.limite_vagas IS NOT NULL
+      AND ${inicioPartida} > clock_timestamp()
+      AND EXISTS (SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.jogador_id=$2)
+    ORDER BY j.id FOR UPDATE OF j`,[turmaId,atleta])
+  for(const jogo of rows){
+    await db.query(`UPDATE presencas SET resposta='RECUSADO', fila_desde=NULL, resposta_em=clock_timestamp()
+      WHERE jogo_id=$1 AND jogador_id=$2 AND (resposta='CONFIRMADO' OR fila_desde IS NOT NULL)`,[jogo.id,atleta])
+    await preencherVagas(db,jogo)
+  }
+}
+
+// A mesma regra vale no painel e no push. Em anos comuns, 29/02 cai em 01/03.
+function aniversarioEm(nascimento,dia) {
+  return `(${nascimento} IS NOT NULL AND ${nascimento} < ${dia}
+    AND (to_char(${nascimento},'MM-DD')=to_char(${dia},'MM-DD')
+      OR (to_char(${nascimento},'MM-DD')='02-29' AND to_char(${dia},'MM-DD')='03-01'
+        AND extract(day from ${dia}-1)=28)))`
+}
+
 app.get("/meu-painel/:turmaId", verificarToken, verificarAcessoTurma, async (req,res)=>{
   const turma = Number(req.params.turmaId)
   const atleta = req.usuarioTurma.jogador_id
   if (!atleta) return res.status(403).json({erro:"Sua conta não está vinculada a um atleta nesta turma."})
   try {
+    await agendaSemanal.publicar(turma)
     const {rows} = await pool.query(`
       SELECT a.nome, a.posicao, a.numero_camisa, a.foto_url,
+             ${aniversarioEm("a.nascimento","$3::date")} AS aniversario_hoje,
              row_to_json(partida) AS jogo
       FROM jogadores a
       LEFT JOIN LATERAL (
-        SELECT j.id, j.data::date::text AS data, j.hora, j.local, j.tipo_jogo, p.resposta,
+        SELECT j.id, j.data::date::text AS data, j.hora, j.local,j.local_id,j.local_endereco,j.local_latitude,j.local_longitude, j.tipo_jogo, ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila, ${vagasSQL} AS vagas,
                FLOOR(EXTRACT(EPOCH FROM (${inicioPartida} - CURRENT_TIMESTAMP))*1000)::bigint AS prazo_ms
         FROM presencas p JOIN jogos j ON j.id = p.jogo_id
         WHERE p.jogador_id = a.id AND j.turma_id = a.turma_id
           AND j.status = 'AGENDADO' AND ${inicioPartida} > CURRENT_TIMESTAMP
         ORDER BY j.data, j.hora, j.id LIMIT 1
       ) partida ON true
-      WHERE a.turma_id = $1 AND a.id = $2 AND a.status = 'ativo'`, [turma, atleta])
+      WHERE a.turma_id = $1 AND a.id = $2 AND a.status = 'ativo'`, [turma, atleta, aniversariosPush.horario(new Date()).dia])
     if (!rows.length) return res.json({atleta:null,jogo:null})
-    const {jogo,...perfil} = rows[0]
+    const {jogo,aniversario_hoje,...perfil} = rows[0]
     if (jogo) await incluirCompeticoes(pool,[jogo])
-    res.json({atleta:await incluirUrlAssinadaFoto(perfil),jogo})
+    res.json({atleta:await incluirUrlAssinadaFoto(perfil),jogo,aniversario_hoje})
   } catch {
     res.status(500).json({erro:"Não foi possível carregar seu painel."})
   }
@@ -313,6 +397,9 @@ app.post("/jogadores", verificarToken, async (req, res) => {
       })
     }
 
+    if (!await validarIsencao(j.turma_id,j.mensalista_isento))
+      return res.status(400).json({erro:"Isenção disponível somente para turmas de mensalistas."})
+
     const cpfLimpo = j.cpf.replace(/\D/g, "")
 
     // Número da camiseta é opcional
@@ -386,10 +473,10 @@ app.post("/jogadores", verificarToken, async (req, res) => {
         numero_camisa,
         turma_id,
         data_cadastro,
-        status
+        status, mensalista_isento
       )
       VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,NOW(),'ativo'
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,now() AT TIME ZONE 'America/Sao_Paulo','ativo',$10
       )
       RETURNING id`,
       [
@@ -397,11 +484,11 @@ app.post("/jogadores", verificarToken, async (req, res) => {
         j.telefone,
         cpfLimpo,
         j.email || null,
-        j.nascimento,
+        j.nascimento || null,
         j.posicao,
         j.nivel || "prata",
         numeroCamisa,
-        j.turma_id
+        j.turma_id, j.mensalista_isento ?? false
       ]
     )
 
@@ -463,6 +550,9 @@ if(!pode){
       return res.json({ ok: true })
     }
 
+    if (!await validarIsencao(turmaId,d.mensalista_isento))
+      return res.status(400).json({erro:"Isenção disponível somente para turmas de mensalistas."})
+
     const cpfLimpo = d.cpf.replace(/\D/g, "")
 
 await pool.query(
@@ -474,18 +564,24 @@ await pool.query(
   nascimento=$5,
   posicao=$6,
   nivel=$7,
-  numero_camisa=$8
-  WHERE id=$9`,
+  numero_camisa=$8,
+  cobranca_desde=CASE
+    WHEN $10::boolean THEN NULL
+    WHEN mensalista_isento AND $10::boolean IS FALSE
+      THEN date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date
+    ELSE cobranca_desde END,
+  mensalista_isento=COALESCE($10::boolean,mensalista_isento)
+  WHERE id=$9 AND turma_id=$11`,
   [
     d.nome,
 d.telefone,
 cpfLimpo,
 d.email || null,
-d.nascimento,
+d.nascimento || null,
 d.posicao,
 d.nivel || "prata",
 d.numero_camisa || null,
-id
+id,d.mensalista_isento ?? null,turmaId
   ]
 )
 
@@ -665,11 +761,59 @@ if(!pode){
 })
 
 // ================= PAGAMENTOS =================
+// A competência é o mês selecionado no ano do lançamento, no horário de Brasília.
+const mesesCobranca = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho",
+  "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"]
+
+async function validarIsencao(turma, valor) {
+  if (valor === undefined) return true
+  if (typeof valor !== "boolean") return false
+  const r = await pool.query("SELECT 1 FROM turmas WHERE id=$1 AND tipo_gestao='mensalistas'",[turma])
+  return !!r.rowCount
+}
+
+app.get("/meu-painel/:turmaId/mensalidades", verificarToken, verificarAcessoTurma, async(req,res)=>{
+  const atleta = req.usuarioTurma.jogador_id
+  if (!atleta) return res.status(403).json({erro:"Vincule um atleta para consultar as mensalidades."})
+  try {
+    // O vínculo autenticado é a única origem do atleta consultado.
+    const {rows:[dados]} = await pool.query(`
+      SELECT j.mensalista_isento, j.cobranca_desde::text,
+             j.data_cadastro::date::text AS data_cadastro,
+             t.valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
+             COALESCE((SELECT json_agg(json_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
+                       ORDER BY p.data DESC,p.id DESC) FROM pagamentos p
+                       WHERE p.turma_id=j.turma_id AND p.jogador_id=j.id),'[]'::json) AS pagamentos
+      FROM jogadores j JOIN turmas t ON t.id=j.turma_id
+      WHERE j.turma_id=$1 AND j.id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'`,
+      [req.params.turmaId,atleta])
+    if (!dados) return res.status(403).json({erro:"Consulta disponível apenas para atletas ativos de turmas de mensalistas."})
+    res.json(dados)
+  } catch (err) {
+    console.error("Erro nas mensalidades individuais:",err.code)
+    res.status(500).json({erro:"Não foi possível consultar suas mensalidades."})
+  }
+})
+
+app.put("/turmas/:turmaId/mensalidade", ...acessoAdminTurma, async(req,res)=>{
+  const valor = req.body?.valor
+  if (typeof valor!=="number" || !/^\d{1,7}(\.\d{1,2})?$/.test(String(valor)) || valor<=0)
+    return res.status(400).json({erro:"Informe um valor positivo com até duas casas decimais."})
+  try {
+    const r = await pool.query(`UPDATE turmas SET valor_mensalidade=$1
+      WHERE id=$2 AND tipo_gestao='mensalistas' RETURNING valor_mensalidade`,[valor,req.params.turmaId])
+    if (!r.rowCount) return res.status(403).json({erro:"Esta turma não trabalha com mensalidades."})
+    res.json(r.rows[0])
+  } catch {
+    res.status(500).json({erro:"Não foi possível salvar o valor da mensalidade."})
+  }
+})
+
 app.get(
   "/pagamentos/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const result = await pool.query(
-      "SELECT * FROM pagamentos WHERE turma_id=$1",
+      "SELECT p.*, EXTRACT(YEAR FROM p.data)::int AS ano FROM pagamentos p JOIN turmas t ON t.id=p.turma_id WHERE p.turma_id=$1 AND t.tipo_gestao='mensalistas'",
       [req.params.turmaId]
     )
     res.json(result.rows)
@@ -679,42 +823,48 @@ app.get(
 })
 
 app.post("/pagamentos", verificarToken, async (req, res) => {
+  const {jogador_id,mes,turma_id,valor} = req.body || {}
+  const numero = mesesCobranca.indexOf(mes)+1
+  let db
   try {
+    if (!await administraTurma(req.usuario.id,turma_id)) return res.status(403).json({erro:"Sem permissão"})
+    if (!Number.isSafeInteger(jogador_id) || jogador_id<=0 || !numero)
+      return res.status(400).json({erro:"Informe o jogador e o mês do pagamento."})
 
-    const usuarioId = req.usuario.id
-
-const { jogador_id, jogador, mes, valor, data, turma_id } = req.body
-
-const pode = await administraTurma(usuarioId, turma_id)
-
-if(!pode){
-  return res.status(403).json({ erro: "Sem permissão" })
-}
-
-    if (jogador_id != null) {
-      const atleta = await pool.query("SELECT 1 FROM jogadores WHERE id=$1 AND turma_id=$2",[jogador_id,turma_id])
-      if (!atleta.rowCount) return res.status(400).json({erro:"Jogador fora desta turma."})
+    db = await pool.connect()
+    await db.query("BEGIN")
+    // Serializa pagamentos concorrentes e alterações de isenção para o mesmo atleta.
+    const {rows:[j]} = await db.query(`
+      SELECT j.nome,j.mensalista_isento,t.valor_mensalidade,
+        to_char(GREATEST(j.data_cadastro::date,j.cobranca_desde),'YYYY-MM') AS inicio,
+        (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje
+      FROM jogadores j JOIN turmas t ON t.id=j.turma_id
+      WHERE j.id=$1 AND j.turma_id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'
+      FOR UPDATE OF j FOR SHARE OF t`,[jogador_id,turma_id])
+    const recusar = async (erro,status=409)=>{
+      await db.query("ROLLBACK")
+      return res.status(status).json({erro})
     }
-    const existe = await pool.query(
-      "SELECT id FROM pagamentos WHERE jogador_nome=$1 AND mes=$2 AND turma_id=$3",
-      [jogador, mes, turma_id]
-    )
-
-    if (existe.rows.length > 0) {
-      return res.status(400).json({ erro: "Pagamento já existe" })
-    }
-
-    await pool.query(
-      `INSERT INTO pagamentos (jogador_id, jogador_nome, mes, valor, data, turma_id)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-      [jogador_id, jogador, mes, valor, data, turma_id]
-    )
-
-    res.json({ ok: true })
-
+    if (!j) return await recusar("Selecione um atleta ativo desta turma de mensalistas.",400)
+    const ano = j.hoje.slice(0,4)
+    const referencia = ano+"-"+String(numero).padStart(2,"0")
+    if (j.mensalista_isento || !j.inicio || referencia<j.inicio)
+      return await recusar("Não há cobrança para este jogador no mês escolhido.")
+    if (!(Number(j.valor_mensalidade)>0)) return await recusar("Salve a mensalidade nas configurações da turma.")
+    if (valor!==Number(j.valor_mensalidade)) return await recusar("A mensalidade mudou. Atualize a tela e confira o valor.")
+    const existe = await db.query(`SELECT 1 FROM pagamentos WHERE turma_id=$1 AND jogador_id=$2
+      AND mes=$3 AND EXTRACT(YEAR FROM data)=$4`,[turma_id,jogador_id,mes,Number(ano)])
+    if (existe.rowCount) return await recusar("Esse jogador já pagou a mensalidade de "+mes+" de "+ano+".")
+    await db.query(`INSERT INTO pagamentos (jogador_id,jogador_nome,mes,valor,data,turma_id)
+      VALUES ($1,$2,$3,$4,$5,$6)`,[jogador_id,j.nome,mes,j.valor_mensalidade,j.hoje,turma_id])
+    await db.query("COMMIT")
+    res.json({ok:true})
   } catch (err) {
-    console.error("ERRO PAGAMENTO:", err)
-    res.status(500).json({ erro: err.message })
+    if (db) await db.query("ROLLBACK").catch(()=>{})
+    console.error("Erro ao registrar pagamento:",err.code)
+    res.status(500).json({erro:"Não foi possível registrar o pagamento."})
+  } finally {
+    db?.release()
   }
 })
 
@@ -1232,6 +1382,314 @@ app.get("/ranking/:turmaId", verificarToken, verificarAcessoTurma, async (req, r
   }
 })
 
+/* Programação semanal. Os dias e horários são civis, em Brasília.
+   A data guardada é a da publicação, não a da partida. */
+const agendaSemanal = (() => {
+  const rota = "/programacoes-jogos/:turmaId"
+  const agoraLocal = "timezone('America/Sao_Paulo',COALESCE($1::timestamptz,statement_timestamp()))"
+  const diaPartida = "(p.proxima_data + ((p.dia_jogo-p.dia_publicacao+7)%7)::int)"
+  const campos = `p.id,p.turma_id,p.dia_jogo,to_char(p.hora_jogo,'HH24:MI') AS hora_jogo,
+    p.dia_publicacao,to_char(p.hora_publicacao,'HH24:MI') AS hora_publicacao,
+    p.local,p.local_id,p.local_endereco,p.local_latitude,p.local_longitude,p.limite_vagas,p.ativa,p.versao,p.proxima_data::text AS publicacao,
+    ${diaPartida}::text AS partida`
+
+  async function transacao(fn){
+    const db=await pool.connect()
+    try {
+      await db.query("BEGIN")
+      const resultado=await fn(db)
+      await db.query("COMMIT")
+      return resultado
+    } catch(e){
+      await db.query("ROLLBACK").catch(()=>{})
+      throw e
+    } finally { db.release() }
+  }
+
+  async function reservarHorario(db,turma){
+    // Mesma trava na criação manual e na automática, inclusive com vários servidores.
+    await db.query("SELECT pg_advisory_xact_lock(71031,$1::int)",[turma])
+  }
+  async function convocar(db,id,turma){
+    await db.query(`INSERT INTO presencas (jogo_id,jogador_id,resposta)
+      SELECT $1,id,'PENDENTE' FROM jogadores WHERE turma_id=$2 AND status='ativo'`,[id,turma])
+  }
+
+  async function gerar(db,p,cancelamento=null){
+    await reservarHorario(db,p.turma_id)
+    const res=await db.query(`INSERT INTO jogos
+      (turma_id,data,hora,local,tipo_jogo,limite_vagas,programacao_id,status,
+       motivo_cancelamento,cancelado_por,cancelado_em,local_id,local_endereco,local_latitude,local_longitude)
+      SELECT $1,$2::date,$3::time,$4,'rachao',$5,$6,
+        CASE WHEN $7::text IS NULL THEN 'AGENDADO' ELSE 'CANCELADO' END,
+        $7,$8,CASE WHEN $7::text IS NOT NULL THEN clock_timestamp() END,$9,$10,$11,$12
+      WHERE NOT EXISTS (
+        SELECT 1 FROM jogos j WHERE j.turma_id=$1 AND j.data=$2::date AND j.hora=$3::time
+        AND j.tipo_jogo='rachao'
+      ) ON CONFLICT (programacao_id,data) WHERE programacao_id IS NOT NULL DO NOTHING
+      RETURNING id`,[p.turma_id,p.partida,p.hora_jogo,p.local,p.limite_vagas,p.id,
+        cancelamento?.motivo ?? null,cancelamento?.usuario ?? null,p.local_id,p.local_endereco,p.local_latitude,p.local_longitude])
+    const id=res.rows[0]?.id
+    if(cancelamento) exigirSumula(id,"Já há um jogo nessa data e horário. Confira a agenda e o histórico.",409)
+    if(id && !cancelamento) await convocar(db,id,p.turma_id)
+    await db.query("UPDATE programacoes_jogos SET proxima_data=proxima_data+7,versao=versao+1 WHERE id=$1",[p.id])
+    return id
+  }
+
+  // Cada partida e suas presenças são gravadas junto com o avanço da semana.
+  // Se o serviço estiver parado, retoma as datas vencidas sem supor que houve jogo.
+  async function publicar(turma=null,instante=null){
+    const vencida=`p.ativa AND t.tipo_gestao='mensalistas'
+      AND p.proxima_data+p.hora_publicacao <= ${agoraLocal}`
+    const origem="FROM programacoes_jogos p JOIN turmas t ON t.id=p.turma_id"
+    const {rows}=await pool.query(`SELECT p.id ${origem}
+      WHERE ${vencida} AND ($2::int IS NULL OR p.turma_id=$2)
+      ORDER BY p.proxima_data,p.hora_publicacao,p.id`,[instante,turma])
+    for(const regra of rows){
+      try {
+        await transacao(async db=>{
+          for(let semana=0;semana<52;semana++){
+            const {rows:[p]}=await db.query(`SELECT ${campos} ${origem}
+              WHERE ${vencida} AND p.id=$2 FOR UPDATE OF p`,[instante,regra.id])
+            if(!p) break
+            await gerar(db,p)
+          }
+        })
+      } catch(e){
+        console.error("Falha na publicação semanal",regra.id,e.code)
+        if(turma!=null) throw e
+      }
+    }
+  }
+
+  function iniciar(){
+    async function ciclo(){
+      try { await publicar() }
+      catch(e){ console.error("Falha no agendamento semanal",e.code) }
+      finally { setTimeout(ciclo,60000-Date.now()%60000+200).unref() }
+    }
+    ciclo()
+  }
+
+  async function primeiraData(db,dia,hora,instante=null){
+    const {rows:[r]}=await db.query(`WITH relogio AS (SELECT ${agoraLocal} AS agora),
+      dias AS (SELECT agora,agora::date+(($2::int-extract(dow FROM agora)::int+7)%7) AS data FROM relogio)
+      SELECT (data+CASE WHEN data+$3::time<date_trunc('minute',agora) THEN 7 ELSE 0 END)::text AS data FROM dias`,
+      [instante,dia,hora])
+    return r.data
+  }
+
+  function validarRegra(d){
+    const dia=n=>Number.isInteger(n) && n>=0 && n<=6
+    const hora=h=>typeof h==="string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(h)
+    exigirSumula(d && dia(d.dia_jogo) && dia(d.dia_publicacao) && hora(d.hora_jogo) && hora(d.hora_publicacao),
+      "Informe o dia e a hora do jogo e da publicação.")
+    exigirSumula(d.dia_jogo!==d.dia_publicacao || d.hora_publicacao<d.hora_jogo,
+      "No mesmo dia, a publicação deve ocorrer antes do início do jogo.")
+    exigirSumula(d.limite_vagas==null || (Number.isInteger(d.limite_vagas) && d.limite_vagas>0 && d.limite_vagas<=32767),
+      "Informe um limite de vagas válido ou deixe o campo vazio.")
+    exigirSumula(!d.competicao_id && !d.adversario_id && (!d.tipo_jogo || d.tipo_jogo==="rachao"),
+      "A programação semanal aceita apenas rachões.")
+  }
+
+  function motivo(d){
+    const texto=typeof d?.motivo==="string" ? d.motivo.trim() : ""
+    exigirSumula(texto && texto.length<=500,"Informe o motivo do cancelamento com até 500 caracteres.")
+    return texto
+  }
+  function responder(fn){
+    return async (req,res)=>{
+      try {
+        const turma=Number(req.params.turmaId)
+        const dados=await fn(req,turma)
+        res.json(dados)
+      } catch(e){
+        if(e.statusSumula) return res.status(e.statusSumula).json({erro:e.message})
+      if(e.code==="23505" && req.path?.startsWith("/locais-jogo/")) return res.status(409).json({erro:"Confira o local padrão da turma."})
+        if(e.code==="23505") return res.status(409).json({erro:"Já há uma programação ativa para esse dia e horário de jogo."})
+        console.error("Falha na agenda de jogos",e.code)
+        res.status(500).json({erro:"Não foi possível atualizar a agenda. Confira os jogos e tente novamente."})
+      }
+    }
+  }
+  // O cadastro é privado da turma. Jogos guardam uma cópia pública do destino.
+  const rotaLocais="/locais-jogo/:turmaId"
+  const camposLocal={nome:120,campo:50,cep:8,logradouro:180,numero:20,complemento:100,
+    bairro:100,cidade:100,uf:2,telefone:30,observacoes:1000}
+
+  function validarLocal(d){
+    exigirSumula(d && typeof d==="object","Confira os dados do local.")
+    const l={}
+    for(const [campo,max] of Object.entries(camposLocal)){
+      const valor=d[campo]??""
+      exigirSumula(typeof valor==="string","Confira o campo "+campo+".")
+      let texto=valor.trim()
+      if(campo==="cep") texto=texto.replace(/[-\s]/g,"")
+      if(campo==="uf") texto=texto.toUpperCase()
+      exigirSumula(texto.length<=max && !/[<>\u0000]/.test(texto),"Confira o campo "+campo+" e evite os sinais < e >.")
+      l[campo]=texto || null
+    }
+    exigirSumula(l.nome && l.cidade,"Informe o nome e a cidade do local.")
+    exigirSumula(!l.uf || /^[A-Z]{2}$/.test(l.uf),"Use duas letras para o estado.")
+    exigirSumula(!l.cep || /^\d{8}$/.test(l.cep),"Informe o CEP com 8 dígitos.")
+    l.latitude=d.latitude??null
+    l.longitude=d.longitude??null
+    exigirSumula((l.latitude===null && l.longitude===null) ||
+      (Number.isFinite(l.latitude) && Math.abs(l.latitude)<=90 &&
+       Number.isFinite(l.longitude) && Math.abs(l.longitude)<=180),"Confira a latitude e a longitude.")
+    l.ativo=d.ativo===undefined ? true : d.ativo
+    l.padrao=d.padrao===undefined ? false : d.padrao
+    exigirSumula(typeof l.ativo==="boolean" && typeof l.padrao==="boolean" && (l.ativo || !l.padrao),
+      "O local padrão precisa estar ativo.")
+    return l
+  }
+  function destino(l){
+    const nome=[l.nome,l.campo].filter(Boolean).join(" · ")
+    const endereco=[l.logradouro || l.nome,l.numero,l.complemento,l.bairro,l.cidade,l.uf,
+      l.cep && l.cep.slice(0,5)+"-"+l.cep.slice(5)].filter(Boolean).join(", ")
+    return [nome,l.id,endereco,l.latitude,l.longitude]
+  }
+  async function resolverLocal(db,turma,d){
+    if(d.local_id==null){
+      exigirSumula(typeof d.local==="string" && d.local.trim() && d.local.trim().length<=180 &&
+        !/[<>\u0000]/.test(d.local),"Informe o local do jogo com até 180 caracteres, sem os sinais < e >.")
+      return [d.local.trim(),null,null,null,null]
+    }
+    exigirSumula(Number.isInteger(d.local_id) && d.local_id>0 && d.local_id<=2147483647,"Local inválido.")
+    const {rows:[l]}=await db.query(`SELECT * FROM locais_jogo
+      WHERE turma_id=$1 AND id=$2 AND ativo FOR SHARE`,[turma,d.local_id])
+    exigirSumula(l,"Local indisponível. Selecione um local ativo da turma.",409)
+    return destino(l)
+  }
+  // Ordena as mudanças do padrão, a inativação e a troca de local da série.
+  const travarLocais=(db,turma)=>db.query("SELECT pg_advisory_xact_lock(71032,$1::int)",[turma])
+  app.get(rotaLocais,...acessoAdminTurma,responder(async(req,turma)=>{
+    const {rows}=await pool.query(`SELECT * FROM locais_jogo WHERE turma_id=$1
+      ORDER BY ativo DESC,padrao DESC,lower(nome),campo,id`,[turma])
+    return rows
+  }))
+  const salvarLocal=responder((req,turma)=>transacao(async db=>{
+    const l=validarLocal(req.body)
+    const id=req.params.id==null ? null : Number(req.params.id)
+    await travarLocais(db,turma)
+    if(id!==null){
+      exigirSumula(Number.isInteger(id) && id>0 && id<=2147483647,"Local inválido.")
+      const atual=await db.query("SELECT id FROM locais_jogo WHERE turma_id=$1 AND id=$2 FOR UPDATE",[turma,id])
+      exigirSumula(atual.rowCount,"Local não encontrado.",404)
+      if(!l.ativo){
+        const uso=await db.query("SELECT 1 FROM programacoes_jogos WHERE turma_id=$1 AND local_id=$2 AND ativa LIMIT 1",[turma,id])
+        exigirSumula(!uso.rowCount,"Altere o local ou pause a programação semanal antes de inativar este campo.",409)
+      }
+    }
+    if(l.padrao) await db.query("UPDATE locais_jogo SET padrao=false WHERE turma_id=$1 AND padrao AND id IS DISTINCT FROM $2",[turma,id])
+    // Apenas as chaves fixas de validarLocal compõem a lista de colunas.
+    const nomes=Object.keys(l), args=[turma,...Object.values(l)]
+    const params=nomes.map((_,i)=>"$"+(i+2))
+    const {rows:[salvo]}=id===null
+      ? await db.query(`INSERT INTO locais_jogo(turma_id,${nomes.join(",")})
+          VALUES($1,${params.join(",")}) RETURNING *`,args)
+      : await db.query(`UPDATE locais_jogo SET ${nomes.map((n,i)=>n+"="+params[i]).join(",")}
+          WHERE turma_id=$1 AND id=$${args.length+1} RETURNING *`,[...args,id])
+    if(id!==null){
+      await db.query(`UPDATE programacoes_jogos SET local=$1,local_endereco=$3,local_latitude=$4,
+        local_longitude=$5,versao=versao+1 WHERE local_id=$2 AND turma_id=$6
+        AND (local,local_endereco,local_latitude,local_longitude) IS DISTINCT FROM ($1,$3,$4,$5)`,
+        [...destino(salvo),turma])
+    }
+    return salvo
+  }))
+  app.post(rotaLocais,...acessoAdminTurma,salvarLocal)
+  app.put(rotaLocais+"/:id",...acessoAdminTurma,salvarLocal)
+  app.put("/jogos/:turmaId/:id/local",...acessoAdminTurma,responder((req,turma)=>transacao(async db=>{
+    const id=Number(req.params.id)
+    exigirSumula(Number.isInteger(id) && id>0 && id<=2147483647,"Partida inválida.")
+    const dados=await resolverLocal(db,turma,req.body || {})
+    const r=await db.query(`UPDATE jogos SET local=$1,local_id=$2,local_endereco=$3,
+      local_latitude=$4,local_longitude=$5 WHERE turma_id=$6 AND id=$7 AND status='AGENDADO' RETURNING id`,
+      [...dados,turma,id])
+    exigirSumula(r.rowCount,"Só é possível alterar o local de uma partida agendada.",409)
+    return {ok:true,id}
+  })))
+
+  async function mensalistas(db,turma){
+    const r=await db.query("SELECT 1 FROM turmas WHERE id=$1 AND tipo_gestao='mensalistas'",[turma])
+    exigirSumula(r.rowCount,"A programação semanal é exclusiva das turmas de mensalistas.",403)
+  }
+  async function buscar(db,req,turma){
+    const id=Number(req.params.id)
+    exigirSumula(Number.isSafeInteger(id) && id>0,"Programação inválida.")
+    const {rows:[p]}=await db.query(`SELECT ${campos} FROM programacoes_jogos p
+      WHERE p.turma_id=$1 AND p.id=$2 FOR UPDATE`,[turma,id])
+    exigirSumula(p,"Programação não encontrada.",404)
+    exigirSumula(req.body?.versao===p.versao,"Esta programação mudou. Atualize a lista antes de continuar.",409)
+    return p
+  }
+
+  app.get(rota,...acessoAdminTurma,responder(async(req,turma)=>{
+    await mensalistas(pool,turma)
+    await publicar(turma)
+    const {rows}=await pool.query(`SELECT ${campos} FROM programacoes_jogos p
+      WHERE p.turma_id=$1 ORDER BY p.ativa DESC,p.proxima_data,p.hora_publicacao,p.id`,[turma])
+    return rows
+  }))
+
+  const salvar=responder(async(req,turma)=>{
+    const d=req.body
+    await mensalistas(pool,turma)
+    validarRegra(d)
+    const id=await transacao(async db=>{
+      await travarLocais(db,turma)
+      const p=req.params.id ? await buscar(db,req,turma) : null
+      const data=await primeiraData(db,d.dia_publicacao,d.hora_publicacao)
+      const [nome,...info]=await resolverLocal(db,turma,d)
+      const args=[turma,d.dia_jogo,d.hora_jogo,d.dia_publicacao,d.hora_publicacao,data,nome,d.limite_vagas??null,...info]
+      if(p){
+        await db.query(`UPDATE programacoes_jogos SET dia_jogo=$2,hora_jogo=$3,dia_publicacao=$4,
+          hora_publicacao=$5,proxima_data=$6,local=$7,limite_vagas=$8,local_id=$9,local_endereco=$10,local_latitude=$11,local_longitude=$12,versao=versao+1
+          WHERE turma_id=$1 AND id=$13`,[...args,p.id])
+        return p.id
+      }
+      const r=await db.query(`INSERT INTO programacoes_jogos
+        (turma_id,dia_jogo,hora_jogo,dia_publicacao,hora_publicacao,proxima_data,local,limite_vagas,local_id,local_endereco,local_latitude,local_longitude,criado_por)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,[...args,req.usuario.id])
+      return r.rows[0].id
+    })
+    return {ok:true,id}
+  })
+  app.post(rota,...acessoAdminTurma,salvar)
+  app.put(rota+"/:id",...acessoAdminTurma,salvar)
+  app.put(rota+"/:id/estado",...acessoAdminTurma,responder((req,turma)=>transacao(async db=>{
+    await mensalistas(db,turma)
+    await travarLocais(db,turma)
+    const p=await buscar(db,req,turma)
+    const ativa=req.body.ativa
+    exigirSumula(typeof ativa==="boolean" && ativa!==p.ativa,"Confira a situação da programação.")
+    if(ativa && p.local_id!=null) await resolverLocal(db,turma,p)
+    const data=ativa ? await primeiraData(db,p.dia_publicacao,p.hora_publicacao) : p.publicacao
+    await db.query("UPDATE programacoes_jogos SET ativa=$1,proxima_data=$2,versao=versao+1 WHERE id=$3",[ativa,data,p.id])
+    return {ok:true}
+  })))
+  app.put(rota+"/:id/cancelar-data",...acessoAdminTurma,responder((req,turma)=>transacao(async db=>{
+    await mensalistas(db,turma)
+    const p=await buscar(db,req,turma)
+    exigirSumula(p.ativa && req.body.data===p.partida,"Confira a data da próxima partida.",409)
+    const id=await gerar(db,p,{motivo:motivo(req.body),usuario:req.usuario.id})
+    return {ok:true,id}
+  })))
+
+  app.put("/jogos/:turmaId/:id/cancelar",...acessoAdminTurma,responder(async(req,turma)=>{
+    const id=Number(req.params.id)
+    exigirSumula(Number.isSafeInteger(id) && id>0,"Partida inválida.")
+    const r=await pool.query(`UPDATE jogos SET status='CANCELADO',motivo_cancelamento=$3,
+        cancelado_por=$4,cancelado_em=clock_timestamp()
+      WHERE id=$1 AND turma_id=$2 AND status='AGENDADO' RETURNING id`,
+      [id,turma,motivo(req.body),req.usuario.id])
+    exigirSumula(r.rowCount,"Esta partida não está mais agendada. Atualize a lista.",409)
+    return {ok:true,id}
+  }))
+  return {iniciar,publicar,primeiraData,reservarHorario,convocar,resolverLocal}
+})()
+
 //JOGOS
 
 app.get("/jogos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
@@ -1239,16 +1697,19 @@ app.get("/jogos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res
   try {
 
     const { turmaId } = req.params
+    await agendaSemanal.publicar(Number(turmaId))
 
     const result = await pool.query(
       `SELECT
          j.*,
+        ${vagasSQL} AS vagas,
 
          COALESCE(
            (
              SELECT json_agg(
                json_build_object(
                  'jogador_id', c.jogador_id,
+            'convidado_id', c.convidado_id,
                  'jogador_nome', c.jogador_nome,
                  'posicao', c.posicao,
                  'equipe', c.equipe,
@@ -1271,6 +1732,7 @@ app.get("/jogos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res
     )
 
     await incluirCompeticoes(pool, result.rows)
+    for(const jogo of result.rows) delete jogo.cancelado_por
     res.json(result.rows)
 
   } catch (err) {
@@ -1303,10 +1765,11 @@ app.get("/jogos/:id/presencas", verificarToken, async (req, res) => {
      turma_id,
      data,
      hora,
-     local,
-     tipo_jogo,
-     status
-   FROM jogos
+     local,local_id,local_endereco,local_latitude,local_longitude,
+     ${vagasSQL} AS vagas,
+     tipo_jogo, programacao_id,
+         status, (${inicioPartida} <= CURRENT_TIMESTAMP) AS ocorreu
+       FROM jogos j
    WHERE id = $1`,
   [jogoId]
 )
@@ -1337,7 +1800,7 @@ const presencas = await pool.query(
      COALESCE(j.posicao, c.posicao) AS posicao,
      COALESCE(j.nivel, c.nivel) AS nivel,
      j.numero_camisa,
-     p.resposta,
+     ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila,
      p.resposta_em,
      p.presente_real
    FROM presencas p
@@ -1372,7 +1835,7 @@ const presenca = await pool.query(
      p.id,
      p.jogador_id,
      j.nome,
-     p.resposta,
+     ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila,
      p.resposta_em,
      p.presente_real
    FROM presencas p
@@ -1424,567 +1887,129 @@ res.json({
 
 
 app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
+  const jogoId=Number(req.params.jogoId)
+  const {resposta,jogador_id,convidado_id}=req.body || {}
+  if(!Number.isSafeInteger(jogoId) || jogoId<1) return res.status(400).json({erro:"ID do jogo inválido."})
+  if(!["CONFIRMADO","RECUSADO","PENDENTE"].includes(resposta))
+    return res.status(400).json({erro:"Resposta inválida."})
 
+  let db
   try {
-
-    const jogoId = Number(req.params.jogoId)
-
-    const {
-      resposta,
-      jogador_id,
-      convidado_id
-    } = req.body
-
-    const usuarioId = req.usuario.id
-
-    if(!Number.isInteger(jogoId)){
-      return res.status(400).json({
-        erro: "ID do jogo inválido"
-      })
-    }
-
-    if(!["CONFIRMADO", "RECUSADO", "PENDENTE"].includes(resposta)){
-      return res.status(400).json({
-        erro: "Resposta inválida"
-      })
-    }
-
-    // ---------------------------------------------
-    // BUSCA O JOGO
-    // ---------------------------------------------
-
-    const jogoResult = await pool.query(
-      `SELECT
-         id,
-         ${inicioPartida} > CURRENT_TIMESTAMP AS no_prazo,
-         turma_id,
-         status
-       FROM jogos j
-       WHERE id = $1`,
-      [jogoId]
-    )
-
-    if(jogoResult.rows.length === 0){
-      return res.status(404).json({
-        erro: "Jogo não encontrado"
-      })
-    }
-
-    const jogo = jogoResult.rows[0]
-
-    // Jogo precisa estar agendado
-    if(jogo.status !== "AGENDADO"){
-      return res.status(403).json({
-        erro: "Este jogo já foi finalizado"
-      })
-    }
-
-    const vinculo = await consultarVinculo(pool, usuarioId, jogo.turma_id)
-    if (!vinculo) return res.status(403).json({erro:"Você não tem acesso a esta turma."})
-    const ehAdmin = vinculo.perfil === "ADMIN"
-
-    let jogadorId = null
-    let convidadoId = null
-
-    // ---------------------------------------------
-    // ADMIN
-    // ---------------------------------------------
-
-    // Sem alvo explícito, a resposta é do próprio atleta, inclusive se administra.
-    const gerenciar = ehAdmin && (jogador_id != null || convidado_id != null)
+    db=await pool.connect()
+    await db.query("BEGIN")
+    const jogo=await bloquearInscricoes(db,jogoId)
+    const vinculo=await consultarVinculo(db,req.usuario.id,jogo.turma_id)
+    exigirSumula(vinculo,"Você não tem acesso a esta turma.",403)
+    const gerenciar=vinculo.perfil==="ADMIN" && (jogador_id!=null || convidado_id!=null)
+    let jogadorId=vinculo.jogador_id, convidadoId=null
     if(gerenciar){
-
-      const temJogador =
-        jogador_id !== undefined &&
-        jogador_id !== null
-
-      const temConvidado =
-        convidado_id !== undefined &&
-        convidado_id !== null
-
-      if(temJogador === temConvidado){
-        return res.status(400).json({
-          erro: "Informe jogador_id ou convidado_id"
-        })
-      }
-
-      // ---------------------------------------------
-      // ADMIN - CONVIDADO
-      // ---------------------------------------------
-
-      if(temConvidado){
-
-        convidadoId = Number(convidado_id)
-
-        if(!Number.isInteger(convidadoId)){
-          return res.status(400).json({
-            erro: "convidado_id inválido"
-          })
-        }
-
-        // Garante que o convidado pertence ao jogo
-        const convidadoResult = await pool.query(
-          `SELECT id
-           FROM convidados_jogos
-           WHERE id = $1
-             AND jogo_id = $2`,
-          [
-            convidadoId,
-            jogoId
-          ]
-        )
-
-        if(convidadoResult.rows.length === 0){
-          return res.status(403).json({
-            erro: "Este convidado não pertence ao jogo"
-          })
-        }
-
-      }
-
-      // ---------------------------------------------
-      // ADMIN - JOGADOR FIXO
-      // ---------------------------------------------
-
-      else {
-
-        jogadorId = Number(jogador_id)
-
-        if(!Number.isInteger(jogadorId)){
-          return res.status(400).json({
-            erro: "jogador_id inválido"
-          })
-        }
-
-        // Garante que o jogador pertence à turma do jogo
-        const jogadorResult = await pool.query(
-          `SELECT id
-           FROM jogadores
-           WHERE id = $1
-             AND turma_id = $2`,
-          [
-            jogadorId,
-            jogo.turma_id
-          ]
-        )
-
-        if(jogadorResult.rows.length === 0){
-          return res.status(403).json({
-            erro: "Este jogador não pertence à turma do jogo"
-          })
-        }
-
-      }
-
-    }
-
-    // ---------------------------------------------
-    // JOGADOR
-    // ---------------------------------------------
-
-    else {
-
-      if (convidado_id != null || (jogador_id != null && Number(jogador_id)!==Number(vinculo.jogador_id))) {
-        return res.status(403).json({erro:"Você só pode responder por sua própria presença."})
-      }
-
-      if(resposta === "PENDENTE"){
-        return res.status(403).json({
-          erro: "Somente administradores podem voltar uma resposta para pendente"
-        })
-      }
-
-      jogadorId = vinculo.jogador_id
-
-      if(!jogadorId){
-        return res.status(403).json({
-          erro: "Jogador não vinculado à conta"
-        })
-      }
-
-    }
-
-    // ---------------------------------------------
-    // VERIFICA PRAZO
-    // ---------------------------------------------
-
-    if(!gerenciar && !jogo.no_prazo){
-      return res.status(403).json({erro:"O prazo para responder este jogo já terminou"})
-    }
-
-    // ---------------------------------------------
-    // ATUALIZA PRESENÇA
-    // ---------------------------------------------
-
-    let resultado
-
-    if(ehAdmin && convidadoId !== null){
-
-      resultado = await pool.query(
-        `UPDATE presencas
-         SET resposta = $1,
-             resposta_em = CASE
-               WHEN $1 = 'PENDENTE' THEN NULL
-               ELSE CURRENT_TIMESTAMP
-             END
-         WHERE jogo_id = $2
-           AND convidado_id = $3
-         RETURNING
-           id,
-           jogo_id,
-           jogador_id,
-           convidado_id,
-           resposta,
-           resposta_em`,
-        [
-          resposta,
-          jogoId,
-          convidadoId
-        ]
-      )
-
+      exigirSumula(jogador_id==null || convidado_id==null,"Informe apenas um participante.")
+      jogadorId=jogador_id==null ? null : Number(jogador_id)
+      convidadoId=convidado_id==null ? null : Number(convidado_id)
+      const id=jogadorId ?? convidadoId
+      exigirSumula(Number.isSafeInteger(id) && id>0,"Participante inválido.")
     } else {
-
-      resultado = await pool.query(
-        `UPDATE presencas
-         SET resposta = $1,
-             resposta_em = CASE
-               WHEN $1 = 'PENDENTE' THEN NULL
-               ELSE CURRENT_TIMESTAMP
-             END
-         WHERE jogo_id = $2
-           AND jogador_id = $3
-           AND ($4::boolean OR EXISTS (
-             SELECT 1 FROM jogos j
-             JOIN jogadores a ON a.turma_id=j.turma_id AND a.id=$3
-             JOIN usuarios_turmas u ON u.jogador_id=a.id AND u.turma_id=j.turma_id
-             WHERE j.id=$2 AND j.status='AGENDADO' AND ${inicioPartida} > CURRENT_TIMESTAMP
-               AND u.usuario_id=$5 AND a.status='ativo'
-           ))
-         RETURNING
-           id,
-           jogo_id,
-           jogador_id,
-           convidado_id,
-           resposta,
-           resposta_em`,
-        [
-          resposta,
-          jogoId,
-          jogadorId, gerenciar, usuarioId
-        ]
-      )
-
+      exigirSumula(convidado_id==null && (jogador_id==null || Number(jogador_id)===Number(jogadorId)),
+        "Você só pode responder por sua própria presença.",403)
+      exigirSumula(resposta!=="PENDENTE","Somente administradores podem voltar uma resposta para pendente.",403)
+      exigirSumula(jogadorId,"Jogador não vinculado à conta.",403)
+      const prazo=await db.query(`SELECT 1 FROM jogos j WHERE j.id=$1 AND ${inicioPartida}>clock_timestamp()`,[jogoId])
+      exigirSumula(prazo.rowCount,"O prazo para responder este jogo já terminou.",403)
     }
-
-    if(resultado.rows.length === 0){
-      return res.status(404).json({
-        erro: "Presença deste participante não encontrada"
-      })
+    if(convidadoId!=null){
+      const alvo=await db.query("SELECT 1 FROM convidados_jogos WHERE id=$1 AND jogo_id=$2",[convidadoId,jogoId])
+      exigirSumula(alvo.rowCount,"Este convidado não pertence ao jogo.",403)
+    } else {
+      const {rows:[alvo]}=await db.query("SELECT status FROM jogadores WHERE id=$1 AND turma_id=$2",[jogadorId,jogo.turma_id])
+      exigirSumula(alvo,"Este jogador não pertence à turma do jogo.",403)
+      exigirSumula(alvo.status==="ativo" || (gerenciar && (jogo.limite_vagas==null || resposta!=="CONFIRMADO")),
+        "Atleta inativo. Confira o cadastro antes de confirmar.",404)
     }
-
-    res.json({
-      ok: true,
-      presenca: resultado.rows[0]
-    })
-
+    const presenca=await registrarInscricao(db,jogo,jogadorId,convidadoId,resposta)
+    await db.query("COMMIT")
+    res.json({ok:true,presenca})
   } catch(err){
-
-    console.error(
-      "ERRO AO RESPONDER PRESENÇA:",
-      err
-    )
-
-    res.status(500).json({
-      erro: "Erro ao registrar resposta"
-    })
-
+    if(db) await db.query("ROLLBACK").catch(()=>{})
+    if(err.statusSumula) return res.status(err.statusSumula).json({erro:err.message})
+    console.error("ERRO AO RESPONDER PRESENÇA:",err.code)
+    res.status(500).json({erro:"Erro ao registrar resposta."})
+  } finally {
+    db?.release()
   }
-
 })
 
 
+
+function conferirParticipacao(presencas, corpo, rachao){
+  // A resposta ao convite continua intacta. Quem jogou é decidido na conferência.
+  const { conferencia, presentesReais, composicao } = corpo
+  const respostas = new Map(presencas.map(p => [p.id, p.resposta]))
+  exigirSumula(Array.isArray(conferencia) && conferencia.length === respostas.size &&
+    conferencia.every(p => p && respostas.has(p.id) && respostas.get(p.id) === p.resposta && respostas.delete(p.id)),
+    "A lista ou as respostas mudaram. Reabra o jogo e confira as presenças.", 409)
+
+  const chaveParticipante = p => {
+    if(Number.isSafeInteger(p) && p > 0) return "J:" + p
+    if(p?.tipo === "CONVIDADO" && Number.isSafeInteger(p.id) && p.id > 0) return "C:" + p.id
+    exigirSumula(false, "Identificação de participante inválida.")
+  }
+  const chaveDaPresenca = p => p.convidado_id == null ? "J:" + p.jogador_id : "C:" + p.convidado_id
+  const participantesDoJogo = new Map(presencas.map(p => [chaveDaPresenca(p), p]))
+  exigirSumula(participantesDoJogo.size === presencas.length, "Há participantes duplicados neste jogo.", 409)
+  exigirSumula(Array.isArray(presentesReais) && presentesReais.length, "Indique quem jogou.")
+  const presentesIds = new Set(presentesReais.map(chaveParticipante))
+  exigirSumula(presentesIds.size === presentesReais.length && [...presentesIds].every(id => participantesDoJogo.get(id)?.nome),
+    "Confira se há participantes repetidos ou de outro jogo.")
+
+  const times = composicao?.equipes
+  const numeros = rachao ? [1,2] : [1]
+  exigirSumula(times && typeof times === "object" && !Array.isArray(times) &&
+    Object.keys(times).length === numeros.length && numeros.every(n => Array.isArray(times[n]) && times[n].length),
+    rachao ? "Informe quem jogou em cada um dos dois times." : "Confira a escalação da equipe.")
+  const restantes = new Set(presentesIds)
+  for(const n of numeros){
+    for(const p of times[n]){
+      exigirSumula(restantes.delete(chaveParticipante(p)), "Há participante ausente ou repetido na escalação.")
+    }
+  }
+  exigirSumula(!restantes.size, "Inclua todos os presentes na escalação.")
+  return { presentesIds, participantesDoJogo, chaveParticipante, chaveDaPresenca }
+}
+
 app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, res) => {
-
   const client = await pool.connect()
-
   let transacaoIniciada = false
-
   try {
-
     const jogoId = Number(req.params.jogoId)
-    const { presentesReais, composicao } = req.body
-    const usuarioId = req.usuario.id
-
-    if(!Number.isInteger(jogoId)){
-      return res.status(400).json({
-        erro: "ID do jogo inválido"
-      })
-    }
-
-    if(!Array.isArray(presentesReais)){
-      return res.status(400).json({
-        erro: "Lista de presentes inválida"
-      })
-    }
-
-    if(
-      !composicao ||
-      typeof composicao !== "object" ||
-      !composicao.equipes ||
-      typeof composicao.equipes !== "object"
-    ){
-      return res.status(400).json({
-        erro: "Composição dos times inválida"
-      })
-    }
-
-    // ---------------------------------------------
-    // BUSCA O JOGO
-    // ---------------------------------------------
-
-    const jogoResult = await client.query(
-      `SELECT
-         id,
-         data::text AS data,
-         hora,
-         turma_id,
-         status
-       FROM jogos
-       WHERE id = $1`,
-      [jogoId]
-    )
-
-    if(jogoResult.rows.length === 0){
-      return res.status(404).json({
-        erro: "Jogo não encontrado"
-      })
-    }
-
-    const jogo = jogoResult.rows[0]
-
-    if(jogo.status !== "AGENDADO"){
-      return res.status(403).json({
-        erro: "Este jogo já foi finalizado"
-      })
-    }
-
-    if (!await administraTurma(usuarioId, jogo.turma_id, client)) {
-      return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
-    }
-
-    // ---------------------------------------------
-    // VERIFICA SE O JOGO JÁ OCORREU
-    // ---------------------------------------------
-
-    const agoraPartes = new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/Sao_Paulo",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false
-    }).formatToParts(new Date())
-
-    const partes = {}
-
-    for(const parte of agoraPartes){
-      if(parte.type !== "literal"){
-        partes[parte.type] = parte.value
-      }
-    }
-
-    const agoraComparacao = Date.UTC(
-      Number(partes.year),
-      Number(partes.month) - 1,
-      Number(partes.day),
-      Number(partes.hour),
-      Number(partes.minute),
-      Number(partes.second)
-    )
-
-    const horaJogo = jogo.hora
-      ? String(jogo.hora).substring(0, 8)
-      : "00:00:00"
-
-    const [ano, mes, dia] = String(jogo.data)
-      .substring(0, 10)
-      .split("-")
-      .map(Number)
-
-    const [hora, minuto, segundo] = horaJogo
-      .split(":")
-      .map(Number)
-
-    const jogoComparacao = Date.UTC(
-      ano,
-      mes - 1,
-      dia,
-      hora || 0,
-      minuto || 0,
-      segundo || 0
-    )
-
-    if(agoraComparacao < jogoComparacao){
-      return res.status(403).json({
-        erro: "O jogo ainda não ocorreu"
-      })
-    }
-
-    // ---------------------------------------------
-    // BUSCA TODAS AS PRESENÇAS DO JOGO
-    // ---------------------------------------------
-
-    const presencasResult = await client.query(
-      `SELECT
-         p.jogador_id,
-         p.convidado_id,
-         COALESCE(j.nome, c.nome) AS nome,
-         COALESCE(j.posicao, c.posicao) AS posicao,
-         COALESCE(j.nivel, c.nivel) AS nivel,
-         CASE
-           WHEN p.convidado_id IS NOT NULL THEN 'CONVIDADO'
-           ELSE 'JOGADOR'
-         END AS tipo_participante
-       FROM presencas p
-       LEFT JOIN jogadores j
-         ON j.id = p.jogador_id
-       LEFT JOIN convidados_jogos c
-         ON c.id = p.convidado_id
-        AND c.jogo_id = p.jogo_id
-       WHERE p.jogo_id = $1
-       ORDER BY nome`,
-      [jogoId]
-    )
-
-    // ---------------------------------------------
-    // VERIFICA RESPOSTAS PENDENTES
-    // ---------------------------------------------
-
-    const pendentesResult = await client.query(
-      `SELECT COUNT(*) AS total
-       FROM presencas
-       WHERE jogo_id = $1
-         AND resposta = 'PENDENTE'`,
-      [jogoId]
-    )
-
-    const totalPendentes = Number(pendentesResult.rows[0].total)
-
-    if(totalPendentes > 0){
-      return res.status(400).json({
-        erro: `Ainda existem ${totalPendentes} participante(s) pendente(s). Todos precisam confirmar ou recusar antes de finalizar o jogo.`
-      })
-    }
-
-    // ---------------------------------------------
-    // NORMALIZA IDENTIFICAÇÃO DOS PARTICIPANTES
-    // ---------------------------------------------
-
-    const chaveParticipante = participante => {
-      if(
-        participante &&
-        typeof participante === "object" &&
-        participante.tipo === "CONVIDADO"
-      ){
-        return `C:${Number(participante.id)}`
-      }
-
-      if(
-        participante &&
-        typeof participante === "object" &&
-        participante.tipo === "JOGADOR"
-      ){
-        return `J:${Number(participante.id)}`
-      }
-
-      // Compatibilidade com IDs numéricos antigos
-      return `J:${Number(participante)}`
-    }
-
-    const chaveDaPresenca = presenca => {
-      return presenca.convidado_id !== null
-        ? `C:${Number(presenca.convidado_id)}`
-        : `J:${Number(presenca.jogador_id)}`
-    }
-
-    const participantesDoJogo = new Map(
-      presencasResult.rows.map(p => [
-        chaveDaPresenca(p),
-        p
-      ])
-    )
-
-    const presentesIds = new Set(
-      presentesReais.map(chaveParticipante)
-    )
-
-    // Garante que todos os presentes informados pertencem ao jogo
-    for(const chave of presentesIds){
-      if(!participantesDoJogo.has(chave)){
-        return res.status(400).json({
-          erro: `Participante ${chave} não pertence a este jogo`
-        })
-      }
-    }
-
-    // ---------------------------------------------
-    // VALIDA COMPOSIÇÃO DOS TIMES
-    // ---------------------------------------------
-
-    const participantesNaComposicao = new Set()
-
-    for(const equipe of Object.keys(composicao.equipes)){
-
-      const equipeNumero = Number(equipe)
-      const participantesEquipe = composicao.equipes[equipe]
-
-      if(
-        !Number.isInteger(equipeNumero) ||
-        equipeNumero < 1 ||
-        !Array.isArray(participantesEquipe)
-      ){
-        return res.status(400).json({
-          erro: "Composição de equipe inválida"
-        })
-      }
-
-      for(const participante of participantesEquipe){
-
-        const chave = chaveParticipante(participante)
-
-        if(!presentesIds.has(chave)){
-          return res.status(400).json({
-            erro: `Participante ${chave} não está entre os presentes`
-          })
-        }
-
-        if(!participantesDoJogo.has(chave)){
-          return res.status(400).json({
-            erro: `Participante ${chave} não pertence a este jogo`
-          })
-        }
-
-        if(participantesNaComposicao.has(chave)){
-          return res.status(400).json({
-            erro: `Participante ${chave} aparece mais de uma vez na composição`
-          })
-        }
-
-        participantesNaComposicao.add(chave)
-      }
-    }
-
-    // ---------------------------------------------
-    // INICIA TRANSAÇÃO
-    // ---------------------------------------------
-
+    const { composicao, placar } = req.body || {}
+    exigirSumula(Number.isSafeInteger(jogoId) && jogoId > 0, "ID do jogo inválido.")
     await client.query("BEGIN")
     transacaoIniciada = true
+    const { rows:[jogo] } = await client.query(
+      `SELECT id, turma_id, status, tipo_jogo, (${inicioPartida} <= CURRENT_TIMESTAMP) AS ocorreu
+       FROM jogos j WHERE id = $1 FOR UPDATE`, [jogoId])
+    exigirSumula(jogo, "Jogo não encontrado.", 404)
+    exigirSumula(await administraTurma(req.usuario.id, jogo.turma_id, client),
+      "Apenas administradores desta turma podem finalizar jogos.", 403)
+    exigirSumula(jogo.status === "AGENDADO", "Esta partida não está mais agendada. Atualize a lista.", 409)
+    exigirSumula(jogo.ocorreu, "O jogo ainda não começou.", 403)
 
+    const rachao = (jogo.tipo_jogo || "rachao") === "rachao"
+    const golsValidos = n => Number.isInteger(n) && n >= 0 && n <= 99
+    exigirSumula((rachao && placar == null) || (golsValidos(placar?.a) && golsValidos(placar?.b)),
+      "Informe os dois lados do placar com números inteiros de 0 a 99.")
+
+    const presencasResult = await client.query(
+      `SELECT p.id, ${respostaJogoSQL} AS resposta, p.jogador_id, p.convidado_id,
+              COALESCE(j.nome, c.nome) AS nome, COALESCE(j.posicao, c.posicao) AS posicao
+       FROM presencas p
+       LEFT JOIN jogadores j ON j.id = p.jogador_id AND j.turma_id = $2
+       LEFT JOIN convidados_jogos c ON c.id = p.convidado_id AND c.jogo_id = p.jogo_id
+       WHERE p.jogo_id = $1 ORDER BY nome, p.id FOR UPDATE OF p`, [jogoId, jogo.turma_id])
+    const { presentesIds, participantesDoJogo, chaveParticipante, chaveDaPresenca } =
+      conferirParticipacao(presencasResult.rows, req.body || {}, rachao)
     await salvarSumula(client, req, jogoId, jogo.turma_id)
+
     const nomesPresentes = []
     const nomesFaltaram = []
 
@@ -2053,13 +2078,14 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, r
     await client.query(
       `UPDATE jogos
        SET status = 'FINALIZADO',
+           placar_a = $4, placar_b = $5,
            presentes = $1,
            faltaram = $2
        WHERE id = $3`,
       [
         JSON.stringify(nomesPresentes),
         JSON.stringify(nomesFaltaram),
-        jogoId
+        jogoId, placar?.a ?? null, placar?.b ?? null
       ]
     )
 
@@ -2147,6 +2173,7 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, r
       ok: true,
       id: jogoId,
       status: "FINALIZADO",
+      placar: placar ?? null,
       presentes: nomesPresentes,
       faltaram: nomesFaltaram
     })
@@ -2229,6 +2256,8 @@ app.post("/jogos/:jogoId/convidados", verificarToken, async (req, res) => {
 
     await client.query("BEGIN");
 
+    const aberto = await bloquearInscricoes(client,jogoId)
+
     const convidadoResult = await client.query(
       `INSERT INTO convidados_jogos
          (jogo_id, nome, posicao, nivel)
@@ -2242,21 +2271,23 @@ app.post("/jogos/:jogoId/convidados", verificarToken, async (req, res) => {
     await client.query(
       `INSERT INTO presencas
          (jogo_id, jogador_id, convidado_id, resposta)
-       VALUES ($1, NULL, $2, 'CONFIRMADO')`,
+       VALUES ($1, NULL, $2, 'PENDENTE')`,
       [jogoId, convidado.id]
     );
 
+    const inscricao=await registrarInscricao(client,aberto,null,convidado.id,"CONFIRMADO")
     await client.query("COMMIT");
 
     return res.status(201).json({
       ok: true,
       convidado,
-      resposta: "CONFIRMADO"
+      resposta: inscricao.resposta, posicao_fila: inscricao.posicao_fila, vagas: inscricao.vagas
     });
 
   } catch (err) {
     await client.query("ROLLBACK");
 
+    if(err.statusSumula) return res.status(err.statusSumula).json({erro:err.message})
     console.error("ERRO AO ADICIONAR CONVIDADO:", err);
 
     return res.status(500).json({
@@ -2292,7 +2323,7 @@ app.post("/jogos", verificarToken, async (req, res) => {
       })
     }
 
-    if(!data || !hora || !local){
+    if(!data || !hora || (!local && req.body.local_id==null)){
       return res.status(400).json({
         erro: "Data, hora e local são obrigatórios"
       })
@@ -2310,6 +2341,23 @@ app.post("/jogos", verificarToken, async (req, res) => {
 
     await client.query("BEGIN")
 
+  const [nomeLocal,...destinoJogo]=await agendaSemanal.resolverLocal(client,turmaId,req.body)
+    const limite=req.body.limite_vagas ?? null
+    if(limite!=null){
+      exigirSumula(Number.isInteger(limite) && limite>=1 && limite<=32767,
+        "Informe um limite inteiro de 1 a 32767 ou deixe em branco.")
+      const tipo=await client.query("SELECT tipo_gestao FROM turmas WHERE id=$1 FOR SHARE",[turmaId])
+      exigirSumula(tipo.rows[0]?.tipo_gestao==="mensalistas" && req.body.competicao_id==null,
+        "O limite de vagas é exclusivo de turmas de mensalistas.")
+    }
+
+    if(tipoJogo==="rachao"){
+      await agendaSemanal.reservarHorario(client,turmaId)
+      const automatico=await client.query(`SELECT 1 FROM jogos WHERE turma_id=$1 AND data=$2::date
+        AND hora=$3::time AND programacao_id IS NOT NULL AND status<>'CANCELADO'`,[turmaId,data,hora])
+      exigirSumula(!automatico.rowCount,"Já existe um rachão semanal nesse dia e horário.",409)
+    }
+
     // Cria o jogo
     const result = await client.query(
       `INSERT INTO jogos (
@@ -2317,17 +2365,17 @@ app.post("/jogos", verificarToken, async (req, res) => {
         hora,
         local,
         turma_id,
-        tipo_jogo,
+        tipo_jogo, limite_vagas,local_id,local_endereco,local_latitude,local_longitude,
         status
       )
-      VALUES ($1,$2,$3,$4,$5,'AGENDADO')
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'AGENDADO')
       RETURNING id`,
       [
         data,
         hora,
-        local.trim(),
+        nomeLocal,
         turmaId,
-        tipoJogo
+        tipoJogo, limite, ...destinoJogo
       ]
     )
 
@@ -2338,25 +2386,7 @@ app.post("/jogos", verificarToken, async (req, res) => {
       if(req.body.competicao_id != null){
       await vincularCompeticao(client, req, turmaId, jogoId, tipoJogo, nomeAdversario)
     } else {
-    // Cria uma presença pendente para cada jogador ativo da turma
-      await client.query(
-        `INSERT INTO presencas (
-          jogo_id,
-          jogador_id,
-          resposta
-        )
-        SELECT
-          $1,
-          j.id,
-          'PENDENTE'
-        FROM jogadores j
-        WHERE j.turma_id = $2
-          AND j.status = 'ativo'`,
-        [
-          jogoId,
-          turmaId
-        ]
-      )
+      await agendaSemanal.convocar(client,jogoId,turmaId)
     }
 
     await client.query("COMMIT")
@@ -2384,7 +2414,7 @@ app.post("/jogos", verificarToken, async (req, res) => {
   }
 })
 
-// EXCLUIR JOGO
+// Clientes antigos não podem apagar o histórico ou contornar o motivo obrigatório.
 app.delete("/jogos/:id", verificarToken, async (req, res) => {
 
   try {
@@ -2418,23 +2448,8 @@ app.delete("/jogos/:id", verificarToken, async (req, res) => {
       return res.status(403).json({erro:"Apenas administradores desta turma podem gerenciar jogos."})
     }
 
-    // Exclui o jogo
-    await pool.query(
-      `DELETE FROM jogos
-       WHERE id = $1
-         AND turma_id = $2`,
-      [jogoId, turmaId]
-    )
-
-    res.json({
-      ok: true
-    })
-
+    return res.status(409).json({erro:"A exclusão foi substituída pelo cancelamento com motivo. Atualize a página."})
   } catch(err) {
-
-    if(err.code==="23503" && err.table==="sumulas_jogos"){
-      return res.status(409).json({erro:"Este jogo possui uma súmula finalizada e não pode ser excluído."})
-    }
     console.error("ERRO AO EXCLUIR JOGO:", err)
 
     res.status(500).json({
@@ -2887,7 +2902,7 @@ app.get("/dashboard/:turmaId", ...acessoAdminTurma, async (req, res) => {
 
     // 🔹 PAGAMENTOS
     const pagamentos = await pool.query(
-      "SELECT * FROM pagamentos WHERE turma_id = $1",
+      "SELECT *, EXTRACT(YEAR FROM data)::int AS ano FROM pagamentos WHERE turma_id = $1",
       [turmaId]
     )
 
@@ -2926,10 +2941,11 @@ const totalAno = totalPagamentos + totalReceitas
   "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"
     ]
 
-    const mesAtual = nomesMeses[new Date().getMonth()]
+    const agora = new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"})
+    const mesAtual = nomesMeses[Number(agora.slice(5,7))-1]
 
     const totalPagamentosMes = pagamentos.rows
-  .filter(p => p.mes === mesAtual)
+  .filter(p => p.mes === mesAtual && p.ano === Number(agora.slice(0,4)))
   .reduce((acc, p) => acc + Number(p.valor), 0)
 
 const totalReceitasMes = receitas.rows
@@ -3559,6 +3575,7 @@ async function alterarAtletaSemVinculos(req, res, turmaId, acao){
       }
     }
 
+    await liberarInscricoesFuturas(client,turmaId,id)
     if(acao === "inativar"){
       await client.query("UPDATE jogadores SET status = 'inativo' WHERE id = $1 AND turma_id = $2", [id, turmaId])
     } else if(acao === "excluir"){
@@ -3780,7 +3797,7 @@ async function vincularCompeticao(db, req, turmaId, jogoId, tipo, nomeAdversario
   const conflito = await db.query(`
     SELECT 1 FROM jogos_competicoes v JOIN jogos j ON j.id=v.jogo_id
     JOIN jogos novo ON novo.id=$2 WHERE v.competicao_id=$1
-      AND ((j.data, j.hora) = (novo.data, novo.hora) OR
+      AND j.status<>'CANCELADO' AND ((j.data, j.hora) = (novo.data, novo.hora) OR
         (j.status='FINALIZADO' AND (j.data, j.hora) > (novo.data, novo.hora)))`, [id, jogoId])
   exigirSumula(!conflito.rowCount, "Já há jogo nesse horário ou uma súmula posterior finalizada nesta competição.", 409)
   await db.query(`INSERT INTO jogos_competicoes(jogo_id,competicao_id,rodada,adversario)
@@ -3846,13 +3863,85 @@ function calcularDisciplina(partidas){
 async function consultarSumulas(db, turma, id){
   if(!await estruturaJogos(db)) return []
   const { rows } = await db.query(`
-    SELECT j.id, j.data::text AS data, j.status, v.rodada, v.adversario,
+    SELECT j.id, j.data::text AS data, j.status, j.placar_a, j.placar_b, v.rodada, v.adversario,
       s.nome, (s.arquivo IS NOT NULL) AS tem_anexo, s.eventos, s.zerar, s.simultaneos, s.regras, s.versao
     FROM jogos_competicoes v JOIN jogos j ON j.id=v.jogo_id
     LEFT JOIN sumulas_jogos s ON s.jogo_id=j.id
-    WHERE v.competicao_id=$1 AND j.turma_id=$2 ORDER BY j.data,j.hora,j.id`, [id,turma])
+    WHERE v.competicao_id=$1 AND j.turma_id=$2 AND j.status<>'CANCELADO' ORDER BY j.data,j.hora,j.id`, [id,turma])
   return rows
 }
+
+// O painel individual usa o mesmo cálculo do boletim da equipe.
+// Mesmo sem o atleta em campo, uma súmula pode descontar uma suspensão.
+function boletimIndividual(copa) {
+  const {id,nome,temporada,limite,partidas} = copa
+  const apuradas = partidas.filter(j=>j.status==="FINALIZADO" && j.eventos)
+  const [a] = calcularDisciplina(apuradas)
+  const suspensao = a?.suspensao || 0
+  const ciclo = a?.ciclo || 0
+  const incompleto = partidas.some(j=>j.status==="FINALIZADO" && !j.eventos)
+  const situacao = suspensao ? "SUSPENSO" : incompleto || limite==null ? "PENDENTE"
+    : limite>1 && ciclo===limite-1 ? "PENDURADO" : "SEM_SUSPENSAO"
+  const rodadas = []
+  for (const j of apuradas) {
+    const evento = j.eventos[0]
+    const suspenso = j.suspensos.length>0
+    if (!evento && !suspenso) continue
+    rodadas.push({
+      data:j.data, rodada:j.rodada, adversario:j.adversario, suspenso, participou:!!evento,
+      gols:evento?.gols || 0, amarelos:evento?.amarelos || 0, vermelhos:evento?.vermelhos || 0
+    })
+  }
+  return {
+    id,nome,temporada,limite,ciclo,suspensao,situacao,incompleto,
+    jogos:a?.jogos || 0, gols:a?.gols || 0, amarelos:a?.amarelos || 0, vermelhos:a?.vermelhos || 0,
+    proximo_id:partidas.find(j=>j.status==="AGENDADO")?.id || null,
+    rodadas:rodadas.reverse()
+  }
+}
+
+app.get("/meu-painel/:turmaId/competicoes", verificarToken, verificarAcessoTurma, async (req,res)=>{
+  const turma = Number(req.params.turmaId)
+  const atleta = req.usuarioTurma.jogador_id
+  if (!atleta) return res.status(403).json({erro:"Sua conta não está vinculada a um atleta desta equipe."})
+  try {
+    // A primeira leitura nunca cria as tabelas opcionais de uma equipe nova.
+    const {rows:[estrutura]} = await pool.query(`
+      SELECT to_regclass('competicoes') IS NOT NULL AND to_regclass('competicao_atletas') IS NOT NULL AS elenco,
+             to_regclass('competicao_regulamentos') IS NOT NULL AS regulamento,
+             to_regclass('jogos_competicoes') IS NOT NULL AND to_regclass('sumulas_jogos') IS NOT NULL AS jogos
+      FROM turmas t JOIN jogadores a ON a.turma_id=t.id
+      WHERE t.id=$1 AND t.tipo_gestao='equipe_amadora' AND a.id=$2 AND a.status='ativo'`,[turma,atleta])
+    if (!estrutura) return res.status(403).json({erro:"As competições são exclusivas de atletas ativos da equipe."})
+    if (!estrutura.elenco) return res.json([])
+
+    const inscricoes = await pool.query(`
+      SELECT c.id,c.nome,c.temporada,
+             ${estrutura.regulamento ? "(r.regras->>'limiteAmarelos')::int" : "NULL::int"} AS limite
+      FROM competicoes c JOIN competicao_atletas ca ON ca.competicao_id=c.id
+      ${estrutura.regulamento ? "LEFT JOIN competicao_regulamentos r ON r.competicao_id=c.id" : ""}
+      WHERE c.turma_id=$1 AND ca.jogador_id=$2 ORDER BY c.id DESC`,[turma,atleta])
+    const copas = new Map(inscricoes.rows.map(c=>[c.id,{...c,partidas:[]}]))
+    if (copas.size && estrutura.jogos) {
+      const {rows} = await pool.query(`
+        SELECT v.competicao_id,j.id,j.data::date::text AS data,j.status,v.rodada,v.adversario,
+               s.zerar,s.simultaneos,s.regras,
+               CASE WHEN s.jogo_id IS NOT NULL THEN
+                 ARRAY(SELECT e FROM jsonb_array_elements(s.eventos) e WHERE e->>'id'=$2::text)
+               END AS eventos
+        FROM jogos_competicoes v JOIN jogos j ON j.id=v.jogo_id
+        LEFT JOIN sumulas_jogos s ON s.jogo_id=j.id
+        WHERE j.turma_id=$1 AND v.competicao_id=ANY($3::int[])
+          AND j.status IN ('FINALIZADO','AGENDADO')
+        ORDER BY j.data,j.hora,j.id`,[turma,atleta,[...copas.keys()]])
+      for (const j of rows) copas.get(j.competicao_id).partidas.push(j)
+    }
+    res.json([...copas.values()].map(boletimIndividual))
+  } catch (err) {
+    console.error("Erro ao consultar competições do atleta:",err.code)
+    res.status(500).json({erro:"Não foi possível carregar suas competições."})
+  }
+})
 
 const rotaSumulas = "/competicoes/:turmaId/:competicaoId/sumulas"
 app.get(rotaSumulas, ...acessoRegulamento, async (req,res) => {
@@ -3915,7 +4004,7 @@ async function salvarSumula(db,req,jogoId,turmaId){
     return
   }
   const id = jogo.competicao.id
-  const campos=["origem","competicaoId","versao","conferida","eventos","semOcorrencias","cienteSuspensos","zerar","simultaneos"]
+  const campos=["origem","competicaoId","versao","conferida","eventos","semOcorrencias","cienteSuspensos","golsContra","zerar","simultaneos"]
   exigirSumula(s?.origem==="manual" && s.conferida===true && s.competicaoId===id &&
     Array.isArray(s.eventos) && Object.keys(s).every(k=>campos.includes(k)),
     "Lance e confira a súmula manualmente, sem anexos, antes de finalizar.")
@@ -3938,25 +4027,30 @@ async function salvarSumula(db,req,jogoId,turmaId){
     ["somar","maior"].includes(s.simultaneos) &&
     (regras.simultaneos==="revisar" || s.simultaneos===regras.simultaneos),
     "Confira como aplicar o regulamento nesta rodada.")
-  const presencas = await db.query(`SELECT p.jogador_id AS id,p.resposta,j.nome
+  const presencas = await db.query(`SELECT p.jogador_id AS id,j.nome
     FROM presencas p JOIN jogadores j ON j.id=p.jogador_id
     WHERE p.jogo_id=$1 AND j.turma_id=$2 FOR UPDATE OF p`,[jogoId,turmaId])
-  const confirmados = new Map(presencas.rows.filter(p=>p.resposta==="CONFIRMADO").map(p=>[p.id,p.nome]))
-  const mesmos = ids => Array.isArray(ids) && ids.length===confirmados.size &&
-    new Set(ids).size===ids.length && ids.every(i=>confirmados.has(i))
-  exigirSumula(!presencas.rows.some(p=>p.resposta==="PENDENTE") && confirmados.size &&
+  const reais = new Set(req.body.presentesReais)
+  const atuaram = new Map(presencas.rows.filter(p=>reais.has(p.id)).map(p=>[p.id,p.nome]))
+  const mesmos = ids => Array.isArray(ids) && ids.length===atuaram.size &&
+    new Set(ids).size===ids.length && ids.every(i=>atuaram.has(i))
+  exigirSumula(atuaram.size &&
     mesmos(req.body.presentesReais) && mesmos(req.body.composicao.equipes[1]) &&
     Object.keys(req.body.composicao.equipes).length===1 && mesmos(s.eventos.map(e=>e?.id)),
-    "A lista de confirmados mudou. Atualize as presenças e confira a súmula.",409)
-  const suspensos = calcularDisciplina(jogos).filter(a=>a.suspensao && confirmados.has(a.id))
+    "A súmula deve incluir exatamente os atletas que jogaram.",409)
+  const suspensos = calcularDisciplina(jogos).filter(a=>a.suspensao && atuaram.has(a.id))
   exigirSumula(!suspensos.length || s.cienteSuspensos===true,
-    "Há atleta suspenso entre os confirmados. Confira a participação antes de finalizar.",409)
+    "Há atleta suspenso na lista de quem jogou. Confira a participação antes de finalizar.",409)
   const quantidade = (n,max) => Number.isInteger(n) && n>=0 && n<=max
   const eventos = s.eventos.map(({id,gols,amarelos,vermelhos}) => {
     exigirSumula(quantidade(gols,99) && quantidade(amarelos,2) && quantidade(vermelhos,1),
       "Confira todos os gols e cartões. Use zero quando não houver ocorrência.")
-    return { id, nome:confirmados.get(id), gols, amarelos, vermelhos }
+    return { id, nome:atuaram.get(id), gols, amarelos, vermelhos }
   })
+  // Os gols contra do adversário completam o placar sem entrar na artilharia.
+  const contra = s.golsContra === undefined ? 0 : s.golsContra
+  exigirSumula(quantidade(contra,99) && eventos.reduce((n,e)=>n+e.gols,0) + contra === req.body.placar?.a,
+    "A soma dos gols dos atletas e dos gols contra do adversário deve bater com o placar da equipe.")
   const semOcorrencias = eventos.every(e=>!e.gols && !e.amarelos && !e.vermelhos)
   exigirSumula(s.semOcorrencias===semOcorrencias, "Confira se a equipe teve gols ou cartões nesta partida.")
   await db.query(`INSERT INTO sumulas_jogos
@@ -3965,9 +4059,205 @@ async function salvarSumula(db,req,jogoId,turmaId){
     [jogoId,s.versao,regras,JSON.stringify(eventos),s.zerar,s.simultaneos,req.usuario.id])
 }
 
+// Parabéns por Web Push. A mensagem fica no app e o serviço de push só recebe um sinal.
+const aniversariosPush = (() => {
+  const ambiente = process.env.RENDER==="true" || process.env.NODE_ENV==="production" ? "producao" : "local"
+  const senha = process.env.PUSH_KEY_PASSWORD || process.env.JWT_SECRET
+  const zona = "America/Sao_Paulo"
+  let carregandoChave, emAndamento = false
+
+  // O par VAPID é independente da chave de login e sobrevive a reinícios do servidor.
+  async function carregarChave() {
+    if (!senha) throw Error("Chave de proteção não configurada")
+    const consultar = async () => (await pool.query(
+      "SELECT publica,privada_cifrada FROM syngest_push.chaves WHERE ambiente=$1",[ambiente])).rows[0]
+    let par = await consultar()
+    if (!par) {
+      const chaves = crypto.generateKeyPairSync("ec",{namedCurve:"prime256v1"})
+      const {x,y} = chaves.publicKey.export({format:"jwk"})
+      const publica = Buffer.concat([Buffer.from([4]),Buffer.from(x,"base64url"),Buffer.from(y,"base64url")]).toString("base64url")
+      const cifrada = chaves.privateKey.export({type:"pkcs8",format:"pem",cipher:"aes-256-cbc",passphrase:senha})
+      await pool.query(`INSERT INTO syngest_push.chaves(ambiente,publica,privada_cifrada)
+        VALUES($1,$2,$3) ON CONFLICT (ambiente) DO NOTHING`,[ambiente,publica,cifrada])
+      par = await consultar()
+    }
+    return {publica:par.publica, privada:crypto.createPrivateKey({key:par.privada_cifrada,passphrase:senha})}
+  }
+
+  function chave() {
+    if (!carregandoChave) carregandoChave = carregarChave().catch(e=>{carregandoChave=null;throw e})
+    return carregandoChave
+  }
+
+  function destino(valor) {
+    if (typeof valor!=="string" || Buffer.byteLength(valor)>2048 || valor.length<24) return null
+    try {
+      const u = new URL(valor)
+      if (u.protocol!=="https:" || u.port || u.username || u.password || u.hash || u.pathname==="/") return null
+      if (!["fcm.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com"].includes(u.hostname)
+        && !u.hostname.endsWith(".push.apple.com") && !u.hostname.endsWith(".notify.windows.com")) return null
+      return u.href===valor ? u : null
+    } catch { return null }
+  }
+
+  const rota = "/meu-painel/:turmaId/aniversario"
+  async function verificarAtleta(req,res,next) {
+    try {
+      const r = await pool.query(`SELECT nascimento IS NOT NULL AS tem_data
+        FROM jogadores WHERE turma_id=$1 AND id=$2 AND status='ativo'`,
+        [req.params.turmaId,req.usuarioTurma.jogador_id])
+      if (!r.rowCount) return res.status(403).json({erro:"É necessário um vínculo com um atleta ativo."})
+      req.temNascimento = r.rows[0].tem_data
+      next()
+    } catch { res.status(503).json({erro:"Não foi possível verificar o atleta."}) }
+  }
+
+  app.get(rota,verificarToken,verificarAcessoTurma,verificarAtleta,async(req,res)=>{
+    try {
+      res.json({publica:(await chave()).publica,tem_data:req.temNascimento,assinatura:assinaturaTurmas(req.usuario.id)})
+    } catch (e) {
+      console.error("Falha ao preparar os avisos de aniversário",e.code)
+      res.status(503).json({erro:"Avisos temporariamente indisponíveis."})
+    }
+  })
+
+  app.put(rota,verificarToken,verificarAcessoTurma,verificarAtleta,async(req,res)=>{
+    const url = destino(req.body?.endpoint)
+    if (!url) return res.status(400).json({erro:"Serviço de notificações incompatível."})
+    if (!req.temNascimento) return res.status(409).json({erro:"Peça ao administrador para registrar seu nascimento."})
+    try {
+      const par = await chave()
+      if (req.body.publica!==par.publica) return res.status(409).json({erro:"Atualize o aplicativo e tente novamente."})
+      const r = await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint)
+        VALUES($1,$2,$3) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now()
+        WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
+        [req.usuario.id,ambiente,url.href])
+      if (!r.rowCount) return res.status(409).json({erro:"Desative as notificações da outra conta neste aparelho."})
+      res.json({ok:true})
+      executar()
+    } catch (e) {
+      console.error("Falha ao salvar aviso de aniversário",e.code)
+      res.status(503).json({erro:"Não foi possível ativar os avisos."})
+    }
+  })
+
+  // A saída continua permitida mesmo se o último vínculo do jogador tiver sido removido.
+  app.post("/notificacoes/aniversario/desativar",verificarToken,async(req,res)=>{
+    const url = destino(req.body?.endpoint)
+    if (!url) return res.status(400).json({erro:"Inscrição inválida."})
+    try {
+      await pool.query("DELETE FROM syngest_push.aparelhos WHERE usuario_id=$1 AND ambiente=$2 AND endpoint=$3",
+        [req.usuario.id,ambiente,url.href])
+      res.json({ok:true})
+    } catch { res.status(503).json({erro:"Não foi possível remover a inscrição."}) }
+  })
+
+  function horario(agora) {
+    const local = agora.toLocaleString("sv-SE",{timeZone:zona,hourCycle:"h23"})
+    const [h,m,s] = local.slice(11,19).split(":").map(Number)
+    return {dia:local.slice(0,10),aberto:h>=9,ttl:Math.max(0,86399-h*3600-m*60-s)}
+  }
+
+  // O serviço de push recebe só um sinal. O aparelho consulta apenas os nomes
+  // do dia, sem precisar gravar o token de login no service worker.
+  function assinaturaTurmas(usuario) {
+    return crypto.createHmac("sha256",senha)
+      .update("aniversario/turmas/v1/"+ambiente+"/"+usuario).digest("base64url")
+  }
+
+  // A reserva e o texto do aviso usam os mesmos vínculos, inclusive em 01/03.
+  const turmasDoDia = `
+    SELECT t.nome FROM usuarios_turmas u
+    JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=u.turma_id
+    JOIN turmas t ON t.id=u.turma_id
+    WHERE u.usuario_id=d.usuario_id AND u.perfil IN ('ADMIN','JOGADOR')
+      AND j.status='ativo' AND ${aniversarioEm("j.nascimento","$2::date")}`
+
+  app.post("/notificacoes/aniversario/turmas",async(req,res)=>{
+    res.set("Cache-Control","private, no-store")
+    const url = destino(req.body?.endpoint)
+    const assinatura = req.body?.assinatura
+    const hoje = horario(new Date())
+    if (!hoje.aberto || !url || typeof assinatura!=="string" || !/^[\w-]{43}$/.test(assinatura))
+      return res.status(403).end()
+    try {
+      // A notificação pode chegar enquanto o provedor ainda confirma o envio.
+      const {rows:[aviso]} = await pool.query(`
+        SELECT d.usuario_id,ARRAY(${turmasDoDia} ORDER BY t.nome,t.id) AS turmas
+        FROM syngest_push.aparelhos d
+        WHERE d.ambiente=$1 AND d.endpoint=$3
+          AND (d.ultimo_envio=$2::date OR d.tentar_apos>now())`,[ambiente,hoje.dia,url.href])
+      if (!aviso || !crypto.timingSafeEqual(Buffer.from(assinatura),Buffer.from(assinaturaTurmas(aviso.usuario_id))))
+        return res.status(403).end()
+      res.json({turmas:aviso.turmas})
+    } catch { res.status(503).end() }
+  })
+
+  // Reserva atômica entre réplicas. Um atleta em duas turmas recebe uma vez por aparelho.
+  async function reservar(dia) {
+    const {rows} = await pool.query(`
+      UPDATE syngest_push.aparelhos AS a SET tentar_apos=now()+interval '30 minutes'
+      WHERE a.id=(
+        SELECT d.id FROM syngest_push.aparelhos d
+        WHERE d.ambiente=$1 AND d.ultimo_envio IS DISTINCT FROM $2::date AND d.tentar_apos<=now()
+          AND EXISTS (${turmasDoDia})
+        ORDER BY d.tentar_apos,d.id LIMIT 1 FOR UPDATE SKIP LOCKED
+      ) RETURNING a.id,a.endpoint`,[ambiente,dia])
+    return rows[0]
+  }
+
+  async function enviar(aparelho,dia) {
+    const url = destino(aparelho.endpoint)
+    if (!url) return
+    const par = await chave()
+    const agora = horario(new Date())
+    if (agora.dia!==dia || !agora.aberto || !agora.ttl) return
+    const token = jwt.sign({aud:url.origin,sub:"https://www.syngest.tec.br/"},par.privada,{algorithm:"ES256",expiresIn:"1h"})
+    const resposta = await fetch(url.href,{
+      method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
+      headers:{Authorization:"vapid t="+token+", k="+par.publica,TTL:String(agora.ttl),Topic:"syngest-aniversario"}
+    })
+    await resposta.body?.cancel().catch(()=>{})
+    if (resposta.ok) {
+      await pool.query("UPDATE syngest_push.aparelhos SET ultimo_envio=$1 WHERE id=$2",[dia,aparelho.id])
+    } else if ([404,410].includes(resposta.status)) {
+      await pool.query("DELETE FROM syngest_push.aparelhos WHERE id=$1",[aparelho.id])
+    } else {
+      console.warn("Serviço de aniversário recusou a entrega",resposta.status)
+    }
+  }
+
+  async function executar() {
+    if (emAndamento || process.env.PUSH_ANIVERSARIO==="off") return
+    const inicio = horario(new Date())
+    if (!inicio.aberto) return
+    emAndamento = true
+    try {
+      while (horario(new Date()).dia===inicio.dia) {
+        const dispositivo = await reservar(inicio.dia)
+        if (!dispositivo) break
+        try { await enviar(dispositivo,inicio.dia) }
+        catch (e) { console.warn("Aviso pendente para nova tentativa",e.code || e.name) }
+      }
+    } catch (e) { console.error("Falha na rotina de aniversários",e.code) }
+    finally { emAndamento = false }
+  }
+
+  function iniciar() {
+    executar()
+    setInterval(executar,15*60*1000).unref()
+  }
+  return {iniciar,horario}
+})()
+
+// Permite uma verificação de disponibilidade sem expor atletas ou forçar envios.
+app.get("/saude",(_req,res)=>res.status(200).json({ok:true}))
+
 // ================= START =================
 const PORT = process.env.PORT || 3000
 
 app.listen(PORT, () => {
   console.log("Servidor rodando na porta", PORT)
+  aniversariosPush.iniciar()
+  agendaSemanal.iniciar()
 })

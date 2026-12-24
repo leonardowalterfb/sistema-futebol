@@ -3142,3 +3142,378 @@ body:not([data-perfil-menu="ADMIN"]) #sistema :is(.cadastro-jogo-header,#formula
   #partidasAtleta li > span {grid-column:2;justify-self:start}
   .mp-totais > div {font-size:14px;gap:4px}
 }
+
+/* Competições do atleta */
+#avisoCopasAtleta {padding:22px 16px}
+#boletimAtleta {
+  background:white;border:1px solid var(--borda);border-radius:18px;box-shadow:0 3px 14px #0c234405;
+  padding:22px 24px 0;text-align:left;overflow-wrap:anywhere
+}
+.mp-copa {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);align-items:center;gap:22px;padding-bottom:20px}
+.mp-copa > div {min-width:0}
+#escolhaCopaAtleta {
+  display:block;width:100%;min-width:0;min-height:44px;padding:8px 12px;margin:0;border-radius:10px;
+  background-color:white;color:var(--tinta);border:1px solid #cbd6e5;font:inherit;font-weight:650;cursor:pointer;text-overflow:ellipsis
+}
+#situacaoCopaAtleta,#alertaDisciplinaAtleta {
+  display:inline-block;color:#42546e;background:#edf2f8;font-size:14px;font-weight:650;line-height:1.4
+}
+#situacaoCopaAtleta {border-radius:22px;padding:5px 11px;margin:10px 0 6px}
+#alertaDisciplinaAtleta {padding:10px 12px;border-radius:10px}
+#meuPainel [data-situacao="SUSPENSO"] {color:#a11b36;background:#ffe4e6}
+#meuPainel [data-situacao="PENDURADO"] {color:#804305;background:#fff0cc}
+#meuPainel [data-situacao="SEM_SUSPENSAO"] {color:#006147;background:#d9f7eb}
+#meuPainel #cicloAtleta,#meuPainel #semRodadasAtleta {color:#526681;font-size:14px;line-height:1.45}
+.mp-numeros {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.mp-numeros div {display:flex;flex-direction:column-reverse;gap:4px;text-align:center;padding:16px 2px;background:#f5f8fd;border-radius:12px}
+.mp-numeros dt {font-size:13px;color:#42546e;font-weight:600}
+.mp-numeros dd {font-size:26px;font-weight:750;line-height:1.2;color:var(--tinta);font-variant-numeric:tabular-nums;margin:0}
+.mp-numeros #golsCopaAtleta {color:#1f57d3}
+#amarelosCopaAtleta::before,#vermelhosCopaAtleta::before {
+  content:"";display:inline-block;width:12px;height:17px;margin-right:8px;border-radius:2px;transform:rotate(-10deg);
+  background:#ffc636;box-shadow:inset 0 0 0 1px #0001
+}
+#vermelhosCopaAtleta::before {background:#e34351}
+#historicoCopaAtleta,#semRodadasAtleta {border-top:1px solid var(--borda)}
+#semRodadasAtleta,#historicoCopaAtleta summary {padding:14px 0}
+#historicoCopaAtleta summary {font-weight:650;color:#194fb7;cursor:pointer;font-size:15px}
+#rodadasAtleta {list-style:none;padding:0;margin:0}
+#rodadasAtleta li {
+  display:flex;justify-content:space-between;align-items:center;gap:14px;line-height:1.45;font-size:15px;color:var(--tinta);
+  background:none;box-shadow:none;text-align:left;margin:0;padding:13px 0;border-radius:0;border-top:1px solid #e8edf4
+}
+#rodadasAtleta small {display:block;font-size:14px;color:#526681}
+#rodadasAtleta li > span {text-align:right;color:#384e6d}
+@media(max-width:1070px) {
+  .mp-copa {grid-template-columns:100%;gap:14px}
+}
+@media(max-width:768px) {
+  #boletimAtleta {padding:18px 16px 0}
+  .mp-copa {padding-bottom:16px}
+  #rodadasAtleta li {flex-direction:column;align-items:flex-start;gap:4px}
+  #rodadasAtleta li > span {text-align:left}
+}
+@media(max-width:490px) {
+  .mp-numeros {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mp-numeros div {padding:10px 2px}
+  .mp-numeros dd {font-size:23px}
+}
+
+/* Cadastro e extrato de mensalistas */
+body:not([data-tipo-gestao="mensalistas"]) .opcao-isento {display:none!important}
+#jogadores .opcao-isento {
+  display:flex;align-items:flex-start;gap:11px;grid-column:1/-1;flex-basis:100%;width:100%;
+  background:#f2f6ff;border:1px solid #d4e3fc;border-radius:12px;padding:14px;cursor:pointer;
+  font-size:15px;line-height:1.4;color:var(--tinta);text-align:left
+}
+#jogadores .opcao-isento input[type="checkbox"] {
+  flex:none;width:19px;min-width:19px;height:19px;min-height:19px;margin:2px 0 0;padding:0;accent-color:var(--azul)
+}
+.opcao-isento small,#orientacaoValor,#configurarValorAviso {
+  display:block;font-size:14px;color:#465d7e;line-height:1.45;font-weight:400;margin-top:4px
+}
+.selo-isento,#mensalidadesAtleta [data-estado="Isento"] {color:#144aa9;background:#e5efff}
+.selo-isento {font-size:12px;padding:3px 8px;border-radius:20px;display:inline-block;font-weight:650}
+#btnPagamento:disabled {cursor:default;opacity:.68}
+#listaInadimplentes {text-align:left;color:var(--tinta);padding:12px 0}
+#listaInadimplentes summary {font-weight:650;cursor:pointer;background:#f1f5fb;border-radius:8px;padding:14px;margin-bottom:5px}
+#listaInadimplentes details div {padding:12px 18px;border-bottom:1px solid var(--borda);overflow-wrap:anywhere}
+#anoMensalidadesAtleta {width:auto;min-height:44px;padding:8px 12px;margin:0;border:1px solid #cbd6e5;border-radius:10px;background:white;color:var(--tinta);font:inherit;font-weight:600;cursor:pointer}
+#mensalidadesAtleta .mp-titulo {flex-wrap:wrap}
+#extratoMensalidades {background:white;border:1px solid var(--borda);border-radius:18px;padding:22px 24px 0;text-align:left;overflow-wrap:anywhere}
+.mp-mensal-resumo {display:grid;grid-template-columns:1.3fr 1fr 1fr;align-items:center;gap:16px}
+.mp-mensal-resumo > div {display:grid;justify-items:start;gap:6px;min-width:0}
+.mp-mensal-resumo > div+div {padding:10px 0 10px 20px;border-left:1px solid var(--borda)}
+.mp-mensal-resumo span {color:#40526b;font-size:14px;font-weight:600}
+.mp-mensal-resumo strong {font-size:clamp(18px,2vw,25px);line-height:1.3;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#totalPagoAtleta {color:#00684d}
+#meuPainel #detalheMensalidade,#meuPainel #notaMensalidades,#listaMensalidades small {font-size:14px;color:#526681;line-height:1.5}
+#meuPainel #notaMensalidades {margin:16px 0;background:#f5f8fc;border-radius:10px;padding:10px 14px}
+#detalheExtrato {border-top:1px solid var(--borda)}
+#detalheExtrato summary {cursor:pointer;padding:14px 0;font-size:15px;color:#194fb7;font-weight:650}
+#listaMensalidades {list-style:none;margin:0;padding:0}
+#listaMensalidades li {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(110px,auto);align-items:center;text-align:left;gap:14px;margin:0;padding:12px 0;background:none;border-top:1px solid var(--borda);border-radius:0;box-shadow:none;font-size:15px}
+#listaMensalidades li > strong {text-align:right;font-variant-numeric:tabular-nums}
+#listaMensalidades small {display:block}
+#mensalidadesAtleta [data-estado] {font-weight:650;font-size:14px;line-height:1.35;padding:5px 11px;border-radius:20px;letter-spacing:0}
+#mensalidadesAtleta [data-estado="Pago"] {background:#d9f7eb;color:#006147}
+#mensalidadesAtleta [data-estado="Pendente"] {background:#fff0cc;color:#804305}
+@media(max-width:950px){
+  #extratoMensalidades {padding:18px 16px 0}
+  .mp-mensal-resumo {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .mp-mensal-resumo > div:first-child {grid-column:1/-1}
+  .mp-mensal-resumo > div+div {border:0;padding:0}
+  #listaMensalidades li {gap:7px;grid-template-columns:minmax(0,1fr) auto auto;font-size:14px}
+  #mensalidadesAtleta [data-estado] {font-size:13px;padding:5px 8px}
+}
+@media(max-width:460px){
+  #listaMensalidades li {grid-template-columns:minmax(0,1fr) auto}
+  #listaMensalidades li > div {grid-row:1/3}
+  #listaMensalidades li > span {justify-self:end}
+  .mp-mensal-resumo span {font-size:13px}
+}
+
+/* Aniversários */
+#painel .card-aniversario.hoje {color:#124597;background:#eef5ff;border-color:#8eb9ff;border-left-color:var(--azul);box-shadow:none}
+#votosAtleta {
+  margin-top:10px;max-width:58ch;color:white;line-height:1.45;
+  font-size:clamp(14px,1.25vw,16px);font-weight:500;overflow-wrap:anywhere
+}
+
+/* Finalização de jogos */
+#modalFechamento {
+  width:min(720px,96vw); max-width:100%; max-height:96dvh; margin:auto; border:0;
+  background:white; border-radius:20px; color:#142540; padding:0; overflow:hidden;
+  box-shadow:0 24px 85px #0b1a3940; font-size:14px; line-height:1.4;
+}
+#modalFechamento::backdrop { background:rgb(5 18 44 / 58%); backdrop-filter:blur(3px) }
+#modalFechamento * { box-sizing:border-box }
+#modalFechamento [hidden] { display:none !important }
+#formFechamento { display:flex; flex-direction:column; margin:0; max-height:94vh; max-height:94dvh; gap:0; padding:0 }
+#modalFechamento header, #modalFechamento footer { flex:none; padding:18px 24px; background:#fff; color:inherit }
+#modalFechamento header, #modalFechamento .acoes-fechamento, #pendentesFechamento, #modalFechamento .linha-presenca {
+  display:flex; align-items:center; justify-content:space-between; gap:12px
+}
+#modalFechamento header { border-bottom:1px solid #e4eaf2; position:static }
+#modalFechamento small { display:block; color:#617089; font-size:12px; font-weight:500; margin:3px 0 0 }
+#modalFechamento #contextoFechamento { color:#1b58b5; font-weight:700; margin:0 0 3px; overflow-wrap:anywhere; max-height:3em; overflow:auto }
+#modalFechamento h2, #modalFechamento h3 { color:inherit; margin:0; line-height:1.25; font-size:22px }
+#modalFechamento h3 { font-size:17px; margin-top:20px }
+#modalFechamento p { font-size:13px; color:#50617a; margin:5px 0 14px }
+#modalFechamento button {
+  margin:0; width:auto; min-height:40px; border:1px solid #dbe4ef; font-size:13px; font-weight:650;
+  padding:8px 13px; background:#fff; color:#344969; border-radius:10px; box-shadow:none; cursor:pointer; transform:none
+}
+#modalFechamento button:hover { background:#edf4ff }
+#modalFechamento :is(input,button):focus-visible { outline:3px solid #5291f0; outline-offset:2px }
+#rolagemFechamento { overflow:auto; min-height:0; padding:16px 24px 12px; overscroll-behavior:contain }
+#placarFechamento {
+  min-width:0; padding:10px 14px 16px; margin:0; border:1px solid #d6e4f7;
+  border-radius:14px; background:#f4f8ff; text-align:center
+}
+#placarFechamento legend { font-size:14px; font-weight:750; padding:0 8px; margin:auto }
+#regraPlacar { font-size:12px; font-weight:500; color:#50617a; margin-left:4px }
+#modalFechamento .linha-placar {
+  display:grid; grid-template-columns:1fr 58px 14px 58px 1fr; align-items:center; gap:10px
+}
+#modalFechamento .linha-placar label { display:block; font-weight:700; font-size:14px; color:#173466; margin:0; overflow-wrap:anywhere }
+#modalFechamento .linha-placar input {
+  min-width:0; width:100%; height:52px; padding:0; margin:0; border-radius:11px; border:1px solid #b9cbe6;
+  background:#fff; color:#0f2650; font-size:24px; font-weight:750; text-align:center
+}
+#pendentesFechamento { background:#fff8e7; border-radius:10px; color:#804800; font-size:13px; padding:6px 12px; gap:6px }
+#modalFechamento #ausentarPendentes { font-size:12px; color:#814500; background:transparent; border:none; text-decoration:underline; padding:6px }
+#modalFechamento .linha-presenca { padding:12px 0; border-bottom:1px solid #e8edf4 }
+#modalFechamento .linha-presenca strong { margin:0; font-size:14px; overflow-wrap:anywhere; color:inherit }
+#modalFechamento .indefinido small { color:#955500 }
+#modalFechamento [role="group"] { display:flex; gap:4px; background:#f1f5fa; padding:4px; border-radius:12px; flex-shrink:0 }
+#modalFechamento [role="group"] button { flex:1; min-width:76px; padding:8px; background:transparent; border:0 }
+#modalFechamento [aria-pressed="true"][value="1"] { background:#185acf; color:white }
+#modalFechamento [aria-pressed="true"][value="2"] { background:#be3548; color:white }
+#modalFechamento [aria-pressed="true"][value="0"] { background:#445571; color:white }
+#modalFechamento footer { border-top:1px solid #dce5f0; box-shadow:0 -5px 14px #172c4b06 }
+#resumoFechamento { white-space:pre-wrap; font-size:13px; font-weight:700; color:#284573; margin-bottom:10px }
+#erroFechamento:not(:empty) { font-size:13px; margin:0 0 8px; color:#b3273b; overflow-wrap:anywhere }
+#modalFechamento footer label { margin:0; display:flex; align-items:center; gap:8px; color:#213658; font-size:14px; cursor:pointer }
+#modalFechamento #conferiFechamento { min-width:0; width:19px; height:19px; margin:0; accent-color:#185acf; flex:none }
+#tituloFechamento:focus { outline:none }
+#modalFechamento #salvarFechamento { color:white; background:#185acf; font-size:14px; min-height:44px; padding-inline:20px }
+#modalFechamento #salvarFechamento:hover { background:#1249af }
+#modalFechamento button:disabled { opacity:.65; cursor:wait }
+#modalSumula #golsContraSumula { display:block; margin:6px 0 14px; min-width:0; width:84px; min-height:42px; font-size:16px }
+#modalSumula #placarSumula { font-weight:700; color:#194da0 }
+.historico-header .resultado-jogo { display:inline-flex; align-items:center; gap:8px; background:#edf4ff; color:#184797; border-radius:9px; padding:6px 12px; font-weight:700; font-variant-numeric:tabular-nums }
+.historico-header .resultado-jogo.vitoria { color:#086445; background:#e3f8f0 }
+.historico-header .resultado-jogo.derrota { color:#a12b42; background:#fff0f2 }
+.historico-header .resultado-jogo.sem { color:#54667e; background:#f1f5fa; font-weight:500 }
+@media (max-width:580px) {
+  #modalFechamento { width:100%; max-height:100dvh; border-radius:16px 16px 0 0; margin:auto 0 0 }
+  #formFechamento { max-height:97dvh }
+  #modalFechamento header, #modalFechamento footer, #rolagemFechamento { padding:12px 16px }
+  #modalFechamento footer { padding-bottom:calc(12px + env(safe-area-inset-bottom)) }
+  #modalFechamento h2 { font-size:19px }
+  #placarFechamento { padding:8px 6px 12px }
+  #modalFechamento .linha-placar { grid-template-columns:1fr 12px 1fr; gap:5px; justify-items:center }
+  #modalFechamento .linha-placar label { font-size:13px }
+  #modalFechamento .linha-placar input { width:64px; height:44px }
+  #nomePlacarA { grid-area:1/1 }
+  #nomePlacarB { grid-area:1/3 }
+  #placarA { grid-area:2/1 }
+  #placarB { grid-area:2/3 }
+  #modalFechamento .linha-placar b { grid-area:2/2 }
+  #modalFechamento .linha-presenca, #modalFechamento .acoes-fechamento { flex-direction:column; align-items:stretch; gap:8px }
+  #modalFechamento .linha-presenca { padding:10px 0 }
+  #modalFechamento [role="group"] button { min-height:44px; min-width:0; padding:6px 2px }
+  #modalFechamento footer label { font-size:13px; min-height:28px }
+  #resumoFechamento { font-size:12px; margin-bottom:6px }
+}
+@media (max-height:475px) {
+  #modalFechamento { overflow:auto }
+  #formFechamento { max-height:none }
+  #rolagemFechamento { overflow:visible }
+}
+
+/* Vagas e fila de espera das turmas de mensalistas */
+#sistema #campoVagas { display:none }
+body[data-tipo-gestao="mensalistas"] #sistema #campoVagas {
+  display:grid; grid-template-columns:minmax(0,1fr) 148px; align-items:center;
+  width:100%; max-width:620px; gap:8px 16px; margin:12px 0; padding:15px 17px;
+  border-radius:14px; border:1px solid #d9e4f2; background:#f7faff; box-sizing:border-box
+}
+#campoVagas label { font-size:15px; font-weight:700; color:#183458; margin:0 }
+#campoVagas label small { display:inline-block; font-size:12px; color:#576c86; font-weight:500; margin-left:5px }
+#sistema #campoVagas input { background:white; margin:0; min-width:0; width:100%; min-height:44px; font-size:16px; box-sizing:border-box }
+#sistema #ajudaVagas, #sistema .espera-jogo p { font-size:13px; line-height:1.5; color:#4e647e; margin:0; grid-column:1/-1 }
+#vagasAtleta, .ocupacao-jogo { min-width:0; width:100%; box-sizing:border-box }
+.ocupacao-jogo { --cor-vaga:#047857; color:#405674; padding:11px 0; font-size:13px; font-weight:500; text-align:left }
+.ocupacao-jogo.sem-vagas { --cor-vaga:#af5b05 }
+#sistema .vagas-legenda { display:flex; gap:6px 12px; align-items:center; flex-wrap:wrap; font-size:13px; line-height:1.4 }
+#sistema .vagas-legenda strong { color:var(--cor-vaga); font-size:14px }
+#sistema .vagas-legenda span+span { background:#fff2d7; color:#894406; font-weight:650; padding:3px 8px; border-radius:7px }
+.ocupacao-jogo progress { display:block; appearance:none; width:100%; height:6px; margin-top:9px; border:0; overflow:hidden; border-radius:7px; background:#e1e9f4; accent-color:var(--cor-vaga) }
+.ocupacao-jogo progress::-webkit-progress-bar { background:#e1e9f4 }
+.ocupacao-jogo progress::-webkit-progress-value { background:var(--cor-vaga); border-radius:7px }
+.ocupacao-jogo progress::-moz-progress-bar { background:var(--cor-vaga) }
+#vagasAtleta .ocupacao-jogo { padding:0 }
+#statusAtleta[data-resposta="ESPERA"] { background:#fff0cc; color:#85430a }
+#sistema .espera-jogo { background:#f5f9ff; border:1px solid #d9e6f8; border-radius:13px; margin:14px 0; padding:12px 16px; color:#213b5b }
+.espera-jogo > div { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px }
+#sistema .espera-jogo button { font-size:13px; padding:9px 13px; color:#184da2; background:#fff; border:1px solid #b8d2fa; border-radius:9px; margin:0; min-height:40px; width:auto }
+.espera-jogo ol { padding-left:22px; margin:9px 0 0 }
+.espera-jogo li { padding:5px; font-size:14px; font-weight:600; overflow-wrap:anywhere }
+.espera-jogo li::marker { color:#205dbb; font-weight:700 }
+@media(max-width:520px){
+  body[data-tipo-gestao="mensalistas"] #sistema #campoVagas { grid-template-columns:1fr; gap:8px; padding:12px }
+  #sistema .espera-jogo { padding:12px }
+  #sistema .espera-jogo button { min-height:44px }
+}
+
+/* Programação semanal e cancelamentos */
+#programacaoSemanal[hidden],body:not([data-tipo-gestao="mensalistas"]) #programacaoSemanal,
+body:not([data-perfil-menu="ADMIN"]) #programacaoSemanal {display:none!important}
+#sistema #programacaoSemanal {
+  background:white; border:1px solid #dae5f4; border-radius:16px; padding:18px 20px; margin:16px 0;
+  box-shadow:0 4px 14px #26437208; color:#19365f; box-sizing:border-box; width:100%
+}
+.agenda-cabecalho,.agenda-regra,.agenda-acoes,.agenda-modal footer {
+  display:flex;align-items:center;justify-content:space-between;gap:14px; flex-wrap:wrap
+}
+.agenda-cabecalho>div:nth-child(2),.agenda-regra>div:first-child {flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
+.agenda-icone {width:44px;height:44px;display:grid;place-items:center;border-radius:13px;background:#eaf2ff;color:#225dbd}
+.agenda-icone svg {width:25px;height:25px}
+#sistema #programacaoSemanal h3 {font-size:17px;line-height:1.35;color:#132d56;margin:0}
+#sistema #programacaoSemanal p,.agenda-modal p {font-size:14px;line-height:1.5;color:#52667e;margin:4px 0 0;overflow-wrap:anywhere}
+#avisoProgramacoes:empty {display:none}
+.agenda-regra {border-top:1px solid #e4edf7;margin-top:16px;padding-top:16px}
+.agenda-regra strong {font-size:15px;font-weight:700}
+.agenda-acoes {gap:7px;justify-content:flex-start}
+.agenda-datas,.agenda-pausa,.selo-cancelado,.selo-semanal {
+  display:inline-block;font-size:12px;line-height:1.45;font-weight:650;padding:4px 10px;border-radius:8px
+}
+.agenda-datas {background:#e9f8f1;color:#096449;margin-top:8px}
+.agenda-pausa {background:#fff2d5;color:#884808;margin-top:8px}
+.selo-semanal {background:#edf4ff;color:#2557a8}
+.selo-cancelado {background:#fff0ef;color:#ab2939}
+#sistema #programacaoSemanal button,.agenda-modal button,#sistema button.agenda-cancelar {
+  margin:0;width:auto;min-height:42px;border:1px solid #d5dfed;box-shadow:none;border-radius:10px;
+  background:white;color:#294670;font-size:14px;font-weight:650;line-height:1.25;padding:9px 14px;cursor:pointer;transform:none
+}
+#sistema #programacaoSemanal .agenda-primario,.agenda-modal .agenda-primario {background:#1c59c6;color:#fff;border-color:#1c59c6}
+#sistema #programacaoSemanal button.agenda-cancelar,#sistema button.agenda-cancelar {background:#fff7f6;color:#ab2536;border-color:#f3c8c6}
+.agenda-modal .agenda-perigo {background:#b52838;color:white;border-color:#b52838}
+#sistema #programacaoSemanal button:hover,.agenda-modal button:hover,#sistema button.agenda-cancelar:hover {filter:brightness(.95)}
+.agenda-modal {width:min(540px,95vw);max-width:none;max-height:94vh;max-height:94dvh;box-sizing:border-box;margin:auto;border:0;
+  border-radius:20px;padding:0;background:white;color:#162e50;box-shadow:0 24px 84px #0b1a3950;overflow:auto;overscroll-behavior:contain}
+.agenda-modal::backdrop {background:rgb(7 22 48 / 57%);backdrop-filter:blur(3px)}
+.agenda-modal form {display:grid;gap:16px;min-width:0;padding:22px 24px;margin:0}
+.agenda-modal h2 {font-size:22px;margin:3px 0;color:#132d56;line-height:1.3}
+.agenda-modal header {display:block;padding:0;color:inherit;background:none;position:static}
+.agenda-modal small {font-size:13px;font-weight:700;color:#1f58b5}
+.agenda-campos {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px;min-width:0;border:0;padding:0;margin:0}
+.agenda-campos legend {font-size:16px;font-weight:700;margin-bottom:9px;padding:0}
+.agenda-modal label {font-weight:600;font-size:13px;color:#364d68;line-height:1.4;display:grid;gap:5px;min-width:0;margin:0}
+.agenda-modal :is(input,select,textarea) {display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;border-radius:9px;
+  min-height:45px;font-size:16px;background:white;border:1px solid #c9d6e8;color:#153457;line-height:1.35;padding:10px;margin:0}
+.agenda-modal textarea {resize:vertical;font-family:inherit}
+#previsaoSemanal {font-size:14px;line-height:1.5;font-weight:650;color:#174c99;background:#edf5ff;border-radius:12px;padding:12px}
+.agenda-modal .agenda-erro {color:#b02735;font-weight:600;margin:0}
+.agenda-modal .agenda-erro:empty {display:none}
+.agenda-modal footer {justify-content:flex-end;gap:8px;padding:12px 0 0;border-top:1px solid #e6edf6}
+.agenda-modal button:disabled,#programacaoSemanal button:disabled {cursor:wait;opacity:.65}
+#sistema .historico-card.partida-cancelada {border-left:4px solid #c43f4d;cursor:default;list-style:none;overflow-wrap:anywhere;color:#4c607b}
+#sistema .partida-cancelada .historico-header {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;color:#183454;margin-bottom:8px;cursor:default}
+#sistema .partida-cancelada p {margin:14px 0 0;padding:12px;background:#fff7f5;border-radius:10px;font-size:14px;line-height:1.5;color:#50363e}
+.partida-cancelada p strong {display:block;margin-bottom:4px;font-size:13px;color:#a32836}
+.partida-cancelada p span {white-space:pre-wrap}
+@media(max-width:580px) {
+  #sistema #programacaoSemanal {padding:14px}
+  .agenda-icone {display:none}
+  #sistema #programacaoSemanal .agenda-primario,.agenda-acoes {width:100%}
+  #sistema #programacaoSemanal .agenda-acoes button {flex:1 1 auto;min-height:44px}
+  .agenda-modal form {padding:18px 15px calc(16px + env(safe-area-inset-bottom));gap:13px}
+  .agenda-modal footer button {flex:1 1 auto;min-height:44px}
+  .agenda-campos {gap:10px}
+  .agenda-modal :is(input,select) {padding:8px}
+}
+
+/* Locais da turma, endereço da partida e rota */
+#listaLocais {display:grid;gap:12px;margin-top:14px;min-width:0}
+#aba-locais :is(h3,p) {margin:4px 0;overflow-wrap:anywhere}
+#aba-locais p,#estadoLocais {color:#52667e;font-size:14px}
+#aba-locais .time-linha,.local-card,.local-acoes,.local-titulo,.local-acesso,.local-escolha-cab {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;min-width:0
+}
+.local-card {border:1px solid #dce6f2;border-radius:14px;background:white;padding:16px 18px}
+.local-card>div:first-child {flex:1 1 310px;min-width:0}
+.local-titulo {font-size:16px;color:#102b50;justify-content:flex-start;overflow-wrap:anywhere}
+.local-titulo small {font-size:12px;border-radius:30px;padding:3px 10px}
+.local-padrao {color:#09604d;background:#e1f7ef}
+.local-inativo {color:#475569;background:#edf1f6}
+.local-acesso {justify-content:flex-start;gap:8px 12px;margin:10px 0 0;font-size:14px}
+.local-acesso > span {flex:1 1 235px;overflow-wrap:anywhere;color:#52667e;line-height:1.5}
+#rotaAtleta .local-acesso,.destaque-jogo .local-acesso {justify-content:center;max-width:100%}
+#rotaAtleta .local-acesso>span,.destaque-jogo .local-acesso>span {flex-basis:100%}
+.destaque-jogo .local-acesso>span {color:#e0ebfc}
+.destaque-jogo .local-acesso {margin:0}
+#sistema a.local-rota,.agenda-modal a.local-rota,#sistema button.local-botao,.agenda-modal button.local-botao {
+  display:inline-flex;justify-content:center;align-items:center;min-height:42px;box-sizing:border-box;
+  background:#edf4ff;color:#174da8;line-height:1.25;font-size:14px;font-weight:600;
+  padding:9px 14px;border-radius:10px;border:1px solid #d5e4fb;box-shadow:none;margin:0;text-decoration:none;cursor:pointer
+}
+#sistema button.local-botao,.agenda-modal button.local-botao {background:white;color:#274569;border-color:#d9e2ef}
+#sistema a.local-rota:hover,#sistema button.local-botao:hover,.agenda-modal .local-botao:hover {background:#dfebff}
+.local-escolha {grid-column:1/-1;display:grid;min-width:0;gap:6px}
+.local-escolha-cab {font-weight:600;font-size:14px;color:#364d68}
+#sistema .local-escolha-cab button.local-botao,.agenda-modal .local-escolha-cab button.local-botao {
+  padding:5px 2px;border:0;color:#1752b5;background:none;min-height:36px;width:auto;font-size:13px
+}
+#formularioCadastroJogo .local-escolha {max-width:560px;margin:8px 0 12px}
+.local-escolha :is(select,input) {width:100%;min-width:0;min-height:44px;margin:0;box-sizing:border-box;text-overflow:ellipsis}
+.local-escolha .local-endereco,#alertaLocais {font-size:13px;line-height:1.5;color:#52667e;overflow-wrap:anywhere}
+.local-escolha .local-endereco:empty,#alertaLocais:empty {display:none}
+#modalLocal {width:min(660px,95vw)}
+#modalLocal .local-grade {grid-template-columns:repeat(4,minmax(0,1fr))}
+#modalLocal .local-grade label {grid-column:span 2}
+#modalLocal .local-grade label:first-child {grid-column:1/-1}
+#modalLocal .local-grade label:nth-child(4),#modalLocal .local-grade label:nth-child(9) {grid-column:span 3}
+#modalLocal .local-grade label:nth-child(5),#modalLocal .local-grade label:last-child {grid-column:span 1}
+#modalLocal .local-check {display:flex;align-items:center;gap:10px;min-height:27px;font-size:14px;cursor:pointer}
+#modalLocal .local-check input {flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:#215dc5}
+#modalLocal [hidden],.local-escolha [hidden] {display:none!important}
+#modalLocal input[name=uf] {text-transform:uppercase}
+.local-ponto {padding:13px;border-radius:12px;background:#f3f7fd}
+#modalLocal .local-ponto p {font-size:13px;margin:6px 0}
+@media(max-width:600px){
+  #modalLocal .local-grade {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #modalLocal .local-grade label:nth-child(n) {grid-column:span 1}
+  #modalLocal .local-grade label.local-larga {grid-column:1/-1}
+  #modalLocal .local-grade label:nth-child(7) {grid-column:1/-1}
+  .local-card {padding:14px}
+  .local-acoes {width:100%;justify-content:flex-start}
+  .local-acesso>span {flex-basis:100%}
+  #sistema a.local-rota,#sistema button.local-botao {min-height:44px;flex:1 1 auto;width:auto;padding:9px 10px}
+  #sistema .local-escolha-cab button.local-botao {flex:none}
+  .local-escolha :is(input,select),#modalLocal :is(input,textarea) {font-size:16px}
+}
+
+@media(max-width:390px){.agenda-campos {grid-template-columns:1fr}}

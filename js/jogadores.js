@@ -61,6 +61,7 @@ if(!turmaSelecionada){
 let turmaId = Number(turmaSelecionada.turma_id)
 
 jogador.turma_id = turmaId
+  if (acessos.mensalista()) jogador.mensalista_isento = document.getElementById("mensalistaIsento").checked
 
   // 🔥 EDITAR
   if(idEditando !== null){
@@ -125,6 +126,7 @@ if (!erroUploadFoto) {
   document.getElementById("cpf").value=""
   document.getElementById("nascimento").value=""
   document.getElementById("posicao").value=""
+  document.getElementById("mensalistaIsento").checked = false
 
   atualizarSelectJogadores()
   atualizarPainel()
@@ -169,9 +171,13 @@ if(!turmaSelecionada){
 
 let turmaId = Number(turmaSelecionada.turma_id)
 
-  jogadores = await apiGet(`/jogadores/${turmaId}` + (acessos.jogador() ? "?visao=jogador" : ""))
-
-  console.log("Jogadores carregados:", jogadores)
+  const listaAtual = await apiGet("/jogadores/"+turmaId+(acessos.jogador() ? "?visao=jogador" : ""))
+  if (!turmaFinanceiraAtual(turmaId) || Number(acessos.turmaId())!==turmaId) return
+  jogadores = listaAtual
+  if (acessos.administrador() && acessos.mensalista()) {
+    invalidarAdimplencia()
+    mostrarInadimplentes()
+  }
   // Uma única lista por perfil mantém edição e foto ao girar a tela.
   mostrarJogadores()
   atualizarSelectJogadores()
@@ -325,6 +331,7 @@ function mostrarJogadores(){
           <div class="jogador-resumo">
             <span>
               ${getMedalha(j.nivel)} ${j.nome || "-"}
+              ${acessos.mensalista() && j.mensalista_isento ? '<small class="selo-isento">Isento</small>' : ""}
             </span>
             <span class="jogador-seta">›</span>
           </div>
@@ -374,6 +381,7 @@ function mostrarJogadores(){
           <div class="jogador-resumo">
             <span>
               ${getMedalha(j.nivel)} ${j.nome || "-"}
+              ${acessos.mensalista() && j.mensalista_isento ? '<small class="selo-isento">Isento</small>' : ""}
             </span>
             <span class="jogador-seta">⌄</span>
           </div>
@@ -456,33 +464,9 @@ function previsualizarFotoJogador(input, previewId = "previewFotoJogador") {
 
 function atualizarSelectJogadores(){
 
-  let selectPagamento = document.getElementById("jogadorPagamento")
   let selectUsuario = document.getElementById("jogadorUsuario")
 
-  // =========================
-  // SELECT DE PAGAMENTOS
-  // =========================
-
-  if(selectPagamento){
-
-    selectPagamento.innerHTML = ""
-
-    for(let i = 0; i < jogadores.length; i++){
-
-      if(jogadores[i].status === "ativo"){
-
-        let option = document.createElement("option")
-
-        option.value = jogadores[i].id
-        option.text = jogadores[i].nome
-
-        selectPagamento.appendChild(option)
-
-      }
-
-    }
-
-  }
+  listarPagantes()
 
   // =========================
   // SELECT DE USUÁRIOS
@@ -648,6 +632,12 @@ function editarJogador(id){
           <option ${jogador.posicao === "Atacante" ? "selected" : ""}>Atacante</option>
         </select>
       </div>
+      <label class="opcao-isento">
+        <input type="checkbox" id="editar_isento_${id}" ${jogador.mensalista_isento ? "checked" : ""}>
+        <span><strong>Mensalista isento</strong>
+          <small>Dispensa as mensalidades desde o cadastro. Pagamentos registrados são preservados. Ao desmarcar, a cobrança volta no mês atual.</small>
+        </span>
+      </label>
 
       <div class="campo-edicao">
         <label>Nº Camiseta</label>
@@ -738,6 +728,7 @@ async function salvarEdicaoJogador(id){
     turma_id: jogador.turma_id
 
   }
+  if (acessos.mensalista()) dados.mensalista_isento = document.getElementById("editar_isento_"+id).checked
 
   if(dados.nome.trim() === ""){
     mostrarToast("Digite o nome do jogador")

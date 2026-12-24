@@ -2484,6 +2484,12 @@ async function gerarRelatorioAdimplencia() {
     return;
   }
 
+  invalidarAdimplencia()
+  const ano = cobrancas.ano()
+  if (cobrancas.chave(mes,ano)>cobrancas.hoje()) {
+    mostrarToast("Escolha um mês até o mês atual.")
+    return
+  }
   resultado.style.display = "block";
   resultado.innerHTML = "<p>Carregando relatório de adimplência...</p>";
 
@@ -2500,33 +2506,11 @@ async function gerarRelatorioAdimplencia() {
       throw new Error("Não foi possível carregar jogadores e pagamentos.");
     }
 
-    const normalizar = texto =>
-      String(texto || "").trim().toLocaleLowerCase("pt-BR");
-
+    const pagos = cobrancas.pagos(pagamentosTurma,mes,ano)
     const jogadoresAtivos = jogadores
-      .filter(jogador => jogador.status === "ativo")
-      .map(jogador => {
-        const pagamentoEncontrado = pagamentosTurma.some(pagamento =>
-          pagamento.mes === mes &&
-          (
-            (
-              pagamento.jogador_id != null &&
-              jogador.id != null &&
-              String(pagamento.jogador_id) === String(jogador.id)
-            ) ||
-            (
-              normalizar(pagamento.jogador_nome || pagamento.jogador) ===
-              normalizar(jogador.nome)
-            )
-          )
-        );
-
-        return {
-          nome: jogador.nome,
-          adimplente: pagamentoEncontrado
-        };
-      })
-      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+      .filter(j=>cobrancas.elegivel(j,mes,ano))
+      .map(j=>({nome:j.nome,adimplente:pagos.has(Number(j.id))}))
+      .sort((a,b)=>a.nome.localeCompare(b.nome,"pt-BR"))
 
     const totalAdimplentes = jogadoresAtivos.filter(
       jogador => jogador.adimplente
@@ -2541,7 +2525,7 @@ async function gerarRelatorioAdimplencia() {
     });
 
     window.adimplenciaRelatorioPDF = {
-  mes,
+  mes:mes+" de "+ano,
   jogadores: jogadoresFiltrados,
   totalAdimplentes,
   totalInadimplentes,
@@ -2554,7 +2538,7 @@ async function gerarRelatorioAdimplencia() {
 
     resultado.innerHTML = `
       <div class="card" style="margin-top:16px;padding:20px;">
-        <h3 style="margin-top:0;">📋 Adimplência — ${mes}</h3>
+        <h3 style="margin-top:0;">📋 Adimplência — ${mes} de ${ano}</h3>
 
         <button
   type="button"
@@ -2585,7 +2569,7 @@ async function gerarRelatorioAdimplencia() {
           </div>
 
           <div style="padding:16px;background:#eff6ff;border-radius:10px;">
-            <p style="margin:0 0 8px;color:#1d4ed8;">Total de jogadores</p>
+            <p style="margin:0 0 8px;color:#1d4ed8;">Com cobrança</p>
             <strong style="font-size:26px;color:#2563eb;">
               ${jogadoresAtivos.length}
             </strong>
@@ -2593,7 +2577,7 @@ async function gerarRelatorioAdimplencia() {
         </div>
 
         <p style="color:#64748b;font-size:13px;">
-          Exibindo ${jogadoresFiltrados.length} jogador(es).
+          Exibindo ${jogadoresFiltrados.length} jogador(es). Isentos ficam fora dos totais.
         </p>
 
         ${
@@ -2736,7 +2720,7 @@ function exportarAdimplenciaPDF() {
       cor: vermelho
     },
     {
-      titulo: "TOTAL DE JOGADORES",
+      titulo: "COM COBRANÇA",
       valor: relatorio.totalJogadores,
       cor: azul
     }
