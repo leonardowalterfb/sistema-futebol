@@ -347,10 +347,11 @@
   <form id="formTrocaLocal">
     <header>
       <small>Partida agendada</small>
-      <h2 id="tituloTrocaLocal">Alterar local</h2>
+      <h2 id="tituloTrocaLocal">Alterar horário ou local</h2>
       <p id="anteriorTrocaLocal"></p>
-      <p>A mudança vale apenas para esta partida.</p>
+      <p>A mudança vale só para esta partida. Os atletas com avisos ativos serão notificados.</p>
     </header>
+    <label>Horário da partida<input id="horaTrocaLocal" type="time" step="60"></label>
     <div class="local-escolha">
   <div class="local-escolha-cab">
     <label for="campoTroca">Local do jogo</label>
@@ -2118,10 +2119,10 @@
 
 <script src="js/utils.js"></script>
 <script src="js/api.js"></script>
-<script src="js/usuarios.js?v=20261223-locais"></script>
+<script src="js/usuarios.js?v=20261224-avisos"></script>
 <script src="js/jogadores.js"></script>
 <script src="js/financeiro.js"></script>
-<script src="js/jogos.js?v=20261224-editar-local"></script>
+<script src="js/jogos.js?v=20261224-avisos"></script>
 <script src="js/relatorios.js"></script>
 <script src="js/dashboard.js"></script>
 
@@ -3566,7 +3567,7 @@ const clubes = (() => {
     selecionarTurma()
   }
 
-  return {iniciar,encerrar,carregar,listar,editar,selecionarRival,vinculo,decorar,atualizarConfrontos,
+  return {abrirPartida,iniciar,encerrar,carregar,listar,editar,selecionarRival,vinculo,decorar,atualizarConfrontos,
     painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,
     times,identificacao(){
       const clube = criar("span",null,"time-linha")
@@ -3707,6 +3708,40 @@ function configurarModoGestao(turma){
   return modo
 }
 
+// O toque em uma notificação usa as mesmas permissões da navegação normal.
+async function abrirAvisoPartida(alvo=location.hash){
+  const partes=/^#partida\/(\d+)\/(\d+)(\/historico)?$/.exec(alvo || "")
+  if(!partes || !localStorage.getItem("token")) return
+  const turma=Number(partes[1]),jogo=Number(partes[2])
+  if(!Number.isSafeInteger(turma) || !Number.isSafeInteger(jogo)) return
+  if(Number(acessos.turmaId())!==turma){
+    const disponiveis=JSON.parse(localStorage.getItem("turmasUsuario") || "[]")
+    if(!disponiveis.some(t=>Number(t.turma_id)===turma)) return
+    if(acessos.turmaId()) clubes.trocar()
+    sessionStorage.setItem("syngest.partida",alvo)
+    mostrarToast("Selecione a turma do aviso para abrir a partida.")
+    return
+  }
+  if(location.hash===alvo) history.replaceState(null,"",location.pathname+location.search)
+  if(!acessos.podeVer("jogos")) return
+  if(partes[3]) return mostrarSecao("historico")
+  await clubes.abrirPartida(jogo)
+}
+function conferirAvisoPartida(){
+  const alvo=sessionStorage.getItem("syngest.partida")
+  sessionStorage.removeItem("syngest.partida")
+  if(alvo && !alvo.startsWith("#partida/"+acessos.turmaId()+"/")) return
+  abrirAvisoPartida(alvo || location.hash).catch(()=>mostrarToast("Confira a agenda de jogos."))
+}
+if(navigator.serviceWorker){
+  navigator.serviceWorker.addEventListener("message",e=>{
+    if(e.source===navigator.serviceWorker.controller && typeof e.data?.partida==="string"){
+      abrirAvisoPartida(e.data.partida).catch(()=>mostrarToast("Confira a agenda de jogos."))
+    }
+  })
+  navigator.serviceWorker.addEventListener("controllerchange",()=>meuPainel.aniversario.carregar())
+}
+
 async function iniciarSistema(){
 
   configurarModoGestao(null)
@@ -3756,6 +3791,7 @@ async function iniciarSistema(){
     acessos.botaoVisao()
     carregarJogosAgendados()
     await mostrarSecao("meuPainel")
+  conferirAvisoPartida()
 
   if(turmaSelecionada.tipo_gestao === "mensalistas"){
     await verificarAvaliacoesPendentes()
@@ -3822,6 +3858,7 @@ return
 
   mostrarAniversarios()
   mostrarRanking()
+  meuPainel.aniversario.carregar()
   carregarJogosAgendados()
   if(mensalistas && turmaSelecionada.jogador_id) await verificarAvaliacoesPendentes()
 
@@ -3830,6 +3867,7 @@ let dataSalva = localStorage.getItem("dataJogo")
 if(dataSalva){
   document.getElementById("dataJogo").value = dataSalva
 }
+  conferirAvisoPartida()
 
 
 }
@@ -4973,6 +5011,7 @@ if(idFiltros === "filtrosParticipacoes"){
 }
 
 function logout(){
+  sessionStorage.removeItem("syngest.partida")
   meuPainel.aniversario.desconectar()
   sessionStorage.removeItem("visaoAtleta")
   for (const chave of ["turmasUsuario","dataJogo","localJogo","jogoAberto","presencas"]) localStorage.removeItem(chave)

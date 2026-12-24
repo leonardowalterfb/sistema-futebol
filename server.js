@@ -187,9 +187,9 @@ async function bloquearInscricoes(db,id){
   return jogo
 }
 
-async function preencherVagas(db,jogo){
+async function preencherVagas(db,jogo,entrada=null){
   if(jogo.limite_vagas==null) return
-  await db.query(`WITH proximos AS (
+  const promovidos=await db.query(`WITH proximos AS (
       SELECT p.id FROM presencas p
       WHERE p.jogo_id=$1 AND p.fila_desde IS NOT NULL
         AND (p.convidado_id IS NOT NULL OR EXISTS (
@@ -199,7 +199,10 @@ async function preencherVagas(db,jogo){
       LIMIT GREATEST(0,$2::int - (SELECT COUNT(*) FROM presencas WHERE jogo_id=$1 AND resposta='CONFIRMADO'))
     )
     UPDATE presencas SET resposta='CONFIRMADO', fila_desde=NULL
-    WHERE id IN (SELECT id FROM proximos)`,[jogo.id,jogo.limite_vagas,jogo.turma_id])
+    WHERE id IN (SELECT id FROM proximos) RETURNING id,jogador_id`,[jogo.id,jogo.limite_vagas,jogo.turma_id])
+  // Quem acabou de entrar e teve a confirmação imediata nunca ficou na fila.
+  const atletas=promovidos.rows.filter(p=>p.jogador_id && p.id!==entrada).map(p=>p.jogador_id)
+  if(atletas.length) await aniversariosPush.jogos.registrar(db,jogo.id,"vaga",atletas)
 }
 
 async function registrarInscricao(db,jogo,jogadorId,convidadoId,resposta){
@@ -217,7 +220,7 @@ async function registrarInscricao(db,jogo,jogadorId,convidadoId,resposta){
       fila_desde=CASE WHEN $3 THEN clock_timestamp() ELSE NULL END
       WHERE id=$1`,[p.id,resposta,entrar])
   }
-  await preencherVagas(db,jogo)
+  await preencherVagas(db,jogo,p.id)
   const {rows:[atual]} = await db.query(`SELECT p.id,p.jogo_id,p.jogador_id,p.convidado_id,p.resposta_em,
       ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila, ${vagasSQL} AS vagas
     FROM presencas p JOIN jogos j ON j.id=p.jogo_id WHERE p.id=$1`,[p.id])
@@ -1432,6 +1435,7 @@ const agendaSemanal = (() => {
     const id=res.rows[0]?.id
     if(cancelamento) exigirSumula(id,"Já há um jogo nessa data e horário. Confira a agenda e o histórico.",409)
     if(id && !cancelamento) await convocar(db,id,p.turma_id)
+    if(id) await aniversariosPush.jogos.registrar(db,id,cancelamento?"cancelamento":"novo")
     await db.query("UPDATE programacoes_jogos SET proxima_data=proxima_data+7,versao=versao+1 WHERE id=$1",[p.id])
     return id
   }
@@ -1603,11 +1607,35 @@ const agendaSemanal = (() => {
   app.put("/jogos/:turmaId/:id/local",...acessoAdminTurma,responder((req,turma)=>transacao(async db=>{
     const id=Number(req.params.id)
     exigirSumula(Number.isInteger(id) && id>0 && id<=2147483647,"Partida inválida.")
-    const dados=await resolverLocal(db,turma,req.body || {})
-    const r=await db.query(`UPDATE jogos SET local=$1,local_id=$2,local_endereco=$3,
-      local_latitude=$4,local_longitude=$5 WHERE turma_id=$6 AND id=$7 AND status='AGENDADO' RETURNING id`,
-      [...dados,turma,id])
-    exigirSumula(r.rowCount,"Só é possível alterar o local de uma partida agendada.",409)
+    const hora=req.body?.hora
+    exigirSumula(hora===undefined || (typeof hora==="string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora)),
+      "Informe um horário válido.")
+    const manter=req.body?.manter_local===true
+    const dados=manter ? null : await resolverLocal(db,turma,req.body || {})
+    await reservarHorario(db,turma)
+    const {rows:[anterior]}=await db.query(`SELECT j.local,j.local_id,j.local_endereco,j.local_latitude,
+      j.local_longitude,j.tipo_jogo,to_char(j.hora,'HH24:MI') AS hora,
+      ${inicioPartida}>now() AS futura,
+      (j.data+$3::time) AT TIME ZONE 'America/Sao_Paulo' > now() AS valido
+      FROM jogos j WHERE j.turma_id=$1 AND j.id=$2 AND j.status='AGENDADO' FOR UPDATE`,[turma,id,hora??null])
+    exigirSumula(anterior,"Só é possível alterar uma partida agendada.",409)
+    const novoHorario=hora!==undefined && hora!==anterior.hora
+    if(novoHorario){
+      exigirSumula(anterior.futura && anterior.valido,"O horário só pode ser alterado antes do início e para um horário futuro.",409)
+      const choque=await db.query(`SELECT 1 FROM jogos j JOIN jogos outro ON outro.turma_id=j.turma_id
+        AND outro.data=j.data AND outro.hora=$3::time AND outro.id<>j.id
+        WHERE j.turma_id=$1 AND j.id=$2 AND outro.status<>'CANCELADO'`,[turma,id,hora])
+      exigirSumula(!choque.rowCount,"Já existe uma partida nesse horário.",409)
+    }
+    const antes=[anterior.local,anterior.local_id,anterior.local_endereco,anterior.local_latitude,anterior.local_longitude]
+    const local=dados || antes
+    if(novoHorario || local.some((v,i)=>v!==antes[i])){
+      await db.query(`UPDATE jogos SET local=$1,local_id=$2,local_endereco=$3,local_latitude=$4,
+        local_longitude=$5,hora=COALESCE($8::time,hora) WHERE turma_id=$6 AND id=$7`,
+        [...local,turma,id,novoHorario?hora:null])
+      await aniversariosPush.jogos.registrar(db,id,"alteracao")
+    }
+
     return {ok:true,id}
   })))
 
@@ -1677,16 +1705,17 @@ const agendaSemanal = (() => {
     return {ok:true,id}
   })))
 
-  app.put("/jogos/:turmaId/:id/cancelar",...acessoAdminTurma,responder(async(req,turma)=>{
+  app.put("/jogos/:turmaId/:id/cancelar",...acessoAdminTurma,responder((req,turma)=>transacao(async db=>{
     const id=Number(req.params.id)
     exigirSumula(Number.isSafeInteger(id) && id>0,"Partida inválida.")
-    const r=await pool.query(`UPDATE jogos SET status='CANCELADO',motivo_cancelamento=$3,
+    const r=await db.query(`UPDATE jogos SET status='CANCELADO',motivo_cancelamento=$3,
         cancelado_por=$4,cancelado_em=clock_timestamp()
       WHERE id=$1 AND turma_id=$2 AND status='AGENDADO' RETURNING id`,
       [id,turma,motivo(req.body),req.usuario.id])
     exigirSumula(r.rowCount,"Esta partida não está mais agendada. Atualize a lista.",409)
+    await aniversariosPush.jogos.registrar(db,id,"cancelamento")
     return {ok:true,id}
-  }))
+  })))
   return {iniciar,publicar,primeiraData,reservarHorario,convocar,resolverLocal}
 })()
 
@@ -2389,6 +2418,7 @@ app.post("/jogos", verificarToken, async (req, res) => {
       await agendaSemanal.convocar(client,jogoId,turmaId)
     }
 
+  await aniversariosPush.jogos.registrar(client,jogoId,"novo")
     await client.query("COMMIT")
 
     res.status(201).json({
@@ -4059,12 +4089,22 @@ async function salvarSumula(db,req,jogoId,turmaId){
     [jogoId,s.versao,regras,JSON.stringify(eventos),s.zerar,s.simultaneos,req.usuario.id])
 }
 
-// Parabéns por Web Push. A mensagem fica no app e o serviço de push só recebe um sinal.
+// Avisos do app. O provedor recebe apenas um sinal, sem o conteúdo da mensagem.
 const aniversariosPush = (() => {
   const ambiente = process.env.RENDER==="true" || process.env.NODE_ENV==="production" ? "producao" : "local"
   const senha = process.env.PUSH_KEY_PASSWORD || process.env.JWT_SECRET
   const zona = "America/Sao_Paulo"
   let carregandoChave, emAndamento = false
+
+  // Mantém o fluxo anterior de aniversários durante a atualização do banco.
+  let filaPronta=false,verificarDepois=0
+  async function temFila(db){
+    if(filaPronta || Date.now()<verificarDepois) return filaPronta
+    const r=await db.query("SELECT to_regclass('syngest_push.avisos_jogos') IS NOT NULL AS pronta")
+    filaPronta=r.rows[0].pronta
+    verificarDepois=Date.now()+60000
+    return filaPronta
+  }
 
   // O par VAPID é independente da chave de login e sobrevive a reinícios do servidor.
   async function carregarChave() {
@@ -4124,11 +4164,16 @@ const aniversariosPush = (() => {
   app.put(rota,verificarToken,verificarAcessoTurma,verificarAtleta,async(req,res)=>{
     const url = destino(req.body?.endpoint)
     if (!url) return res.status(400).json({erro:"Serviço de notificações incompatível."})
-    if (!req.temNascimento) return res.status(409).json({erro:"Peça ao administrador para registrar seu nascimento."})
     try {
+      const fila=await temFila(pool)
+      const aceitaJogos=fila && req.body?.jogos===true && process.env.PUSH_JOGOS!=="off"
+      if(!req.temNascimento && !aceitaJogos) return res.status(409).json({erro:"Não há avisos disponíveis para esse aparelho."})
       const par = await chave()
       if (req.body.publica!==par.publica) return res.status(409).json({erro:"Atualize o aplicativo e tente novamente."})
-      const r = await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint)
+      const r = fila ? await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint,jogos_ativos)
+        VALUES($1,$2,$3,$4) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now(),jogos_ativos=EXCLUDED.jogos_ativos
+        WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
+        [req.usuario.id,ambiente,url.href,aceitaJogos]) : await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint)
         VALUES($1,$2,$3) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now()
         WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
         [req.usuario.id,ambiente,url.href])
@@ -4206,18 +4251,23 @@ const aniversariosPush = (() => {
     return rows[0]
   }
 
-  async function enviar(aparelho,dia) {
-    const url = destino(aparelho.endpoint)
-    if (!url) return
-    const par = await chave()
-    const agora = horario(new Date())
-    if (agora.dia!==dia || !agora.aberto || !agora.ttl) return
+  async function sinal(url,ttl,topic){
+    const par=await chave()
     const token = jwt.sign({aud:url.origin,sub:"https://www.syngest.tec.br/"},par.privada,{algorithm:"ES256",expiresIn:"1h"})
     const resposta = await fetch(url.href,{
       method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
-      headers:{Authorization:"vapid t="+token+", k="+par.publica,TTL:String(agora.ttl),Topic:"syngest-aniversario"}
+      headers:{Authorization:"vapid t="+token+", k="+par.publica,TTL:String(ttl),Topic:topic}
     })
     await resposta.body?.cancel().catch(()=>{})
+    return resposta
+  }
+
+  async function enviar(aparelho,dia) {
+    const url = destino(aparelho.endpoint)
+    if (!url) return
+    const agora = horario(new Date())
+    if (agora.dia!==dia || !agora.aberto || !agora.ttl) return
+    const resposta=await sinal(url,agora.ttl,"syngest-aniversario")
     if (resposta.ok) {
       await pool.query("UPDATE syngest_push.aparelhos SET ultimo_envio=$1 WHERE id=$2",[dia,aparelho.id])
     } else if ([404,410].includes(resposta.status)) {
@@ -4243,11 +4293,174 @@ const aniversariosPush = (() => {
     finally { emAndamento = false }
   }
 
+  // A fila guarda referências, nunca o endereço do aparelho nem o texto da mensagem.
+  // Os vínculos e a presença são conferidos na gravação, no envio e na leitura.
+  const jogos = (() => {
+    const horas=Number(process.env.LEMBRETE_JOGO_HORAS || 6)
+    const antecedencia=Number.isInteger(horas) && horas>=1 && horas<=72 ? horas : 6
+    const habilitado=()=>process.env.PUSH_JOGOS!=="off"
+    const convocado=`(p.id IS NOT NULL AND p.resposta IS DISTINCT FROM 'RECUSADO')`
+    const cancelavel=`(${convocado} OR (j.programacao_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM presencas x WHERE x.jogo_id=j.id)))`
+    const pendente=`p.resposta='PENDENTE' AND p.fila_desde IS NULL`
+    const ativos=`JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=j.turma_id AND a.status='ativo'
+      LEFT JOIN presencas p ON p.jogo_id=j.id AND p.jogador_id=a.id`
+    const destinoAtual=`JOIN syngest_push.aparelhos d ON d.id=n.aparelho_id AND d.jogos_ativos
+      JOIN jogos j ON j.id=n.jogo_id
+      JOIN usuarios_turmas u ON u.usuario_id=d.usuario_id AND u.turma_id=j.turma_id
+        AND u.jogador_id=n.jogador_id AND u.perfil IN ('ADMIN','JOGADOR')
+      ${ativos}`
+    const valido=`n.expira_em>now() AND n.lido_em IS NULL AND (
+      (n.tipo='cancelamento' AND j.status='CANCELADO' AND ${cancelavel})
+      OR (j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} AND
+         CASE n.tipo WHEN 'lembrete' THEN ${pendente}
+              WHEN 'novo' THEN ${pendente}
+              WHEN 'vaga' THEN p.resposta='CONFIRMADO'
+              ELSE n.tipo='alteracao' END))`
+    const inserir=`INSERT INTO syngest_push.avisos_jogos AS n
+      (aparelho_id,jogo_id,jogador_id,tipo,expira_em)
+      SELECT DISTINCT d.id,j.id,a.id,$2::text,
+        CASE WHEN $2='cancelamento' THEN LEAST(${inicioPartida}+interval '2 hours',now()+interval '6 hours')
+             ELSE ${inicioPartida} END
+      FROM jogos j JOIN usuarios_turmas u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')
+      JOIN syngest_push.aparelhos d ON d.usuario_id=u.usuario_id AND d.ambiente=$1 AND d.jogos_ativos
+      ${ativos}`
+
+    async function registrar(db,id,tipo,atletas=null){
+      if(!habilitado()) return
+      // A falha de um aviso não pode impedir a confirmação de uma vaga ou o cancelamento.
+      await db.query("SAVEPOINT avisos_partida")
+      try {
+        if(!await temFila(db)) return
+        if(tipo==="alteracao" || tipo==="cancelamento"){
+          await db.query(`UPDATE syngest_push.avisos_jogos n SET lido_em=now()
+            FROM syngest_push.aparelhos d WHERE d.id=n.aparelho_id AND d.ambiente=$1
+            AND n.jogo_id=$2 AND n.lido_em IS NULL AND (n.tipo<>'vaga' OR $3='cancelamento')`,
+            [ambiente,id,tipo])
+        }
+        await db.query(`${inserir}
+          WHERE j.id=$3 AND ($4::int[] IS NULL OR a.id=ANY($4))
+            AND CASE WHEN $2='cancelamento' THEN j.status='CANCELADO' AND ${cancelavel}
+                        AND ${inicioPartida}+interval '2 hours'>now()
+                     ELSE j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} END
+          ON CONFLICT(aparelho_id,jogo_id,tipo) DO UPDATE SET
+            id=DEFAULT,jogador_id=EXCLUDED.jogador_id,criado_em=now(),expira_em=EXCLUDED.expira_em,
+            tentar_apos=now(),tentativas=0,sinal_em=NULL,lido_em=NULL
+          WHERE n.tipo IN ('alteracao','vaga')`,[ambiente,tipo,id,atletas])
+      } catch(e){
+        await db.query("ROLLBACK TO SAVEPOINT avisos_partida")
+        console.error("Aviso de partida não registrado",e.code)
+      } finally { await db.query("RELEASE SAVEPOINT avisos_partida") }
+    }
+
+    async function lembrar(){
+      // Uma única janela por partida. Não duplicar um convite ou alteração recém-enviados.
+      await pool.query(`${inserir}
+        WHERE j.status='AGENDADO' AND ${pendente}
+          AND ${inicioPartida}>now()+interval '10 minutes'
+          AND ${inicioPartida}<=now()+make_interval(hours=>$3::int)
+          AND NOT EXISTS (SELECT 1 FROM syngest_push.avisos_jogos x
+            WHERE x.aparelho_id=d.id AND x.jogo_id=j.id AND
+              (x.tipo='lembrete' OR (x.tipo IN ('novo','alteracao') AND
+                (x.criado_em>=${inicioPartida}-make_interval(hours=>$3::int)-interval '1 hour'
+                 OR (x.lido_em IS NULL AND x.sinal_em IS NULL)))))
+        ON CONFLICT(aparelho_id,jogo_id,tipo) DO NOTHING`,[ambiente,"lembrete",antecedencia])
+    }
+
+    // Reúne os eventos do aparelho em um sinal. Réplicas não reservam o mesmo lote.
+    async function retirar(){
+      const {rows}=await pool.query(`WITH alvo AS (
+        SELECT d.id,d.endpoint FROM syngest_push.avisos_jogos n ${destinoAtual}
+        WHERE d.ambiente=$1 AND n.sinal_em IS NULL AND n.tentar_apos<=now()
+          AND n.tentativas<6 AND ${valido}
+        ORDER BY n.tentar_apos,n.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+      ), lote AS (
+        UPDATE syngest_push.avisos_jogos n SET tentativas=n.tentativas+1,
+          tentar_apos=now()+make_interval(secs=>LEAST(900,60*(1<<n.tentativas)))
+        FROM alvo WHERE n.aparelho_id=alvo.id AND n.sinal_em IS NULL AND n.lido_em IS NULL
+          AND n.tentar_apos<=now() AND n.tentativas<6 AND n.expira_em>now()
+        RETURNING n.id,n.expira_em,alvo.endpoint,alvo.id AS aparelho
+      ) SELECT aparelho,endpoint,array_agg(id) AS ids,
+        GREATEST(1,LEAST(3600,floor(extract(epoch FROM max(expira_em)-now()))))::int AS ttl
+        FROM lote GROUP BY aparelho,endpoint`,[ambiente])
+      return rows[0]
+    }
+    async function sinalizar(lote){
+      const url=destino(lote.endpoint)
+      if(!url) return
+      const resposta=await sinal(url,lote.ttl,"syngest-jogos")
+      if(resposta.ok){
+        await pool.query("UPDATE syngest_push.avisos_jogos SET sinal_em=now() WHERE id=ANY($1::bigint[])",[lote.ids])
+      } else if([404,410].includes(resposta.status)){
+        await pool.query("DELETE FROM syngest_push.aparelhos WHERE id=$1 AND ambiente=$2",[lote.aparelho,ambiente])
+      } else console.warn("Provedor recusou o aviso do jogo",resposta.status)
+    }
+
+    let rodando=false,proximaLimpeza=0
+    async function processar(){
+      if(rodando || !habilitado()) return
+      rodando=true
+      try {
+        if(!await temFila(pool)) return
+        if(Date.now()>=proximaLimpeza){
+          await pool.query("DELETE FROM syngest_push.avisos_jogos WHERE expira_em<now()-interval '7 days'")
+          proximaLimpeza=Date.now()+3600000
+        }
+        await lembrar()
+        for(let i=0;i<100;i++){
+          const lote=await retirar()
+          if(!lote) break
+          try { await sinalizar(lote) }
+          catch(e){ console.warn("Nova tentativa de aviso de partida agendada",e.code || e.name) }
+        }
+      } catch(e){ console.error("Falha na fila de avisos de jogos",e.code) }
+      finally { rodando=false }
+    }
+
+    app.post("/notificacoes/pendentes",async(req,res)=>{
+      res.set("Cache-Control","private, no-store")
+      const url=destino(req.body?.endpoint), assinatura=req.body?.assinatura
+      if(!url || typeof assinatura!=="string" || !/^[\w-]{43}$/.test(assinatura)) return res.status(403).end()
+      try {
+        if(!await temFila(pool)) return res.status(404).end()
+        const {rows:[d]}=await pool.query(`SELECT id,usuario_id,jogos_ativos FROM syngest_push.aparelhos
+          WHERE ambiente=$1 AND endpoint=$2`,[ambiente,url.href])
+        if(!d || !crypto.timingSafeEqual(Buffer.from(assinatura),Buffer.from(assinaturaTurmas(d.usuario_id))))
+          return res.status(403).end()
+        const hoje=horario(new Date())
+        let turmas=[],partidas=[]
+        if(hoje.aberto){
+          const r=await pool.query(`UPDATE syngest_push.aparelhos d SET aniversario_lido=$2::date
+            WHERE d.id=$1 AND d.aniversario_lido IS DISTINCT FROM $2::date
+              AND (d.ultimo_envio=$2::date OR d.tentar_apos>now()) AND EXISTS (${turmasDoDia})
+            RETURNING ARRAY(${turmasDoDia} ORDER BY t.nome,t.id) AS nomes`,[d.id,hoje.dia])
+          turmas=r.rows[0]?.nomes || []
+        }
+        if(d.jogos_ativos && habilitado()){
+          const r=await pool.query(`WITH atuais AS (
+            SELECT n.id,n.tipo,j.id AS jogo,j.turma_id,t.nome AS turma,
+              to_char(j.data,'DD/MM') AS dia,to_char(j.hora,'HH24:MI') AS hora,j.local,
+              CASE WHEN n.tipo='cancelamento' THEN j.motivo_cancelamento END AS motivo
+            FROM syngest_push.avisos_jogos n ${destinoAtual}
+            JOIN turmas t ON t.id=j.turma_id
+            WHERE n.aparelho_id=$1 AND n.tentativas>0 AND ${valido}
+          ) UPDATE syngest_push.avisos_jogos n SET lido_em=now() FROM atuais x
+            WHERE n.id=x.id AND n.lido_em IS NULL RETURNING x.*`,[d.id])
+          partidas=r.rows
+        }
+        res.json({turmas,partidas})
+      } catch(e){ console.error("Falha ao consultar avisos",e.code);res.status(503).end() }
+    })
+    return {registrar,processar}
+  })()
+
   function iniciar() {
     executar()
     setInterval(executar,15*60*1000).unref()
+    jogos.processar()
+    setInterval(jogos.processar,30000).unref()
   }
-  return {iniciar,horario}
+  return {iniciar,horario,jogos}
 })()
 
 // Permite uma verificação de disponibilidade sem expor atletas ou forçar envios.

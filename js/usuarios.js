@@ -259,7 +259,7 @@ const acessos = (() => {
       el("erroAcesso").textContent=erro?.erro || erro?.message || "Não foi possível salvar o acesso."
     }
   }
-  return {limpar,sincronizar,administrador,jogador,equipe,mensalista,turmaId,turmaNome:()=>atual?.turma_nome,trocarVisao,botaoVisao,podeVer,nomePerfil,abrir,listar}
+  return {limpar,sincronizar,administrador,jogador,equipe,mensalista,turmaId,atletaVinculado:()=>!!atual?.jogador_id,turmaNome:()=>atual?.turma_nome,trocarVisao,botaoVisao,podeVer,nomePerfil,abrir,listar}
 })()
 
 // Painel do atleta vinculado à turma atual. O servidor valida o acesso.
@@ -290,7 +290,8 @@ const meuPainel = (() => {
         if (!assinatura) return await caches.delete("syngest-aniversario-v1")
         const cache = await caches.open("syngest-aniversario-v1")
         await cache.put("/aniversario/assinatura",new Response(assinatura))
-      } catch { /* Sem armazenamento, o aviso continua disponível sem remetente. */ }
+      return true
+    } catch { return false }
     }
 
     async function cancelar(inscricao,token) {
@@ -317,55 +318,68 @@ const meuPainel = (() => {
       } catch { /* A saída continua mesmo se o navegador estiver indisponível. */ }
     }
 
-    // O painel sempre dá os parabéns. O push só usa permissões já concedidas.
-    async function carregar() {
-      if (!ativo() || el("dadosAtleta").hidden || ocupado || typeof navigator==="undefined"
-        || !window.isSecureContext || !navigator.serviceWorker || !window.PushManager
-        || window.Notification?.permission!=="granted") return
-      const conta = usuario()
-      const turma = acessos.turmaId()
-      const token = localStorage.getItem("token")
-      if (!conta || !turma || !token) return
-      const valida = () => conta===usuario() && token===localStorage.getItem("token")
-        && turma===acessos.turmaId() && window.Notification?.permission==="granted"
-      const url = API+"/meu-painel/"+turma+"/aniversario"
-      const headers = {Authorization:"Bearer "+token}
+    // Não envie jogos a versões antigas que tratavam todo push como aniversário.
+    async function compativel(reg){
+      if(!reg.active || typeof MessageChannel==="undefined") return false
+      return new Promise(resolve=>{
+        const canal=new MessageChannel()
+        const fim=ok=>{clearTimeout(timer);canal.port1.close();resolve(ok)}
+        const timer=setTimeout(()=>fim(false),1800)
+        canal.port1.onmessage=e=>fim(e.data==="syngest-avisos-v2")
+        try {reg.active.postMessage("syngest-avisos-v2",[canal.port2])}
+        catch {fim(false)}
+      })
+    }
+
+    // Sem caixa de permissão. Reutiliza apenas aparelhos já autorizados pelo jogador.
+    async function carregar(){
+      if(ocupado || typeof navigator==="undefined" || !window.isSecureContext ||
+        !navigator.serviceWorker || !window.PushManager || window.Notification?.permission!=="granted") return
+      const conta=usuario(), turma=acessos.turmaId(), token=localStorage.getItem("token")
+      if(!conta || !token || !turma || !acessos.atletaVinculado()) return
+      const valida=()=>conta===usuario() && token===localStorage.getItem("token") &&
+        turma===acessos.turmaId() && window.Notification?.permission==="granted"
+      const url=API+"/meu-painel/"+turma+"/aniversario"
+      const headers={Authorization:"Bearer "+token}
       let nova
-      ocupado = true
+      ocupado=true
       try {
-        const reg = await navigator.serviceWorker.getRegistration() || await navigator.serviceWorker.register("/service-worker.js")
-        if (!reg.active) await Promise.race([navigator.serviceWorker.ready,
+        const reg=await navigator.serviceWorker.getRegistration() || await navigator.serviceWorker.register("/service-worker.js")
+        if(!reg.active) await Promise.race([navigator.serviceWorker.ready,
           new Promise((_,falha)=>setTimeout(()=>falha(Error()),12000))])
-        if (!valida() || !reg.pushManager) return
-        const existente = await reg.pushManager.getSubscription()
-        if (!valida() || (existente && localStorage.getItem(vinculo)!==conta)) return
-        const res = await fetch(url,{headers,cache:"no-store"})
-        if (!res.ok || !valida()) return
-        const config = await res.json()
-        if (!valida()) return
-        if (existente) return await guardarAssinatura(config.assinatura)
-        if (!config.tem_data || !reg.pushManager.permissionState) return
-        const opcoes = {userVisibleOnly:true,applicationServerKey:chaveAplicacao(config.publica)}
-        const permissao = await reg.pushManager.permissionState(opcoes)
-        if (permissao!=="granted" || !valida()) return
-        nova = await reg.pushManager.subscribe(opcoes)
-        if (!valida()) return
-        await guardarAssinatura(config.assinatura)
-        if (!valida()) return
-        const salvo = await fetch(url,{
+        if(!valida() || !reg.pushManager) return
+        const existente=await reg.pushManager.getSubscription()
+        if(!valida() || (existente && localStorage.getItem(vinculo)!==conta)) return
+        const res=await fetch(url,{headers,cache:"no-store"})
+        if(!res.ok || !valida()) return
+        const config=await res.json()
+        const jogos=await compativel(reg)
+        if(!valida() || (!config.tem_data && !jogos)) return
+        if(!existente){
+          if(!reg.pushManager.permissionState) return
+          const opcoes={userVisibleOnly:true,applicationServerKey:chaveAplicacao(config.publica)}
+          const permissao=await reg.pushManager.permissionState(opcoes)
+          if(permissao!=="granted" || !valida()) return
+          nova=await reg.pushManager.subscribe(opcoes)
+        }
+        if(!valida()) return
+        if(!await guardarAssinatura(config.assinatura) || !valida()) return
+        if(existente && !jogos) return
+        const salvo=await fetch(url,{
           method:"PUT",headers:{...headers,"Content-Type":"application/json"},
-          body:JSON.stringify({endpoint:nova.endpoint,publica:config.publica})
+          body:JSON.stringify({endpoint:(existente || nova).endpoint,publica:config.publica,jogos})
         })
-        if (!salvo.ok || !valida()) return
+        if(!salvo.ok || !valida()) return
         localStorage.setItem(vinculo,conta)
-        nova = null
+        nova=null
       } catch {
         // Falhas de rede ou de suporte ao push não interrompem o painel.
       } finally {
-        if (nova) await cancelar(nova,token).catch(()=>{})
-        ocupado = false
+        if(nova) await cancelar(nova,token).catch(()=>{})
+        ocupado=false
       }
     }
+
     return {carregar,desconectar}
   })()
 

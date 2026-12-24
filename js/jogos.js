@@ -461,7 +461,7 @@ const locaisJogo=(()=>{
     if(jogo.local_endereco) linha.append(no("span",jogo.local_endereco))
     if(link) linha.append(link)
     if(alterar && pode() && jogo.status==="AGENDADO"){
-      const editar=no("button","Alterar local","local-botao")
+      const editar=no("button","Alterar horário ou local","local-botao")
       editar.type="button"
       editar.onclick=e=>{e.stopPropagation();abrirTroca(jogo)}
       linha.append(editar)
@@ -608,6 +608,7 @@ const locaisJogo=(()=>{
         desenhar()
         if(origem!=="Jogo") atualizar("Jogo")
         if(origem) selecionar(origem,{local_id:salvo.id})
+        if(origem==="Troca" && troca) troca.tocouLocal=true
         if(origem && l && acessos.mensalista()){
           await agendaJogos.carregar(salvo.id)
           if(estado!==edicao || estado.t!==turma()) return
@@ -631,7 +632,12 @@ const locaisJogo=(()=>{
     const erro=el("erroTrocaLocal"),btn=form.querySelector('[type="submit"]')
     btn.disabled=false
     erro.textContent=""
-    el("anteriorTrocaLocal").textContent=formatarDataBR(jogo.data)+" · "+jogo.local
+    const hora=el("horaTrocaLocal"),anterior=String(jogo.hora||"").slice(0,5)
+    el("anteriorTrocaLocal").textContent=formatarDataBR(jogo.data)+(anterior?" às "+anterior:"")+" · "+jogo.local
+    hora.value=anterior
+    hora.required=!!anterior
+    const alterarLocal=()=>{estado.tocouLocal=true}
+    form.oninput=e=>{if(e.target!==hora) alterarLocal()}
     selecionar("Troca",jogo)
     function fechar(){modal.close();troca=null}
     modal.oncancel=e=>{e.preventDefault();if(!estado.salvando) fechar()}
@@ -640,13 +646,19 @@ const locaisJogo=(()=>{
       e.preventDefault()
       if(troca!==estado || estado.t!==turma() || estado.salvando || !pode()) return
       const d=ler("Troca")
-      if(!d.local){erro.textContent="Escolha ou informe o local.";return}
+      const alterouHora=hora.value && hora.value!==anterior
+      if(alterouHora){
+        d.hora=hora.value
+        if(!estado.tocouLocal && d.local_id===(jogo.local_id??null) && (d.local_id || d.local===jogo.local))
+          d.manter_local=true
+      }
+      if(!d.local && !d.manter_local){erro.textContent="Escolha ou informe o local.";return}
       btn.disabled=estado.salvando=true
       try{
         await apiPut("/jogos/"+estado.t+"/"+jogo.id+"/local",d)
         if(troca!==estado || estado.t!==turma()) return
         fechar()
-        mostrarToast("Local da partida atualizado.")
+        mostrarToast("Partida atualizada.")
         await carregarJogosAgendados()
       } catch(err){
         if(troca===estado){

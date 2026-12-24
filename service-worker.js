@@ -1,47 +1,86 @@
 self.addEventListener("install",evento=>evento.waitUntil(self.skipWaiting()))
 self.addEventListener("activate",evento=>evento.waitUntil(self.clients.claim()))
 
-async function mensagemAniversario(){
-  const votos = "muita saúde, bons jogos e um ano cheio de conquistas!"
-  const padrao = "Desejamos a você "+votos
-  try {
-    const cache = await caches.open("syngest-aniversario-v1")
-    const chave = await cache.match("/aniversario/assinatura")
-    const inscricao = await self.registration.pushManager.getSubscription()
-    if (!chave || !inscricao) return padrao
-    const api = ["localhost","127.0.0.1"].includes(self.location.hostname)
-      ? "http://localhost:3000" : "https://sistema-futebol-1.onrender.com"
-    const resposta = await fetch(api+"/notificacoes/aniversario/turmas",{
-      method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
-      headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(4000),
-      body:JSON.stringify({endpoint:inscricao.endpoint,assinatura:await chave.text()})
-    })
-    if (!resposta.ok) return padrao
-    const {turmas} = await resposta.json()
-    const nomes = [...new Set(turmas.filter(n=>typeof n==="string")
-      .map(n=>n.replace(/\s+/g," ").trim()).filter(Boolean))]
-    if (!nomes.length) return padrao
-    const remetente = new Intl.ListFormat("pt-BR").format(nomes)
-    return remetente+(nomes.length===1 ? " te deseja " : " te desejam ")+votos
-  } catch { return padrao }
-}
-
-self.addEventListener("push",evento=>{
-  evento.waitUntil((async()=>{
-    const dia = new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"})
-    const body = await mensagemAniversario()
-    await self.registration.showNotification("Feliz aniversário! 🎉",{
-      body,icon:"/icon-192.png",lang:"pt-BR",tag:"syngest-aniversario-"+dia,renotify:false
-    })
-  })())
+// Apenas este worker entende o sinal compartilhado com as partidas.
+self.addEventListener("message",evento=>{
+  if(evento.data==="syngest-avisos-v2") evento.ports[0]?.postMessage("syngest-avisos-v2")
 })
 
+async function buscarAvisos(){
+  const cache=await caches.open("syngest-aniversario-v1")
+  const chave=await cache.match("/aniversario/assinatura")
+  const inscricao=await self.registration.pushManager.getSubscription()
+  if(!chave || !inscricao) return null
+  const api=["localhost","127.0.0.1"].includes(self.location.hostname)
+    ? "http://localhost:3000" : "https://sistema-futebol-1.onrender.com"
+  const corpo=JSON.stringify({endpoint:inscricao.endpoint,assinatura:await chave.text()})
+  const consultar=rota=>fetch(api+rota,{
+    method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
+    headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(8000),body:corpo
+  })
+  let r=await consultar("/notificacoes/pendentes")
+  if(r.status===404) r=await consultar("/notificacoes/aniversario/turmas")
+  if(r.status===403) return null
+  if(!r.ok) throw Error("Consulta temporariamente indisponível")
+  return r.json()
+}
+
+async function mostrarAvisos(){
+  const mostrar=(titulo,opcoes)=>self.registration.showNotification(titulo,{
+    icon:"/icon-192.png",lang:"pt-BR",...opcoes
+  })
+  let dados
+  try { dados=await buscarAvisos() }
+  catch {
+    return mostrar("Aviso do SYNGEST",{body:"Abra o aplicativo para conferir as novidades.",tag:"syngest-consulta"})
+  }
+  if(!dados) return
+  const nomes=[...new Set((dados.turmas||[]).map(t=>t.replace(/\s+/g," ").trim()).filter(Boolean))]
+  if(nomes.length){
+    const remetente=new Intl.ListFormat("pt-BR",{type:"conjunction"}).format(nomes)
+    const dia=new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"})
+    await mostrar("Feliz aniversário! 🎉",{
+      body:remetente+(nomes.length===1?" te deseja ":" te desejam ")+"muita saúde, bons jogos e um ano cheio de conquistas!",
+      tag:"syngest-aniversario-"+dia
+    })
+  }
+  const titulos={novo:"Novo jogo",lembrete:"Confirme sua presença",alteracao:"Jogo atualizado",
+    cancelamento:"Jogo cancelado",vaga:"Sua vaga está confirmada!"}
+  const prioridade={lembrete:1,novo:2,alteracao:3,vaga:4,cancelamento:5}
+  const porJogo=new Map()
+  for(const j of dados.partidas||[]){
+    if(!Object.hasOwn(titulos,j.tipo)) continue
+    const antes=porJogo.get(j.jogo)
+    if(!antes || prioridade[j.tipo]>prioridade[antes.tipo]) porJogo.set(j.jogo,j)
+  }
+  for(const j of porJogo.values()){
+    const quando=j.dia+" às "+j.hora
+    const local=j.local?" · "+j.local:""
+    const cancelado=j.tipo==="cancelamento"
+    const body=cancelado ? quando+". Motivo: "+j.motivo :
+      (j.tipo==="vaga"?"Você saiu da fila de espera. ":"")+quando+local+
+      (j.tipo==="novo"?" — Responda no app.":j.tipo==="lembrete"?" — Vai jogar?":"")
+    await mostrar(j.turma+" · "+titulos[j.tipo],{
+      body,tag:"syngest-jogo-"+j.jogo,renotify:true,
+      data:{turma:j.turma_id,jogo:j.jogo,cancelado}
+    })
+  }
+}
+
+self.addEventListener("push",evento=>evento.waitUntil(mostrarAvisos()))
 self.addEventListener("notificationclick",evento=>{
   evento.notification.close()
   evento.waitUntil((async()=>{
-    const janelas = await self.clients.matchAll({type:"window",includeUncontrolled:true})
-    const app = janelas.find(j=>["/","/index.html"].includes(new URL(j.url).pathname))
-    if (app) return app.focus()
-    return self.clients.openWindow(self.registration.scope)
+    const dados=evento.notification.data
+    const alvo=Number.isInteger(dados?.turma) && Number.isInteger(dados?.jogo)
+      ? "#partida/"+dados.turma+"/"+dados.jogo+(dados.cancelado?"/historico":"") : ""
+    const janelas=await self.clients.matchAll({type:"window",includeUncontrolled:true})
+    const app=janelas.find(j=>["/","/index.html"].includes(new URL(j.url).pathname))
+    if(app){
+      await app.focus()
+      if(alvo) app.postMessage({partida:alvo})
+      return
+    }
+    return self.clients.openWindow(self.registration.scope+alvo)
   })())
 })
