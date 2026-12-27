@@ -326,7 +326,181 @@ function invalidarAdimplencia() {
   painel.style.display = "none"
 }
 
+// Revisão de comprovantes pelo administrador da turma selecionada.
+const confirmacoesMensais=(()=>{
+  const el=id=>document.getElementById(id)
+  const painel=el("centralRecibos"),fila=el("filaRecibos"),lista=el("listaRecibos")
+  const janela=el("analisarRecibo"),foto=el("fotoAnalise"),estado=el("estadoRecibos")
+  const erro=el("erroAnalise"),data=el("dataRecebida"),check=el("creditoConferido"),motivo=el("motivoRecibo")
+  const aprovar=el("aprovarRecibo"),recusar=el("recusarRecibo")
+  const mes=c=>cobrancas.meses[Number(c.referencia.slice(5))-1]+" de "+c.referencia.slice(0,4)
+  const quando=new Intl.DateTimeFormat("pt-BR",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit",timeZone:"America/Sao_Paulo"})
+  let sessao=null,aberto=null,url=null,versao=0
+  const valida=s=>!!s && s===sessao && s.id===acessos.turmaId() && acessos.administrador() &&
+    acessos.podeVer("financeiro") && acessos.mensalista() && s.token===localStorage.getItem("token") &&
+    el("financeiro").classList.contains("ativa")
+  function fechar(){
+    aberto=null
+    if(janela.open) janela.close()
+    foto.removeAttribute("src")
+    if(url) URL.revokeObjectURL(url)
+    url=null
+    el("dadosAnalise").textContent=erro.textContent=motivo.value=data.value=""
+    check.checked=false
+    el("opcoesAnalise").hidden=true
+  }
+  function alternar(revisar){
+    el("abaRecibos").setAttribute("aria-pressed",String(revisar))
+    el("abaLancamentos").setAttribute("aria-pressed",String(!revisar))
+    fila.hidden=!revisar
+    el("lancamentosMensais").hidden=revisar
+  }
+  function limpar(){
+    sessao=null
+    versao++
+    fechar()
+    lista.replaceChildren()
+    el("totalRecibos").textContent=estado.textContent=""
+    painel.hidden=true
+    alternar(false)
+  }
+  function elemento(tipo,texto){
+    const item=document.createElement(tipo)
+    item.textContent=texto
+    return item
+  }
+  function linha(s,c){
+    const item=document.createElement("article"),pessoa=document.createElement("div")
+    pessoa.append(elemento("strong",c.nome),elemento("small",mes(c)+" · Enviado em "+quando.format(new Date(c.enviado_em))))
+    const botao=elemento("button","Conferir")
+    botao.type="button"
+    botao.setAttribute("aria-label","Conferir pagamento de "+c.nome+" de "+mes(c))
+    botao.onclick=()=>analisar(s,c)
+    item.append(pessoa,elemento("b",formatarMoeda(Number(c.valor))),botao)
+    return item
+  }
+  async function carregar(){
+    const s=sessao,v=++versao
+    if(!valida(s)) return
+    estado.textContent="Buscando comprovantes…"
+    lista.replaceChildren()
+    el("totalRecibos").textContent=""
+    try{
+      const itens=await apiGet(s.rota)
+      if(!valida(s)||v!==versao) return
+      lista.replaceChildren(...itens.map(c=>linha(s,c)))
+      el("totalRecibos").textContent=String(itens.length)
+      estado.textContent=itens.length?"":"Nenhum comprovante aguardando confirmação."
+    }catch{
+      if(valida(s)&&v===versao) estado.textContent="Não foi possível consultar os comprovantes. Clique em Atualizar."
+    }
+  }
+  function iniciar(revisar=false){
+    limpar()
+    if(!acessos.mensalista() || !acessos.administrador() || !acessos.podeVer("financeiro")) return
+    const id=acessos.turmaId()
+    sessao={id,token:localStorage.getItem("token"),rota:"/turmas/"+id+"/confirmacoes"}
+    painel.hidden=false
+    alternar(revisar)
+    return carregar()
+  }
+  function emAnalise(a){return !!a && a===aberto && valida(a.s) && janela.open}
+  function botoes(){
+    const ocupado=!!aberto?.gravando
+    for(const campo of [recusar,check,data,motivo,el("irRecusa"),el("voltarAnalise"),el("sairAnalise")]) campo.disabled=ocupado
+    aprovar.disabled=ocupado || !check.checked || !data.value || !data.validity.valid
+  }
+  function modo(recusa){
+    el("painelRecusar").hidden=!recusa
+    el("painelAprovar").hidden=recusa
+    erro.textContent=""
+    check.checked=false
+    botoes()
+    if(recusa) motivo.focus()
+  }
+  function zoom(ampliar){
+    foto.classList.toggle("ampliada",ampliar)
+    el("zoomRecibo").setAttribute("aria-pressed",String(ampliar))
+    el("zoomRecibo").textContent=ampliar?"Ajustar à tela":"Ampliar imagem"
+  }
+  async function analisar(s,c){
+    if(!valida(s)||janela.open) return
+    fechar()
+    const a=aberto={s,c,rota:s.rota+"/"+c.id}
+    el("dadosAnalise").textContent=c.nome+" · "+mes(c)+" · "+formatarMoeda(Number(c.valor))
+    el("andamentoAnalise").textContent="Carregando comprovante…"
+    data.max=c.hoje
+    data.value=c.dia
+    zoom(false)
+    modo(false)
+    janela.showModal()
+    janela.scrollTop=0
+    try{
+      const r=await fetch(API+a.rota+"/imagem",{headers:{Authorization:"Bearer "+s.token},cache:"no-store",signal:AbortSignal.timeout(20000)})
+      if(!r.ok || !r.headers.get("content-type")?.startsWith("image/webp")) throw Error()
+      const imagem=await r.blob()
+      if(!emAnalise(a)) return
+      foto.src=url=URL.createObjectURL(imagem)
+      await foto.decode()
+      if(!emAnalise(a)) return
+      a.pronto=true
+      el("andamentoAnalise").textContent=""
+      el("opcoesAnalise").hidden=false
+      foto.parentElement.scrollTop=foto.parentElement.scrollLeft=0
+    }catch{
+      if(!emAnalise(a)) return
+      el("andamentoAnalise").textContent="Comprovante indisponível ou já analisado. Feche e atualize a lista."
+    }
+  }
+  async function decidir(aprova){
+    const a=aberto
+    if(!emAnalise(a) || !a.pronto || a.gravando) return
+    if(aprova && (aprovar.disabled || !check.checked || !data.reportValidity())) return
+    if(!aprova && !motivo.value.trim()){erro.textContent="Informe o motivo da recusa.";motivo.focus();return}
+    a.gravando=true
+    botoes()
+    erro.textContent=""
+    try{
+      const body=aprova ? {acao:"aprovar",conferido:true,data:data.value} : {acao:"recusar",motivo:motivo.value.trim()}
+      await apiPost(a.rota+"/decisao",body)
+    }catch(e){
+      if(!emAnalise(a)) return
+      erro.textContent=e?.erro || "Confira a lista antes de tentar novamente."
+      a.gravando=false
+      botoes()
+      return
+    }
+    if(!emAnalise(a)) return
+    fechar()
+    mostrarToast(aprova?"Pagamento aprovado e registrado.":"Comprovante recusado. O motivo está disponível para o jogador.")
+    clubes.atualizarCentral()
+    await carregar()
+    if(aprova && valida(a.s)){
+      try{
+        await carregarPagamentos()
+      }catch{
+        if(valida(a.s)) mostrarToast("Pagamento salvo. Atualize o Financeiro para consultar os totais.")
+      }
+    }
+  }
+  el("abaRecibos").onclick=()=>{alternar(true);carregar()}
+  el("abaLancamentos").onclick=()=>alternar(false)
+  el("relerRecibos").onclick=carregar
+  el("sairAnalise").onclick=fechar
+  el("zoomRecibo").onclick=()=>zoom(!foto.classList.contains("ampliada"))
+  el("irRecusa").onclick=()=>modo(true)
+  el("voltarAnalise").onclick=()=>modo(false)
+  check.onchange=data.oninput=botoes
+  aprovar.onclick=()=>decidir(true)
+  recusar.onclick=()=>decidir(false)
+  janela.oncancel=e=>{if(aberto?.gravando)e.preventDefault()}
+  janela.onclose=()=>{if(!janela.open) fechar()}
+  window.addEventListener("storage",()=>{if(sessao && !valida(sessao)) limpar()})
+  return {iniciar,limpar}
+})()
+
 function configurarFinanceiro(modo,turma){
+  confirmacoesMensais.limpar()
   const equipe = modo === "equipe_amadora"
   const campo = id => document.getElementById(id)
 

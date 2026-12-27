@@ -913,26 +913,49 @@ app.put("/turmas/:turmaId/bloqueio-mensalidade", ...acessoAdminTurma, async(req,
   })
 })
 
+// Consulta a mesma competência e o mesmo vínculo para o aviso e a geração do Pix.
+async function mensalidadeDoAtleta(req,comPix=false,db=pool){
+  const atleta=req.usuarioTurma.jogador_id
+  if(!atleta) return null
+  const {rows:[dados]} = await db.query(`
+    SELECT px.versao AS pix_versao,
+           COALESCE((SELECT jsonb_object_agg(to_char(atual.referencia,'YYYY-MM'),jsonb_build_object(
+              'situacao',atual.situacao,'motivo',CASE WHEN atual.enviado_por=$3 THEN atual.motivo END))
+             FROM (SELECT DISTINCT ON (c.referencia) c.referencia,c.situacao,c.motivo,c.enviado_por
+               FROM syngest_financeiro.confirmacoes c WHERE c.jogador_id=j.id AND c.turma_id=t.id
+               ORDER BY c.referencia,c.id DESC) atual WHERE atual.situacao<>'aprovado'),'{}'::jsonb) AS comprovantes,
+           ${comPix ? "t.nome AS turma, px.tipo, px.chave, px.beneficiario, px.cidade, px.instituicao," : ""}
+           j.mensalista_isento, j.cobranca_desde::text,
+           j.data_cadastro::date::text AS data_cadastro,
+           ${pendenciaInscricaoSQL("j")} AS bloqueio_mensalidade,
+           t.dia_vencimento, ${calendarioTurmaSQL} AS meses_sem_cobranca,
+           (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje,
+           t.valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
+           COALESCE((SELECT json_agg(jsonb_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
+                     || CASE WHEN p.ano_referencia<>EXTRACT(YEAR FROM p.data)
+                          THEN jsonb_build_object('ano',p.ano_referencia) ELSE '{}'::jsonb END
+                     ORDER BY p.data DESC,p.id DESC) FROM pagamentos p
+                     WHERE p.turma_id=j.turma_id AND p.jogador_id=j.id),'[]'::json) AS pagamentos
+    FROM jogadores j JOIN turmas t ON t.id=j.turma_id
+    JOIN usuarios_turmas ut ON ut.turma_id=t.id AND ut.jogador_id=j.id AND ut.usuario_id=$3
+    LEFT JOIN pix_turmas px ON px.turma_id=t.id AND px.ativo
+    WHERE j.turma_id=$1 AND j.id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'`,
+    [req.params.turmaId,atleta,req.usuario.id])
+  if(!dados) return null
+  const ref=dados.referencia, ano=Number(ref.slice(0,4)), mes=mesesCobranca[Number(ref.slice(5))-1]
+  const pago=dados.pagamentos.some(p=>p.mes===mes && Number(p.ano || p.data?.slice(0,4))===ano)
+  const valor=Number(dados.valor_mensalidade)
+  if(!dados.data_cadastro || dados.data_cadastro.slice(0,7)>ref || dados.mensalista_isento ||
+     dados.cobranca_desde?.slice(0,7)>ref || dados.meses_sem_cobranca.some(f=>f.referencia===ref) ||
+     pago || dados.comprovantes[ref]?.situacao==="pendente" || !(valor>0 && valor<=9999999.99)) dados.pix_versao=null
+  return dados
+}
+
 app.get("/meu-painel/:turmaId/mensalidades", verificarToken, verificarAcessoTurma, async(req,res)=>{
   const atleta = req.usuarioTurma.jogador_id
   if (!atleta) return res.status(403).json({erro:"Vincule um atleta para consultar as mensalidades."})
   try {
-    // O vínculo autenticado é a única origem do atleta consultado.
-    const {rows:[dados]} = await pool.query(`
-      SELECT j.mensalista_isento, j.cobranca_desde::text,
-             j.data_cadastro::date::text AS data_cadastro,
-             ${pendenciaInscricaoSQL("j")} AS bloqueio_mensalidade,
-             t.dia_vencimento, ${calendarioTurmaSQL} AS meses_sem_cobranca,
-             (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje,
-             t.valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
-             COALESCE((SELECT json_agg(jsonb_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
-                       || CASE WHEN p.ano_referencia<>EXTRACT(YEAR FROM p.data)
-                            THEN jsonb_build_object('ano',p.ano_referencia) ELSE '{}'::jsonb END
-                       ORDER BY p.data DESC,p.id DESC) FROM pagamentos p
-                       WHERE p.turma_id=j.turma_id AND p.jogador_id=j.id),'[]'::json) AS pagamentos
-      FROM jogadores j JOIN turmas t ON t.id=j.turma_id
-      WHERE j.turma_id=$1 AND j.id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'`,
-      [req.params.turmaId,atleta])
+    const dados=await mensalidadeDoAtleta(req)
     if (!dados) return res.status(403).json({erro:"Consulta disponível apenas para atletas ativos de turmas de mensalistas."})
     res.json(dados)
   } catch (err) {
@@ -1235,10 +1258,36 @@ function instalarPixTurma(){
     const pix=validar(d)
     const valor=Number(conta.valor_mensalidade)
     exigir(valor>0 && valor<=9999999.99,"Defina um valor válido na aba Mensalidades antes de gerar a prévia.")
+    const {nome,cidade,matriz}=gerarCodigo(pix,valor)
+    return {nome,cidade,valor,matriz,chave:pix.chave}
+  }))
+
+  function gerarCodigo(pix,valor){
     const nome=resumir(pix.beneficiario,25),cidade=resumir(pix.cidade,15)
     const codigo=brCode(pix.chave,nome,cidade,valor.toFixed(2))
-    return {nome,cidade,valor,matriz:matrizPix(codigo),chave:pix.chave}
-  }))
+    return {nome,cidade,codigo,matriz:matrizPix(codigo)}
+  }
+
+  // Somente leitura. O recebimento continua a ser lançado pelo administrador no Financeiro.
+  app.post("/meu-painel/:turmaId/mensalidades/pix",verificarToken,verificarAcessoTurma,async(req,res)=>{
+    try {
+      const d=await mensalidadeDoAtleta(req,true)
+      exigir(d,"Pix disponível somente para atletas ativos de turmas de mensalistas.",403)
+      exigir(d.pix_versao,"Pix indisponível para a mensalidade atual. Confira o painel.",409)
+      const valor=Number(d.valor_mensalidade)
+      // Os dados recebidos só servem para detectar uma tela desatualizada.
+      exigir(req.body?.referencia===d.referencia && req.body?.versao===d.pix_versao && req.body?.valor===valor,
+        "A cobrança mudou. Confira a mensalidade atual antes de gerar outro código.",409)
+      const pix=validar({...d,ativo:true})
+      const {codigo,matriz}=gerarCodigo(pix,valor)
+      res.json({referencia:d.referencia,versao:d.pix_versao,valor,turma:d.turma,
+        beneficiario:pix.beneficiario,instituicao:pix.instituicao,codigo,matriz})
+    } catch(e){
+      if(e.statusPix===403 || e.statusPix===409) return res.status(e.statusPix).json({erro:e.message})
+      console.error("Falha ao preparar Pix da mensalidade",e.code)
+      res.status(500).json({erro:"Não foi possível gerar o Pix. Consulte o administrador da turma."})
+    }
+  })
 }
 instalarPixTurma()
 
@@ -1257,58 +1306,190 @@ app.get(
   }
 })
 
-app.post("/pagamentos", verificarToken, async (req, res) => {
-  const {jogador_id,mes,turma_id,valor} = req.body || {}
-  const numero = mesesCobranca.indexOf(mes)+1
-  let db
-  try {
-    if (!await administraTurma(req.usuario.id,turma_id)) return res.status(403).json({erro:"Sem permissão"})
-    if (!Number.isSafeInteger(jogador_id) || jogador_id<=0 || !numero)
-      return res.status(400).json({erro:"Informe o jogador e o mês do pagamento."})
+// Comprovantes privados. A imagem só existe durante a análise, sem URL pública.
+function validarConfirmacao(ok,mensagem,status=409){
+  if(!ok) throw Object.assign(new Error(mensagem),{statusConfirmacao:status})
+}
+function falhaConfirmacao(res,e){
+  if(e.statusConfirmacao) return res.status(e.statusConfirmacao).json({erro:e.message})
+  if(e.code==="23505") return res.status(409).json({erro:"Já existe uma solicitação ou baixa para este mês. Atualize o painel."})
+  console.error("Falha na conferência de mensalidades",e.code)
+  res.status(500).json({erro:"Não foi possível concluir a operação. Atualize a tela e confira a situação antes de repetir."})
+}
 
-    db = await pool.connect()
+async function transacaoMensalidade(operacao){
+  const db=await pool.connect()
+  try {
     await db.query("BEGIN")
-    // Serializa pagamentos concorrentes e alterações de isenção para o mesmo atleta.
-    const {rows:[j]} = await db.query(`
-      SELECT j.nome,j.mensalista_isento,t.valor_mensalidade,
-        to_char(GREATEST(j.data_cadastro::date,j.cobranca_desde),'YYYY-MM') AS inicio,
-        (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje
-      FROM jogadores j JOIN turmas t ON t.id=j.turma_id
-      WHERE j.id=$1 AND j.turma_id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'
-      FOR UPDATE OF j FOR SHARE OF t`,[jogador_id,turma_id])
-    const recusar = async (erro,status=409)=>{
-      await db.query("ROLLBACK")
-      return res.status(status).json({erro})
-    }
-    if (!j) return await recusar("Selecione um atleta ativo desta turma de mensalistas.",400)
-    const corrente = Number(j.hoje.slice(0,4))
-    const ano = req.body.ano_referencia===undefined ? corrente : req.body.ano_referencia
-    if (!Number.isInteger(ano) || ano<1000 || ano>corrente)
-      return await recusar("Ano de referência inválido.",400)
-    const referencia = ano+"-"+String(numero).padStart(2,"0")
-    if (j.mensalista_isento || !j.inicio || referencia<j.inicio)
-      return await recusar("Não há cobrança para este jogador no mês escolhido.")
-    const pausa=await db.query("SELECT 1 FROM meses_sem_cobranca WHERE turma_id=$1 AND referencia=$2::date",
-      [turma_id,referencia+"-01"])
-    if(pausa.rowCount) return await recusar("Não há cobrança de mensalidade para a turma neste mês.")
-    if (!(Number(j.valor_mensalidade)>0)) return await recusar("Salve a mensalidade nas configurações da turma.")
-    if (valor!==Number(j.valor_mensalidade)) return await recusar("A mensalidade mudou. Atualize a tela e confira o valor.")
-    const existe = await db.query(`SELECT 1 FROM pagamentos WHERE turma_id=$1 AND jogador_id=$2
-      AND mes=$3 AND COALESCE(ano_referencia,EXTRACT(YEAR FROM data)::int)=$4`,[turma_id,jogador_id,mes,Number(ano)])
-    if (existe.rowCount) return await recusar("Esse jogador já pagou a mensalidade de "+mes+" de "+ano+".")
-    await db.query(`INSERT INTO pagamentos (jogador_id,jogador_nome,mes,valor,data,turma_id,ano_referencia)
-      VALUES ($1,$2,$3,$4,$5,$6,$7)`,[jogador_id,j.nome,mes,j.valor_mensalidade,j.hoje,turma_id,ano])
-    await reverFilas(db,turma_id,jogador_id)
+    const resultado=await operacao(db)
     await db.query("COMMIT")
-    res.json({ok:true})
-  } catch (err) {
-    if (db) await db.query("ROLLBACK").catch(()=>{})
-    console.error("Erro ao registrar pagamento:",err.code)
-    res.status(500).json({erro:"Não foi possível registrar o pagamento."})
-  } finally {
-    db?.release()
+    return resultado
+  }catch(e){
+    await db.query("ROLLBACK").catch(()=>{})
+    throw e
+  }finally{db.release()}
+}
+
+// O mesmo bloqueio serializa envio, baixa manual e aprovação para este atleta.
+async function cobrarAtleta(db,turma,atleta){
+  const {rows:[j]}=await db.query(`
+    SELECT j.nome,j.mensalista_isento,t.valor_mensalidade,
+      to_char(GREATEST(j.data_cadastro::date,j.cobranca_desde),'YYYY-MM') AS inicio,
+      (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje
+    FROM jogadores j JOIN turmas t ON t.id=j.turma_id
+    WHERE j.id=$1 AND j.turma_id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'
+    FOR UPDATE OF j FOR SHARE OF t`,[atleta,turma])
+  validarConfirmacao(j,"Selecione um atleta ativo desta turma de mensalistas.",400)
+  return j
+}
+
+async function lancarMensalidade(db,{jogador_id,mes,turma_id,valor,ano_referencia},conferencia=null){
+  const numero=mesesCobranca.indexOf(mes)+1
+  validarConfirmacao(idElencoValido(jogador_id) && numero,"Informe o jogador e o mês do pagamento.",400)
+  const j=await cobrarAtleta(db,turma_id,jogador_id)
+  const corrente=Number(j.hoje.slice(0,4)), ano=ano_referencia===undefined ? corrente : ano_referencia
+  validarConfirmacao(Number.isInteger(ano) && ano>=1000 && ano<=corrente,"Ano de referência inválido.",400)
+  const referencia=ano+"-"+String(numero).padStart(2,"0")
+  validarConfirmacao(!j.mensalista_isento && j.inicio && referencia>=j.inicio,"Não há cobrança para este jogador no mês escolhido.")
+  const pausa=await db.query("SELECT 1 FROM meses_sem_cobranca WHERE turma_id=$1 AND referencia=$2::date",[turma_id,referencia+"-01"])
+  validarConfirmacao(!pausa.rowCount,"Não há cobrança de mensalidade para a turma neste mês.")
+  validarConfirmacao(Number(j.valor_mensalidade)>0,"Salve a mensalidade nas configurações da turma.")
+  validarConfirmacao(valor===Number(j.valor_mensalidade),"A mensalidade mudou. Confira o valor antes de registrar a baixa.")
+  const existe=await db.query(`SELECT 1 FROM pagamentos WHERE turma_id=$1 AND jogador_id=$2
+    AND mes=$3 AND COALESCE(ano_referencia,EXTRACT(YEAR FROM data)::int)=$4`,[turma_id,jogador_id,mes,ano])
+  validarConfirmacao(!existe.rowCount,"Esse jogador já pagou a mensalidade de "+mes+" de "+ano+".")
+  if(!conferencia){
+    const pendente=await db.query(`SELECT 1 FROM syngest_financeiro.confirmacoes
+      WHERE turma_id=$1 AND jogador_id=$2 AND referencia=$3 AND situacao='pendente'`,[turma_id,jogador_id,referencia+"-01"])
+    validarConfirmacao(!pendente.rowCount,"Já existe um comprovante para este mês. Confira em Pagamentos pendentes de confirmação.")
   }
+  const data=conferencia ? conferencia.data : j.hoje
+  if(conferencia) validarConfirmacao(typeof data==="string" && /^\d{4}-\d{2}-\d{2}$/.test(data) && data>="1000-01-01" && data<=j.hoje
+    && Number.isFinite(Date.parse(data)) && new Date(data).toISOString().slice(0,10)===data,"Confira a data de recebimento.",400)
+  const {rows:[p]}=await db.query(`INSERT INTO pagamentos (jogador_id,jogador_nome,mes,valor,data,turma_id,ano_referencia)
+    VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[jogador_id,j.nome,mes,valor,data,turma_id,ano])
+  await reverFilas(db,turma_id,jogador_id)
+  return p.id
+}
+
+app.post("/pagamentos", verificarToken, async (req,res)=>{
+  try {
+    const dados=req.body || {}
+    validarConfirmacao(await administraTurma(req.usuario.id,dados.turma_id),"Sem permissão",403)
+    await transacaoMensalidade(db=>lancarMensalidade(db,dados))
+    res.json({ok:true})
+  }catch(e){falhaConfirmacao(res,e)}
 })
+
+const receberComprovante=express.raw({type:["image/jpeg","image/png","image/webp"],limit:"5mb",inflate:false})
+async function imagemComprovante(req){
+  const b=req.body
+  validarConfirmacao(Buffer.isBuffer(b) && b.length>0,"Anexe uma foto ou captura de tela em JPG, PNG ou WebP.",415)
+  const tipo=req.get("Content-Type").split(";")[0].toLowerCase()
+  const formato=b.subarray(0,3).toString("hex")==="ffd8ff" ? "jpeg"
+    : b.subarray(0,8).toString("hex")==="89504e470d0a1a0a" ? "png"
+    : b.toString("latin1",0,4)==="RIFF" && b.toString("latin1",8,12)==="WEBP" ? "webp" : ""
+  validarConfirmacao(formato && tipo==="image/"+formato,"O conteúdo não corresponde ao formato da imagem.",415)
+  try {
+    const src=sharp(b,{limitInputPixels:24000000,failOn:"warning"})
+    const info=await src.metadata()
+    validarConfirmacao(info.format===formato && (info.pages||1)===1,"Use uma imagem estática do comprovante.",415)
+    const saida=await src.rotate().resize({width:2000,height:2600,fit:"inside",withoutEnlargement:true}).webp({quality:88}).toBuffer()
+    validarConfirmacao(saida.length<=1572864,"Envie uma captura de tela menor do comprovante.",413)
+    return saida
+  }catch(e){
+    if(e.statusConfirmacao) throw e
+    validarConfirmacao(false,"Não foi possível ler a imagem. Use uma captura de tela legível.",400)
+  }
+}
+
+app.post("/meu-painel/:turmaId/mensalidades/comprovante",verificarToken,verificarAcessoTurma,
+  (req,res,next)=>{
+    if(!req.usuarioTurma.jogador_id) return res.status(403).json({erro:"Vincule um atleta para enviar o comprovante."})
+    receberComprovante(req,res,e=>{
+      if(!e) return next()
+      res.status(e.status===413?413:400).json({erro:"Envie uma imagem de até 5 MB."})
+    })
+  },async(req,res)=>{
+    try {
+      const turma=Number(req.params.turmaId), atleta=req.usuarioTurma.jogador_id
+      const conferir=d=>{
+        validarConfirmacao(d,"Disponível somente para atletas ativos desta turma de mensalistas.",403)
+        validarConfirmacao(d.pix_versao && d.referencia===req.query.referencia && Number(d.valor_mensalidade)===Number(req.query.valor)
+          && d.pix_versao===Number(req.query.versao),"A cobrança mudou ou já recebeu um comprovante. Confira o painel.")
+      }
+      conferir(await mensalidadeDoAtleta(req))
+      const imagem=await imagemComprovante(req)
+      await transacaoMensalidade(async db=>{
+        await cobrarAtleta(db,turma,atleta)
+        const vinculo=await db.query(`SELECT 1 FROM usuarios_turmas WHERE id=$1 AND usuario_id=$2 AND turma_id=$3
+          AND jogador_id=$4 AND perfil IN ('ADMIN','JOGADOR') FOR SHARE`,[req.usuarioTurma.id,req.usuario.id,turma,atleta])
+        validarConfirmacao(vinculo.rowCount,"Vínculo alterado. Entre novamente.",403)
+        const admin=await db.query("SELECT 1 FROM usuarios_turmas WHERE turma_id=$1 AND perfil='ADMIN' LIMIT 1 FOR SHARE",[turma])
+        validarConfirmacao(admin.rowCount,"Não há administrador nesta turma para conferir o comprovante. Consulte o responsável.")
+        await db.query("SELECT 1 FROM pix_turmas WHERE turma_id=$1 FOR SHARE",[turma])
+        const d=await mensalidadeDoAtleta(req,false,db)
+        conferir(d)
+        await db.query(`INSERT INTO syngest_financeiro.confirmacoes
+          (turma_id,jogador_id,enviado_por,referencia,valor,imagem) VALUES ($1,$2,$3,$4,$5,$6)`,
+          [turma,atleta,req.usuario.id,d.referencia+"-01",d.valor_mensalidade,imagem])
+      })
+      res.status(201).json({ok:true})
+    }catch(e){falhaConfirmacao(res,e)}
+  })
+
+const rotaConfirmacoes="/turmas/:turmaId/confirmacoes"
+const origemConfirmacao=` FROM syngest_financeiro.confirmacoes c
+  JOIN turmas t ON t.id=c.turma_id AND t.tipo_gestao='mensalistas'
+  JOIN jogadores j ON j.turma_id=c.turma_id AND j.id=c.jogador_id
+  JOIN usuarios_turmas adm ON adm.turma_id=c.turma_id AND adm.usuario_id=$2 AND adm.perfil='ADMIN'
+  WHERE c.turma_id=$1 AND c.situacao='pendente'`
+app.get(rotaConfirmacoes,...acessoAdminTurma,async(req,res)=>{
+  try {
+    const {rows}=await pool.query(`SELECT c.id,j.nome,c.valor,to_char(c.referencia,'YYYY-MM') AS referencia,
+      c.enviado_em,(c.enviado_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS dia,
+      (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje
+      ${origemConfirmacao} ORDER BY c.enviado_em,c.id`,[req.params.turmaId,req.usuario.id])
+    res.json(rows)
+  }catch(e){falhaConfirmacao(res,e)}
+})
+function alvoConfirmacao(req){
+  const id=Number(req.params.id)
+  validarConfirmacao(idElencoValido(id) && id<=2147483647,"Comprovante inválido.",400)
+  return [Number(req.params.turmaId),req.usuario.id,id]
+}
+app.get(rotaConfirmacoes+"/:id/imagem",...acessoAdminTurma,async(req,res)=>{
+  try {
+    const {rows:[c]}=await pool.query(`SELECT c.imagem ${origemConfirmacao} AND c.id=$3`,alvoConfirmacao(req))
+    validarConfirmacao(c,"Comprovante indisponível. Atualize a lista.",404)
+    res.set("X-Content-Type-Options","nosniff").type("image/webp").send(c.imagem)
+  }catch(e){falhaConfirmacao(res,e)}
+})
+app.post(rotaConfirmacoes+"/:id/decisao",...acessoAdminTurma,async(req,res)=>{
+  try {
+    const args=alvoConfirmacao(req)
+    const {acao,conferido,data}=req.body||{}
+    const aprovar=acao==="aprovar"
+    const motivo=aprovar ? null : typeof req.body?.motivo==="string" ? req.body.motivo.trim() : ""
+    validarConfirmacao(aprovar || acao==="recusar","Escolha uma ação válida.",400)
+    validarConfirmacao(aprovar ? conferido===true : motivo.length>0 && motivo.length<=300,
+      aprovar ? "Confira o crédito na conta da turma." : "Informe o motivo da recusa em até 300 caracteres.",400)
+    await transacaoMensalidade(async db=>{
+      const {rows:[c]}=await db.query(`SELECT c.jogador_id,c.turma_id,c.valor,to_char(c.referencia,'YYYY-MM') AS ref
+        ${origemConfirmacao} AND c.id=$3 FOR UPDATE OF c FOR SHARE OF adm`,args)
+      validarConfirmacao(c,"Solicitação já analisada ou indisponível. Atualize a lista.")
+      const pagamento=aprovar ? await lancarMensalidade(db,{
+        turma_id:c.turma_id,jogador_id:c.jogador_id,valor:Number(c.valor),
+        mes:mesesCobranca[Number(c.ref.slice(5))-1],ano_referencia:Number(c.ref.slice(0,4))
+      },{data}) : null
+      await db.query(`UPDATE syngest_financeiro.confirmacoes SET situacao=$1,decidido_por=$2,
+        decidido_em=clock_timestamp(),motivo=$3,pagamento_id=$4,imagem=NULL WHERE id=$5`,
+        [aprovar?"aprovado":"recusado",req.usuario.id,motivo,pagamento,args[2]])
+    })
+    res.json({ok:true})
+  }catch(e){falhaConfirmacao(res,e)}
+})
+
 
 app.delete("/pagamentos/:id", verificarToken, async (req, res) => {
   try {
@@ -4048,6 +4229,12 @@ async function alterarAtletaSemVinculos(req, res, turmaId, acao){
       }
     }
 
+    const fila=await client.query(`SELECT 1 FROM syngest_financeiro.confirmacoes
+      WHERE turma_id=$1 AND jogador_id=$2 AND situacao='pendente' LIMIT 1`,[turmaId,id])
+    if(fila.rowCount){
+      await client.query("ROLLBACK")
+      return res.status(409).json({erro:"Confira o comprovante pendente deste atleta no Financeiro antes de "+acao+" o cadastro."})
+    }
     await liberarInscricoesFuturas(client,turmaId,id)
     if(acao === "inativar"){
       await client.query("UPDATE jogadores SET status = 'inativo' WHERE id = $1 AND turma_id = $2", [id, turmaId])
@@ -4545,6 +4732,24 @@ const parametrosCentral=req=>[req.usuarioTurma.id,req.usuario.id,Number(req.para
 
 // O vencimento e as exceções seguem o painel do atleta. A cobrança é sempre a
 // da competência atual. Ao pagar ou entrar em férias ela desaparece da caixa.
+// A Central lê a própria solicitação. Só o vínculo que abriu o aviso recebe a marca de leitura.
+const avisosConfirmacao=`avisos AS (
+  SELECT (CASE WHEN c.situacao='pendente' THEN 'c' ELSE 'r' END)||c.id::text AS id,
+    c.id AS confirmacao_id,u.id AS vinculo_id,
+    CASE WHEN c.situacao='pendente' THEN 'analise' ELSE 'resultado' END AS etapa,
+    CASE WHEN c.situacao='pendente' THEN 'comprovante' ELSE 'pix_'||c.situacao END AS tipo,
+    CASE WHEN c.situacao='pendente' THEN c.enviado_em ELSE c.decidido_em END AS criado_em,
+    jsonb_build_object('mes',to_char(c.referencia,'MM/YYYY'),'motivo',c.motivo) AS detalhe
+  FROM usuarios_turmas u JOIN turmas t ON t.id=u.turma_id AND t.tipo_gestao='mensalistas'
+  JOIN syngest_financeiro.confirmacoes c ON c.turma_id=u.turma_id
+  JOIN jogadores j ON j.id=c.jogador_id AND j.turma_id=c.turma_id
+  WHERE ${donoCentral} AND (
+    (c.situacao='pendente' AND u.perfil='ADMIN' AND c.enviado_em>=now()-interval '30 days')
+    OR (c.situacao<>'pendente' AND c.enviado_por=u.usuario_id AND c.jogador_id=u.jogador_id AND j.status='ativo'
+      AND c.decidido_em>=now()-interval '30 days' AND (c.situacao='recusado' OR c.pagamento_id IS NOT NULL))
+  )
+)`
+
 const pendenciasCentral=`WITH pessoa AS (
   SELECT u.id,u.usuario_id,u.turma_id,a.id AS jogador_id,a.nascimento,
          a.data_cadastro,a.mensalista_isento,a.cobranca_desde,t.tipo_gestao,t.dia_vencimento,
@@ -4558,6 +4763,8 @@ const pendenciasCentral=`WITH pessoa AS (
   WHERE tipo_gestao='mensalistas' AND mensalista_isento IS NOT TRUE AND data_cadastro IS NOT NULL
     AND GREATEST(data_cadastro::date,cobranca_desde)<mes+interval '1 month'
     AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f WHERE f.turma_id=pessoa.turma_id AND f.referencia=mes)
+    AND NOT EXISTS (SELECT 1 FROM syngest_financeiro.confirmacoes c WHERE c.turma_id=pessoa.turma_id
+      AND c.jogador_id=pessoa.jogador_id AND c.referencia=mes AND c.situacao='pendente')
     AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.turma_id=pessoa.turma_id AND p.jogador_id=pessoa.jogador_id
       AND p.mes=($4::text[])[EXTRACT(MONTH FROM hoje)::int]
       AND COALESCE(p.ano_referencia,EXTRACT(YEAR FROM p.data)::int)=EXTRACT(YEAR FROM hoje)::int)
@@ -4576,7 +4783,7 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
       INSERT INTO syngest_push.central(vinculo_id,usuario_id,turma_id,jogador_id,tipo,referencia)
       SELECT id,usuario_id,turma_id,jogador_id,tipo,referencia FROM pessoais
       ON CONFLICT DO NOTHING`,args)
-    const {rows}=await pool.query(`${pendenciasCentral}
+    const {rows}=await pool.query(`${pendenciasCentral}, ${avisosConfirmacao}
       SELECT n.id::text,n.tipo,n.jogo_id,n.detalhe,n.criado_em,n.lido_em IS NOT NULL AS lida,
         to_char(n.referencia,'DD/MM/YYYY') AS referencia,j.status,
         CASE WHEN n.tipo='avaliacao' THEN EXISTS (SELECT 1 FROM avaliacoes_jogos av
@@ -4594,7 +4801,10 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
         AND (n.tipo<>'lembrete' OR (j.status='AGENDADO' AND ${inicioPartida}>now()
           AND EXISTS(SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.jogador_id=a.id
             AND p.resposta='PENDENTE' AND p.fila_desde IS NULL)))
-      ORDER BY n.criado_em DESC,n.id DESC`,args)
+      UNION ALL
+      SELECT a.id,a.tipo,NULL,a.detalhe,a.criado_em,l.lido_em IS NOT NULL,NULL,NULL,false
+      FROM avisos a LEFT JOIN syngest_financeiro.leituras l USING(confirmacao_id,vinculo_id,etapa)
+      ORDER BY criado_em DESC,id DESC`,args)
     res.json(rows)
   } catch(e) {
     console.error("Erro ao carregar a central",e.code)
@@ -4606,13 +4816,21 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
 app.put(rotaCentral+"/lidas",verificarToken,verificarAcessoTurma,async(req,res)=>{
   const ids=req.body?.ids
   if(!Array.isArray(ids) || !ids.length || ids.length>500 ||
-    ids.some(id=>typeof id!=="string" || !/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n))
+    ids.some(id=>typeof id!=="string" || (!/^[cr][1-9]\d{0,9}$/.test(id) && (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n))))
     return res.status(400).json({erro:"Seleção inválida."})
   try {
-    const {rows}=await pool.query(`UPDATE syngest_push.central n SET lido_em=COALESCE(n.lido_em,now())
+    const comuns=ids.filter(id=>/^\d/.test(id))
+    const {rows}=await pool.query(`WITH ${avisosConfirmacao}, recibos AS (
+      INSERT INTO syngest_financeiro.leituras(confirmacao_id,vinculo_id,etapa)
+      SELECT confirmacao_id,vinculo_id,etapa FROM avisos WHERE id=ANY($5::text[])
+      ON CONFLICT DO NOTHING
+    ), outros AS (
+      UPDATE syngest_push.central n SET lido_em=COALESCE(n.lido_em,now())
       FROM usuarios_turmas u LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
       WHERE ${donoCentral} AND ${mesmoDestinatario} AND n.id=ANY($4::bigint[])
-      RETURNING n.id::text`,[...parametrosCentral(req),ids])
+      RETURNING n.id::text
+    ) SELECT id FROM outros UNION ALL SELECT id FROM avisos WHERE id=ANY($5::text[])`,
+      [...parametrosCentral(req),comuns,ids])
     res.json({ids:rows.map(x=>x.id)})
   } catch(e) {
     console.error("Erro ao salvar a leitura",e.code)

@@ -387,9 +387,181 @@ const meuPainel = (() => {
     let consulta = 0, dados = null, proximaConsulta
     const ano = () => el("anoMensalidadesAtleta")
 
+    // Este diálogo só apresenta o Pix da competência atual. A baixa é feita no Financeiro.
+    const pix = (()=>{
+      const janela=el("pagamentoPix"), botao=el("pagarMensalidade"), campo=el("codigoPixAtleta")
+      let aberto=null
+      function limparCodigo(){
+        aberto=null
+        campo.value=""
+        el("qrPixAtleta").width=390
+        el("conteudoPixAtleta").hidden=true
+        el("carregandoPixAtleta").hidden=false
+        for(const id of ["valorPixAtleta","mesPixAtleta","beneficiarioPixAtleta","turmaPixAtleta","bancoPixAtleta","estadoCopiaPix"]) el(id).textContent=""
+      }
+      function fechar(){
+        if(janela.open) janela.close()
+        limparCodigo()
+      }
+      function valido(p){
+        return p && p===aberto && janela.open && !document.hidden && ativo() && acessos.mensalista()
+          && acessos.podeVer("meuPainel") && p.turma===acessos.turmaId() && p.token===localStorage.getItem("token")
+          && p.versao===dados?.pix_versao && p.referencia===dados.referencia && p.valor===Number(dados.valor_mensalidade)
+      }
+      function atualizar(pendente){
+        botao.hidden=!(pendente && dados?.pix_versao>0 && Number(dados.valor_mensalidade)>0)
+        recibo.atualizar(!botao.hidden)
+        el("erroPixAtleta").textContent=""
+        if(aberto && (botao.hidden || !valido(aberto))) fechar()
+      }
+      async function abrir(){
+        if(!dados || botao.hidden || janela.open || !ativo() || !acessos.mensalista() || !acessos.podeVer("meuPainel")) return
+        limparCodigo()
+        el("erroPixAtleta").textContent=""
+        const referencia=dados.referencia, versao=dados.pix_versao, valor=Number(dados.valor_mensalidade)
+        const p=aberto={turma:acessos.turmaId(),token:localStorage.getItem("token"),referencia,versao,valor}
+        janela.showModal()
+        janela.scrollTop=0
+        try{
+          const r=await apiPost("/meu-painel/"+p.turma+"/mensalidades/pix",{referencia,versao,valor})
+          if(!valido(p)) return
+          if(r.referencia!==referencia || r.versao!==versao || r.valor!==valor ||
+             typeof r.codigo!=="string" || !/^000201.+6304[0-9A-F]{4}$/.test(r.codigo)) throw Error()
+          desenharQrPix(el("qrPixAtleta"),r.matriz)
+          campo.value=r.codigo
+          el("turmaPixAtleta").textContent=r.turma
+          el("mesPixAtleta").textContent=el("mesDoAviso").textContent
+          el("valorPixAtleta").textContent=formatarMoeda(valor)
+          el("beneficiarioPixAtleta").textContent=r.beneficiario
+          el("bancoPixAtleta").textContent=r.instituicao || ""
+          el("conteudoPixAtleta").hidden=false
+          el("carregandoPixAtleta").hidden=true
+        }catch(e){
+          if(!valido(p)) return
+          fechar()
+          botao.hidden=true
+          const erro=e?.erro || "Não foi possível gerar o código Pix. Tente novamente."
+          el("erroPixAtleta").textContent=erro
+          await carregar(true)
+          if(!aberto && botao.hidden===false && p.turma===acessos.turmaId() && ativo()) el("erroPixAtleta").textContent=erro
+        }
+      }
+      async function copiar(){
+        const p=aberto
+        if(!valido(p) || !campo.value) return
+        try{
+          await navigator.clipboard.writeText(campo.value)
+          if(valido(p)) el("estadoCopiaPix").textContent="Código copiado. Cole no Pix do seu banco."
+        }catch{
+          if(!valido(p)) return
+          campo.focus()
+          campo.select()
+          campo.setSelectionRange(0,campo.value.length)
+          el("estadoCopiaPix").textContent="Selecione Copiar no aparelho ou use Ctrl+C."
+        }
+      }
+      botao.onclick=abrir
+      el("copiarPixAtleta").onclick=copiar
+      el("fecharPixAtleta").onclick=fechar
+      janela.onclose=()=>{if(!janela.open) limparCodigo()}
+      campo.onclick=()=>campo.select()
+      document.addEventListener("visibilitychange",()=>{if(document.hidden && aberto) fechar()})
+      return {atualizar}
+    })()
+
+    const recibo=(()=>{
+      const abrir=el("jaPaguei"),janela=el("enviarRecibo"),arquivo=el("arquivoRecibo")
+      const enviar=el("mandarRecibo"),previa=el("previaRecibo"),erro=el("erroRecibo")
+      let sessao=null,url=null
+      function liberar(){
+        if(url) URL.revokeObjectURL(url)
+        url=null
+        previa.hidden=true
+        previa.removeAttribute("src")
+        enviar.disabled=true
+      }
+      function fechar(){
+        sessao=null
+        if(janela.open) janela.close()
+        arquivo.value=""
+        erro.textContent=el("dadosRecibo").textContent=""
+        liberar()
+      }
+      function valida(s){
+        return s && s===sessao && ativo() && acessos.podeVer("meuPainel") && acessos.mensalista() &&
+          s.turma===acessos.turmaId() && s.token===localStorage.getItem("token") &&
+          s.ref===dados?.referencia && s.valor===Number(dados.valor_mensalidade) && s.versao===dados.pix_versao
+      }
+      function atualizar(disponivel){
+        abrir.hidden=!disponivel
+        abrir.textContent=disponivel && dados.comprovantes?.[dados.referencia]?.situacao==="recusado" ? "Reenviar comprovante" : "Já realizei o pagamento"
+        if(!disponivel || !valida(sessao)) fechar()
+      }
+      function iniciar(){
+        if(abrir.hidden || !dados || !ativo() || !acessos.podeVer("meuPainel") || !acessos.mensalista() || janela.open) return
+        if(el("pagamentoPix").open) el("fecharPixAtleta").click()
+        fechar()
+        const s=sessao={turma:acessos.turmaId(),token:localStorage.getItem("token"),ref:dados.referencia,
+          valor:Number(dados.valor_mensalidade),versao:dados.pix_versao}
+        el("dadosRecibo").textContent=el("clubeAtleta").textContent+" · "+el("mesDoAviso").textContent+" · "+formatarMoeda(s.valor)
+        arquivo.disabled=el("sairRecibo").disabled=false
+        enviar.textContent="Enviar para análise"
+        janela.showModal()
+        janela.scrollTop=0
+      }
+      arquivo.onchange=()=>{
+        liberar()
+        erro.textContent=""
+        const f=arquivo.files[0]
+        if(!valida(sessao) || !f) return
+        if(!["image/jpeg","image/png","image/webp"].includes(f.type) || !f.size || f.size>5242880){
+          erro.textContent="Selecione uma imagem JPG, PNG ou WebP de até 5 MB."
+          arquivo.value=""
+          return
+        }
+        const atual=url=URL.createObjectURL(f)
+        previa.onload=()=>{if(atual===url){previa.hidden=false;enviar.disabled=false}}
+        previa.onerror=()=>{if(atual===url){liberar();erro.textContent="Não foi possível ler esta imagem. Escolha outra."}}
+        previa.src=url
+      }
+      enviar.onclick=async()=>{
+        const s=sessao,f=arquivo.files[0]
+        if(!valida(s) || s.enviando || !f || !url || enviar.disabled) return
+        s.enviando=enviar.disabled=arquivo.disabled=el("sairRecibo").disabled=true
+        erro.textContent=""
+        enviar.textContent="Enviando…"
+        try {
+          const query=new URLSearchParams({referencia:s.ref,valor:s.valor,versao:s.versao})
+          const r=await fetch(API+"/meu-painel/"+s.turma+"/mensalidades/comprovante?"+query,{
+            method:"POST",headers:{Authorization:"Bearer "+s.token,"Content-Type":f.type},body:f,signal:AbortSignal.timeout(45000)})
+          const resultado=await r.json()
+          if(!valida(s)) return
+          if(!r.ok || !resultado.ok) throw resultado
+          fechar()
+          pix.atualizar(false)
+          mostrarToast("Comprovante enviado. Aguarde a confirmação do administrador.")
+          clubes.atualizarCentral()
+          await carregar(true)
+        }catch(e){
+          if(!valida(s)) return
+          erro.textContent=e?.erro || "Não foi possível confirmar o envio. Confira seu painel antes de reenviar."
+          enviar.textContent="Enviar para análise"
+          s.enviando=enviar.disabled=arquivo.disabled=el("sairRecibo").disabled=false
+          await carregar(true)
+        }
+      }
+      abrir.onclick=el("jaPagueiPix").onclick=iniciar
+      el("sairRecibo").onclick=fechar
+      janela.oncancel=e=>{if(sessao?.enviando) e.preventDefault()}
+      janela.onclose=()=>{if(!janela.open) fechar()}
+      document.defaultView?.addEventListener("storage",()=>{if(sessao && !valida(sessao)) fechar()})
+      return {atualizar}
+    })()
+
     function limpar() {
       consulta++
       dados = null
+      pix.atualizar(false)
       clearTimeout(proximaConsulta)
       el("consultaMensalidades").open = false
       el("consultaMensalidades").hidden = true
@@ -429,6 +601,11 @@ const meuPainel = (() => {
         ? qtd+" em aberto. "+(valor>0 ? "Estimativa pelo valor atual da turma. Confira valores anteriores com o administrador."
           : "O administrador ainda precisa salvar o valor da mensalidade.")
         : isento ? "Os pagamentos já registrados continuam disponíveis no histórico." : "Nenhuma pendência no ano selecionado."
+      if(corrente && atual?.situacao==="Pendente" && dados.comprovantes?.[dados.referencia]?.situacao==="pendente"){
+        situacao.textContent="Em análise"
+        situacao.dataset.estado="Em análise"
+        el("detalheMensalidade").textContent="O valor permanece em aberto até a confirmação."
+      }
       const lista = el("listaMensalidades")
       lista.replaceChildren()
       for (const l of linhas) {
@@ -436,8 +613,11 @@ const meuPainel = (() => {
         const mes = criar("div")
         mes.append(criar("strong",l.mes))
         if (l.data) mes.append(criar("small","Pago em "+l.data.slice(0,10).split("-").reverse().join("/")))
-        const selo = criar("span",l.situacao)
-        selo.dataset.estado = l.situacao
+        const envio=l.situacao==="Pendente" && dados.comprovantes?.[cobrancas.chave(l.mes,a)]
+        const emAnalise=envio?.situacao==="pendente"
+        if(envio?.situacao==="recusado") mes.append(criar("small","Comprovante recusado. "+(envio.motivo || "Consulte o administrador.")))
+        const selo = criar("span",emAnalise ? "Em análise" : l.situacao)
+        selo.dataset.estado = emAnalise ? "Em análise" : l.situacao
         item.append(mes,selo,criar("strong",l.valor==null ? "—" : formatarMoeda(l.valor)))
         lista.append(item)
       }
@@ -470,6 +650,14 @@ const meuPainel = (() => {
         estado="atraso"; icone="!"; texto="Você está com a mensalidade deste mês em atraso."
       } else {
         estado="aberto"; icone="!"; texto="Atenção! Você possui uma mensalidade em aberto."
+      }
+      const envio=d.comprovantes?.[ref]
+      if(estado==="aberto" || estado==="atraso"){
+        if(envio?.situacao==="pendente"){
+          estado="analise"; icone="…"; texto="Aguardando confirmação. O administrador vai conferir seu comprovante."
+        }else if(envio?.situacao==="recusado"){
+          texto+=" Comprovante recusado. "+(envio.motivo || "Consulte o administrador.")+" Se já pagou, não faça outro Pix."
+        }
       }
       el("avisoMensalidades").dataset.situacao = estado
       el("mesDoAviso").textContent = (estado==="ferias" ? "Sem cobrança · " : "")+mes+" de "+anoAtual
@@ -504,6 +692,7 @@ const meuPainel = (() => {
         const mesmoMes = d.referencia===dados?.referencia
         dados = d
         const pendente = mostrarMes(d)
+        pix.atualizar(pendente)
         ano().replaceChildren()
         const anoAtual = Number(d.referencia.slice(0,4))
         const anos = new Set([anoAtual,...d.pagamentos.map(cobrancas.anoDe).filter(Boolean)])
@@ -521,7 +710,7 @@ const meuPainel = (() => {
         // Atualiza a pendência no painel aberto sem interromper a resposta ao jogo.
         proximaConsulta = setTimeout(()=>{
           if (atual() && !document.hidden) carregar(true)
-        },pendente || d.bloqueio_mensalidade ? 60000 : 15*60000)
+        },pendente || d.bloqueio_mensalidade || d.comprovantes?.[d.referencia]?.situacao==="pendente" ? 60000 : 15*60000)
       } catch {
         if (!atual()) return
         limpar()
@@ -936,7 +1125,11 @@ const meuPainel = (() => {
   }
 
   document.addEventListener("visibilitychange",()=>{
-    if (!document.hidden && ativo() && !enviando) carregar()
+    if (!document.hidden && ativo() && !enviando) {
+      // O seletor de fotos pode ocultar o app no celular. Preserve o anexo ao voltar.
+      if(el("enviarRecibo").open) mensalidades.carregar(true)
+      else carregar()
+    }
   })
   return {carregar,limpar,responder,escudos,participacoes,competicoes,mensalidades,aniversario}
 })()

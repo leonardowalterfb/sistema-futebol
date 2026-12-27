@@ -148,6 +148,88 @@
     #aba-bloqueio .mc-linha button {flex:1 1 auto}
   }
 
+  #pagarMensalidade[hidden],#pagamentoPix [hidden],#erroPixAtleta:empty {display:none!important}
+  #meuPainel #pagarMensalidade,#pagamentoPix #copiarPixAtleta {
+    background:#1559d1;color:white;border:0;border-radius:10px;font-size:15px;min-height:44px;
+    padding:11px 16px;font-weight:650;margin:0;box-shadow:0 2px 5px #1559d124
+  }
+  #meuPainel #pagarMensalidade:hover,#pagamentoPix #copiarPixAtleta:hover {background:#1048ae}
+  #erroPixAtleta {color:#94231a;font-size:14px;margin-top:6px}
+  #pagamentoPix {width:min(670px,94vw);box-sizing:border-box;overflow-wrap:anywhere;padding:22px}
+  #pagamentoPix header {display:flex;align-items:center;justify-content:space-between;gap:10px}
+  #pagamentoPix p {font-size:14px;margin:4px 0 0;color:#475e7b;line-height:1.5}
+  #pagamentoPix #fecharPixAtleta {flex:none;min-height:44px}
+  #pagamentoPix .pix-atleta-grade {display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px;align-items:center}
+  #pagamentoPix .pix-atleta-dados {min-width:0}
+  #pagamentoPix .pix-atleta-total {background:#f0f6ff;padding:13px 16px;border-radius:12px;color:#174d99}
+  #pagamentoPix #mesPixAtleta {font-size:14px}
+  #pagamentoPix #valorPixAtleta {display:block;font-size:28px;color:#132f57;line-height:1.25;margin-top:4px;font-variant-numeric:tabular-nums}
+  #pagamentoPix .pix-atleta-favorecido {margin:14px 0}
+  #pagamentoPix .pix-atleta-favorecido strong {display:block;margin:2px 0;font-size:16px}
+  #pagamentoPix .pix-atleta-favorecido span {color:#50617a;font-size:13px}
+  #pagamentoPix label {display:block;font-size:14px;font-weight:650;margin:0}
+  #pagamentoPix #codigoPixAtleta {width:100%;max-width:none;min-width:0;box-sizing:border-box;font:16px monospace;
+    margin:6px 0 10px;padding:10px 12px;height:44px;color:#344e70;background:#fbfcff;user-select:all}
+  #pagamentoPix #copiarPixAtleta {width:100%}
+  #estadoCopiaPix:not(:empty) {display:block;margin-top:7px;color:#0b684f;font-size:14px}
+  #pagamentoPix .pix-atleta-qr {text-align:center}
+  #qrPixAtleta {display:block;width:260px;height:auto;max-width:100%;margin:0 auto;image-rendering:pixelated}
+  #pagamentoPix .pix-atleta-qr p {margin:0 auto;max-width:220px}
+  #pagamentoPix .pix-atleta-nota {font-size:14px;color:#263c5b;margin-top:18px;padding:14px;background:#f4f7fb;border-radius:12px}
+  @media(max-width:660px){
+    #meuPainel #pagarMensalidade {flex:1 0 100%}
+    #pagamentoPix {padding:16px;width:min(440px,95vw);max-height:94dvh}
+    #pagamentoPix h2 {font-size:19px}
+    #pagamentoPix .pix-atleta-grade {display:contents}
+    #pagamentoPix #conteudoPixAtleta:not([hidden]) {display:flex;flex-direction:column;gap:14px}
+    #pagamentoPix .pix-atleta-qr {order:2}
+    #pagamentoPix .pix-atleta-nota {margin:0}
+    #pagamentoPix .pix-atleta-favorecido {margin:12px 0}
+  }
+
+
+  #enviarRecibo [hidden],#analisarRecibo [hidden],#centralRecibos[hidden],#filaRecibos[hidden],#lancamentosMensais[hidden],#jaPaguei[hidden] {display:none!important}
+  #avisoMensalidades[data-situacao="analise"],#meuPainel [data-estado="Em análise"] {--cor-aviso:#134998;--fundo-aviso:#edf5ff;--linha-aviso:#bedafa;color:#134998;background:#edf5ff}
+  #textoMensalidade,#listaMensalidades small,#centralLista .cn-descricao {overflow-wrap:anywhere}
+  #meuPainel #jaPaguei,#pagamentoPix #jaPagueiPix,#centralRecibos button,#analisarRecibo .recibo-secundario,#analisarRecibo #zoomRecibo {
+    color:#154993;background:#f6f9ff;box-shadow:none;border:1px solid #ccdbf4;border-radius:10px;
+    font-weight:650;font-size:14px;line-height:1.4;min-height:44px;margin:0;padding:10px 14px;width:auto;white-space:normal
+  }
+  #pagamentoPix #jaPagueiPix {margin-top:10px}
+  #centralRecibos .recibo-abas {display:flex;gap:8px;flex-wrap:wrap;padding:0 0 16px;margin-bottom:15px;border-bottom:1px solid #e0e6ef}
+  #centralRecibos [aria-pressed="true"],#listaRecibos button {background:#1956ce;color:white;border-color:#1956ce}
+  #centralRecibos #totalRecibos:not(:empty) {display:inline-block;border-radius:14px;background:#e1edff;color:#154991;padding:1px 8px;margin-left:4px;font-variant-numeric:tabular-nums}
+  #filaRecibos {padding:6px 0 20px}
+  #filaRecibos .recibo-topo,#listaRecibos article {display:flex;align-items:center;gap:12px;justify-content:space-between}
+  #estadoRecibos:not(:empty) {padding:18px;color:#4b637e;background:#f6f9fd;border-radius:12px;margin-top:10px}
+  #listaRecibos article {padding:14px 16px;border:1px solid #dae4f3;border-radius:12px;margin-top:10px;flex-wrap:wrap}
+  #listaRecibos article div {flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
+  #listaRecibos small,.caixa-recibo small {display:block;color:#536880;font-size:13px;line-height:1.5}
+  #listaRecibos b {font-variant-numeric:tabular-nums;color:#113e86}
+  dialog.caixa-recibo {width:min(550px,94vw);box-sizing:border-box;max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
+  .caixa-recibo header,.caixa-recibo footer {display:flex;gap:12px;align-items:center}
+  .caixa-recibo .recibo-resumo {border-radius:12px;padding:14px;background:#edf4ff;color:#164380;font-size:16px;font-weight:700}
+  .caixa-recibo p {font-size:14px;line-height:1.5;color:#465974;margin:12px 0}
+  .caixa-recibo [role="alert"]:not(:empty) {margin-top:12px;color:#a7202d;font-weight:600}
+  .caixa-recibo label {margin-top:14px}
+  .caixa-recibo :is(input,textarea) {box-sizing:border-box;width:100%;margin:6px 0;font-size:16px}
+  #enviarRecibo #arquivoRecibo {padding:9px;font-size:14px}
+  #previaRecibo {margin:10px auto;display:block;max-width:100%;max-height:220px;object-fit:contain}
+  .recibo-foto {overflow:auto;max-height:38vh;background:#edf1f6;border-radius:10px;border:1px solid #d8e1f0}
+  #fotoAnalise {width:100%;height:auto;display:block}
+  #fotoAnalise.ampliada {width:auto;min-width:150%;max-width:none}
+  #analisarRecibo #zoomRecibo {margin-top:6px}
+  #analisarRecibo .recibo-check {display:flex;align-items:center;gap:10px}
+  #analisarRecibo #creditoConferido {width:20px;height:20px;min-height:20px;flex:none;margin:0;accent-color:#185bc9}
+  #analisarRecibo #recusarRecibo {background:#af2639}
+  .caixa-recibo button:disabled {opacity:.58;cursor:not-allowed}
+  @media(max-width:600px){
+    #meuPainel #jaPaguei,#pagamentoPix #jaPagueiPix,#centralRecibos .recibo-abas button {width:100%}
+    #listaRecibos article div {flex-basis:100%}
+    #centralRecibos #listaRecibos button {margin-left:auto}
+    .caixa-recibo footer button {flex-basis:100%}
+  }
+
   #mensalidadesAtleta {margin-top:14px}
   #avisoMensalidades:not([hidden]) {
     display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:15px 18px;
@@ -851,8 +933,11 @@
           <span id="mesDoAviso"></span>
           <span id="mensagemMensalidades"></span>
         </div>
+        <button type="button" id="pagarMensalidade" aria-haspopup="dialog" aria-controls="pagamentoPix" hidden>Pagar mensalidade</button>
+        <button type="button" id="jaPaguei" aria-haspopup="dialog" aria-controls="enviarRecibo" hidden>Já realizei o pagamento</button>
         <button type="button" id="repetirMensalidades" onclick="meuPainel.mensalidades.carregar()" hidden>Tentar novamente</button>
       </div>
+      <p id="erroPixAtleta" role="alert"></p>
       <div id="bloqueioAtleta" role="status" hidden></div>
       <details id="consultaMensalidades" hidden>
         <summary>Consultar histórico</summary>
@@ -1569,6 +1654,22 @@
 <div id="financeiro" class="secao">
 <div id="financeiroMensalistas">
 <h2>💰 Controle de Mensalidades</h2>
+<div id="centralRecibos" hidden>
+  <div class="recibo-abas" role="group" aria-label="Controle de mensalidades">
+    <button type="button" aria-pressed="true" aria-controls="lancamentosMensais" id="abaLancamentos">Lançamentos</button>
+    <button type="button" aria-pressed="false" aria-controls="filaRecibos" id="abaRecibos">Pagamentos pendentes de confirmação <span id="totalRecibos"></span></button>
+  </div>
+  <section id="filaRecibos" aria-label="Comprovantes pendentes" hidden>
+    <div class="recibo-topo">
+      <strong>Comprovantes para análise</strong>
+      <button type="button" id="relerRecibos">Atualizar</button>
+    </div>
+    <p id="estadoRecibos" role="status"></p>
+    <div id="listaRecibos"></div>
+  </section>
+</div>
+<div id="lancamentosMensais">
+
 
 <select id="jogadorPagamento"></select>
 
@@ -1627,6 +1728,7 @@
 
 <div id="grupoInad" style="display:none">
   <div id="listaInadimplentes"></div>
+</div>
 </div>
 </div>
 
@@ -2394,6 +2496,95 @@
     </footer>
   </form>
 </dialog>
+<dialog id="enviarRecibo" class="janela-time caixa-recibo" aria-labelledby="tituloRecibo">
+  <header>
+    <h2 id="tituloRecibo">Enviar comprovante</h2>
+    <button type="button" class="fechar-time" id="sairRecibo" aria-label="Fechar" autofocus>×</button>
+  </header>
+  <p id="dadosRecibo" class="recibo-resumo"></p>
+  <p>Envie uma imagem legível da transferência concluída. Deixe visíveis o beneficiário, a data e o valor. Oculte saldos e dados desnecessários.</p>
+  <label for="arquivoRecibo">Foto ou captura de tela</label>
+  <input id="arquivoRecibo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="tipoRecibo">
+  <small id="tipoRecibo">JPG, PNG ou WebP de até 5 MB. Se tiver um PDF, envie uma captura de tela.</small>
+  <img id="previaRecibo" alt="Prévia do comprovante selecionado" hidden>
+  <p>Apenas os administradores desta turma poderão consultar a imagem. Ela será descartada após a análise. A mensalidade continua em aberto até a aprovação.</p>
+  <div id="erroRecibo" role="alert"></div>
+  <footer><button type="button" id="mandarRecibo" disabled>Enviar para análise</button></footer>
+</dialog>
+
+<dialog id="analisarRecibo" class="janela-time caixa-recibo" aria-labelledby="tituloAnalise">
+  <header>
+    <h2 id="tituloAnalise">Conferir pagamento</h2>
+    <button type="button" class="fechar-time" id="sairAnalise" aria-label="Fechar" autofocus>×</button>
+  </header>
+  <div id="dadosAnalise" class="recibo-resumo"></div>
+  <p id="andamentoAnalise" role="status"></p>
+  <div id="opcoesAnalise" hidden>
+    <p>Confira o crédito no extrato da turma. A imagem será descartada após a decisão.</p>
+    <div class="recibo-foto"><img id="fotoAnalise" alt="Comprovante enviado pelo jogador"></div>
+    <button type="button" id="zoomRecibo" aria-pressed="false">Ampliar imagem</button>
+    <div id="painelAprovar">
+      <label for="dataRecebida">Data do recebimento na conta</label>
+      <input type="date" id="dataRecebida" required>
+      <label class="recibo-check"><input type="checkbox" id="creditoConferido">Conferi o valor e o crédito na conta da turma.</label>
+      <footer>
+        <button type="button" id="irRecusa" class="recibo-secundario">Recusar…</button>
+        <button type="button" id="aprovarRecibo" disabled>Aprovar e dar baixa</button>
+      </footer>
+    </div>
+    <div id="painelRecusar" hidden>
+      <label for="motivoRecibo">Motivo da recusa</label>
+      <textarea id="motivoRecibo" maxlength="300" rows="3" placeholder="Explique ao jogador o que precisa ser corrigido." required></textarea>
+      <small>O jogador verá esta mensagem e poderá reenviar o comprovante.</small>
+      <footer>
+        <button type="button" id="voltarAnalise" class="recibo-secundario">Voltar</button>
+        <button type="button" id="recusarRecibo">Confirmar recusa</button>
+      </footer>
+    </div>
+  </div>
+  <div id="erroAnalise" role="alert"></div>
+</dialog>
+
+<dialog id="pagamentoPix" class="janela-time" aria-labelledby="tituloPagamentoPix">
+  <header>
+    <div>
+      <h2 id="tituloPagamentoPix">Mensalidade via Pix</h2>
+      <p id="turmaPixAtleta"></p>
+    </div>
+    <button type="button" id="fecharPixAtleta" class="fechar-time" aria-label="Fechar pagamento" autofocus>×</button>
+  </header>
+  <p id="carregandoPixAtleta" role="status">Conferindo sua mensalidade…</p>
+  <div id="conteudoPixAtleta" hidden>
+    <div class="pix-atleta-grade">
+      <div class="pix-atleta-dados">
+        <div class="pix-atleta-total">
+          <strong id="mesPixAtleta"></strong>
+          <strong id="valorPixAtleta"></strong>
+        </div>
+        <div class="pix-atleta-favorecido">
+          <span>Beneficiário informado pela turma</span>
+          <strong id="beneficiarioPixAtleta"></strong>
+          <span id="bancoPixAtleta"></span>
+        </div>
+        <label for="codigoPixAtleta">Pix Copia e Cola</label>
+        <input id="codigoPixAtleta" type="text" spellcheck="false" autocomplete="off" readonly aria-describedby="estadoCopiaPix">
+        <button type="button" id="copiarPixAtleta">Copiar código Pix</button>
+        <span id="estadoCopiaPix" role="status"></span>
+      </div>
+      <div class="pix-atleta-qr">
+        <canvas id="qrPixAtleta" width="390" height="390" role="img" aria-label="QR Code Pix da mensalidade"></canvas>
+        <p>Ou escaneie o QR Code pelo app do seu banco.</p>
+      </div>
+    </div>
+    <div class="pix-atleta-nota">
+      <strong>Confira o beneficiário e o valor no banco antes de pagar.</strong>
+      <p>Se já fez a transferência, envie o comprovante para a turma conferir.</p>
+      <button type="button" id="jaPagueiPix" aria-haspopup="dialog" aria-controls="enviarRecibo">Já realizei o pagamento</button>
+    </div>
+  </div>
+</dialog>
+
+
 <dialog id="avisosClube" class="janela-time" aria-labelledby="tituloAvisos">
   <header>
     <div><h2 id="tituloAvisos">Notificações</h2><p id="centralNome"></p></div>
@@ -2418,9 +2609,9 @@
 
 <script src="js/utils.js"></script>
 <script src="js/api.js"></script>
-<script src="js/usuarios.js?v=20261226-ferias"></script>
+<script src="js/usuarios.js?v=20261227-comprovantes"></script>
 <script src="js/jogadores.js"></script>
-<script src="js/financeiro.js?v=20261226-ferias"></script>
+<script src="js/financeiro.js?v=20261227-comprovantes"></script>
 <script src="js/jogos.js?v=20261227-central"></script>
 <script src="js/relatorios.js?v=20261226-ferias"></script>
 <script src="js/dashboard.js"></script>
@@ -3841,6 +4032,9 @@ const clubes = (() => {
       avaliacao:["Avalie o jogo","M12 2l3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z"],
       aniversario:["Feliz aniversário!","M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C3 8 6 0 10 4l2 4c9 0 6-8 2-4z"],
       aberta:["Mensalidade em aberto","M3 5h18v14H3zM3 10h18M7 15h4"],
+      comprovante:["Comprovante para conferir","M3 5h18v14H3zM3 10h18M7 15h4"],
+      pix_aprovado:["Pagamento confirmado","M12 2a10 10 0 1 0 .01 0M7 12l3 3 7-7"],
+      pix_recusado:["Comprovante recusado","M12 2a10 10 0 1 0 .01 0M12 7v6m0 4v.1"],
       atrasada:["Mensalidade em atraso","M12 2a10 10 0 1 0 .01 0M12 7v6m0 4v.1"]
     }
     let itens=[],novas=false,versao=0,gravando=false,pronta=false,token=null
@@ -3876,6 +4070,9 @@ const clubes = (() => {
       let titulo=icones[i.tipo][0]
       let descricao=[d.quando,d.local].filter(Boolean).join(" · ")
       if(i.tipo==="aniversario") descricao=atual.nome+" deseja a você um dia especial e um novo ano de muitas conquistas!"
+      else if(i.tipo==="comprovante") descricao="Mensalidade de "+d.mes+". Confira o recebimento no Financeiro."
+      else if(i.tipo==="pix_aprovado") descricao="A turma registrou o pagamento de "+d.mes+"."
+      else if(i.tipo==="pix_recusado") descricao=d.mes+" · "+d.motivo
       else if(!i.jogo_id) descricao="Vencimento em "+i.referencia+". Consulte suas mensalidades."
       else if(i.tipo==="cancelamento") descricao+=" — "+d.motivo
       else if(i.tipo==="avaliacao" && i.avaliada) titulo="Avaliação enviada"
@@ -3942,7 +4139,7 @@ const clubes = (() => {
         const registros=await requisicao(s)
         if(!valida(s) || v!==versao) return
         if(!Array.isArray(registros)) throw Error()
-        itens=registros.filter(i=>Object.hasOwn(icones,i.tipo))
+        itens=registros.filter(i=>Object.hasOwn(icones,i.tipo) && (i.tipo!=="comprovante" || acessos.administrador()))
         pronta=true
         desenhar()
       } catch {
@@ -3988,6 +4185,10 @@ const clubes = (() => {
       if(!valida(s) || !janela.open) return
       janela.close()
       try {
+        if(i.tipo==="comprovante"){
+          if(acessos.administrador() && acessos.mensalista()) await mostrarSecao("financeiro",true)
+          return
+        }
         if(!i.jogo_id){
           const destino=i.tipo==="aniversario"?"nomeAtleta":"mensalidadesAtleta"
           if(!acessos.jogador()){
@@ -4049,7 +4250,7 @@ const clubes = (() => {
       if((e.key==="token" || e.key==="turmaSelecionada" || e.key===null) && !valida(atual)) limpar()
     })
     setInterval(()=>{if(!janela.open) consultar()},60000)
-    return {iniciar,limpar,abrir,destinoPessoal}
+    return {iniciar,limpar,abrir,destinoPessoal,consultar}
   })()
 
 
@@ -4093,7 +4294,7 @@ const clubes = (() => {
   }
 
   return {abrirPartida,iniciar,encerrar,carregar,listar,editar,selecionarRival,vinculo,decorar,atualizarConfrontos,
-    painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,destinoPessoal:central.destinoPessoal,
+    painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,destinoPessoal:central.destinoPessoal,atualizarCentral:central.consultar,
     times,identificacao(){
       const clube = criar("span",null,"time-linha")
       clube.append(escudo(atual.nome,atual.imagem),criar("span",atual.nome))
@@ -5324,14 +5525,7 @@ const pixTurma=(()=>{
     sessao.versao=config.versao
   }
   function desenhar(p){
-    if(!/^[01]{3249}$/.test(p.matriz)) throw Error("Prévia indisponível. Tente novamente.")
-    const ctx=el("Qr").getContext("2d")
-    ctx.fillStyle="#fff"
-    ctx.fillRect(0,0,390,390)
-    ctx.fillStyle="#000"
-    for(let i=0;i<p.matriz.length;i++){
-      if(p.matriz[i]==="1") ctx.fillRect((i%57+4)*6,(Math.floor(i/57)+4)*6,6,6)
-    }
+    desenharQrPix(el("Qr"),p.matriz)
     valor(p.valor)
     el("Destinatario").textContent=p.nome+" · "+p.cidade
     el("ChaveQr").textContent=p.chave
@@ -5409,6 +5603,17 @@ const pixTurma=(()=>{
   return {carregar,limpar}
 })()
 
+
+function desenharQrPix(canvas,matriz){
+  if(!/^[01]{3249}$/.test(matriz)) throw Error("QR Code indisponível. Tente novamente.")
+  const ctx=canvas.getContext("2d")
+  ctx.fillStyle="#fff"
+  ctx.fillRect(0,0,390,390)
+  ctx.fillStyle="#000"
+  for(let i=0;i<matriz.length;i++){
+    if(matriz[i]==="1") ctx.fillRect((i%57+4)*6,(Math.floor(i/57)+4)*6,6,6)
+  }
+}
 
 function abrirAbaConfig(aba){
   if (!acessos.podeVer("configuracoes")) return
@@ -5624,8 +5829,9 @@ function mostrarPagina(pagina){
   document.getElementById(pagina).style.display = "block"
 }
 
-async function mostrarSecao(id){
+async function mostrarSecao(id,abrirConfirmacoes=false){
   if (!acessos.podeVer(id)) return
+  if(id!=="financeiro") confirmacoesMensais.limpar()
   if(id!=="configuracoes") pixTurma.limpar()
   if(id === "competicao" && !abaCompeticao.permitida()) return
   if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
@@ -5656,7 +5862,7 @@ async function mostrarSecao(id){
   if(id==="painel") mostrarAniversarios()
 
   if(id === "financeiro"){
-    await atualizarFinanceiro()
+    await Promise.all([atualizarFinanceiro(),confirmacoesMensais.iniciar(abrirConfirmacoes===true)])
   }
 
   if(id === "jogos"){
