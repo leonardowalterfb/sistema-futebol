@@ -894,6 +894,7 @@ const agendaJogos = (() => {
 
   function cancelado(jogo){
     const card=no("li",null,"historico-card partida-cancelada")
+    card.id="cancelado-"+jogo.id
     const cab=no("div",null,"historico-header")
     cab.append(no("strong",dataBR(jogo.data)+" · "+String(jogo.hora || "").slice(0,5)),
       no("span",jogo.competicao?.nome || (jogo.programacao_id?"Rachão semanal":jogo.tipo_jogo==="desafio"?"Amistoso":"Rachão")),
@@ -1304,7 +1305,9 @@ if(jogadoresConfirmados.length > 0){
             margin-top:15px;
           ">
 
-            <button ${espera || presenca.resposta==="CONFIRMADO" ? "hidden" : ""}
+            ${presenca.bloqueado_por_atraso && presenca.resposta!=="CONFIRMADO"
+              ? '<span class="bloqueio-presenca">Confirmação e fila bloqueadas. Consulte as mensalidades no seu painel.</span>' : ""}
+            <button ${presenca.bloqueado_por_atraso || espera || presenca.resposta==="CONFIRMADO" ? "hidden" : ""}
               onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'CONFIRMADO')"
               style="
                 background:#16a34a;
@@ -1798,7 +1801,8 @@ ${mensalistasJogo.map(p => {
         margin-top:8px;
       ">
 
-        <button ${p.resposta==="ESPERA" || p.resposta==="CONFIRMADO" ? "hidden" : ""}
+        ${p.bloqueado_por_atraso && p.resposta!=="CONFIRMADO" ? '<span class="bloqueio-presenca">Bloqueio por mensalidade em atraso</span>' : ""}
+        <button ${p.bloqueado_por_atraso || p.resposta==="ESPERA" || p.resposta==="CONFIRMADO" ? "hidden" : ""}
           onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'CONFIRMADO', ${p.jogador_id})"
           style="background:#16a34a;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
         >${vagasJogo.lotado(jogo.vagas) && p.resposta!=="CONFIRMADO" ? "Entrar na fila" : "✅ Confirmar"}</button>

@@ -45,8 +45,8 @@ async function mostrarAvisos(){
     })
   }
   const titulos={novo:"Novo jogo",lembrete:"Confirme sua presença",alteracao:"Jogo atualizado",
-    cancelamento:"Jogo cancelado",vaga:"Sua vaga está confirmada!"}
-  const prioridade={lembrete:1,novo:2,alteracao:3,vaga:4,cancelamento:5}
+    cancelamento:"Jogo cancelado",vaga:"Sua vaga está confirmada!",avaliacao:"Avalie o jogo"}
+  const prioridade={lembrete:1,novo:2,alteracao:3,vaga:4,avaliacao:5,cancelamento:6}
   const porJogo=new Map()
   for(const j of dados.partidas||[]){
     if(!Object.hasOwn(titulos,j.tipo)) continue
@@ -57,12 +57,14 @@ async function mostrarAvisos(){
     const quando=j.dia+" às "+j.hora
     const local=j.local?" · "+j.local:""
     const cancelado=j.tipo==="cancelamento"
-    const body=cancelado ? quando+". Motivo: "+j.motivo :
+    const avaliacao=j.tipo==="avaliacao"
+    const body=avaliacao ? "Como foi a partida de "+quando+"? Toque para avaliar." :
+      cancelado ? quando+". Motivo: "+j.motivo :
       (j.tipo==="vaga"?"Você saiu da fila de espera. ":"")+quando+local+
       (j.tipo==="novo"?" — Responda no app.":j.tipo==="lembrete"?" — Vai jogar?":"")
     await mostrar(j.turma+" · "+titulos[j.tipo],{
       body,tag:"syngest-jogo-"+j.jogo,renotify:true,
-      data:{turma:j.turma_id,jogo:j.jogo,cancelado}
+      data:{turma:j.turma_id,jogo:j.jogo,cancelado,avaliacao}
     })
   }
 }
@@ -73,7 +75,7 @@ self.addEventListener("notificationclick",evento=>{
   evento.waitUntil((async()=>{
     const dados=evento.notification.data
     const alvo=Number.isInteger(dados?.turma) && Number.isInteger(dados?.jogo)
-      ? "#partida/"+dados.turma+"/"+dados.jogo+(dados.cancelado?"/historico":"") : ""
+      ? "#partida/"+dados.turma+"/"+dados.jogo+(dados.cancelado?"/historico":dados.avaliacao?"/avaliacao":"") : ""
     const janelas=await self.clients.matchAll({type:"window",includeUncontrolled:true})
     const app=janelas.find(j=>["/","/index.html"].includes(new URL(j.url).pathname))
     if(app){

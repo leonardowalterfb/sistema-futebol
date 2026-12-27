@@ -7,6 +7,163 @@
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="stylesheet" href="style.css?v=20261223-locais">
 <style>
+
+
+  /* Central de notificações */
+  #avisosTime.com-avisos::after {display:none}
+  #centralContagem:not([hidden]) {position:absolute;top:-1px;right:-2px;min-width:20px;height:20px;padding:0 4px;
+    border-radius:12px;background:#c6273f;color:white;border:2px solid white;line-height:16px;font-size:11px;font-weight:750}
+  #avisosClube[open] {display:flex;flex-direction:column;padding:0;width:min(490px,calc(100vw - 24px));max-height:min(720px,85dvh);
+    overflow:hidden;box-sizing:border-box;text-align:left;font-size:14px}
+  #avisosClube [hidden],#centralContagem[hidden] {display:none!important}
+  #avisosClube header {display:flex;align-items:flex-start;justify-content:space-between;margin:0;padding:20px 18px 10px;gap:12px}
+  #avisosClube h2 {font-size:21px;color:#11213b}
+  #centralNome {font-size:13px;color:#52647d;margin:4px 0 0;overflow-wrap:anywhere}
+  #avisosClube .fechar-time {flex:none;border-radius:50%;line-height:1}
+  #avisosClube button {box-shadow:none;transition:background .15s;transform:none;border:0;cursor:pointer;font-family:inherit}
+  #avisosClube button:focus-visible,#avisosClube summary:focus-visible {outline:2px solid #1d4ed8;outline-offset:-2px}
+  #avisosClube .cn-filtros {display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:0 16px 12px;border-bottom:1px solid #e1e8f1}
+  #avisosClube .cn-filtros button,#centralRepetir,#avisosClube .cn-ler {margin:0;background:transparent;color:#4a5b74;
+    padding:9px 11px;font-size:13px;font-weight:600;width:auto;min-height:38px;line-height:1.35;border-radius:10px}
+  #avisosClube .cn-filtros button[aria-pressed=true] {background:#e4eeff;color:#164fb9}
+  #avisosClube #centralLer {margin-left:auto;padding-inline:4px;color:#174cae}
+  #avisosClube .cn-filtros button:disabled,#avisosClube .cn-ler:disabled {opacity:.55;cursor:wait}
+  #centralCorpo {overflow-y:auto;overscroll-behavior:contain;min-height:110px}
+  #centralEstado:not(:empty) {font-size:14px;line-height:1.6;color:#52647d;padding:22px 18px;text-align:center}
+  #avisosClube #centralRepetir {display:block;margin:0 auto 16px;color:#174cae;background:#eaf1ff}
+  #centralLista {list-style:none;margin:0;padding:0}
+  #centralLista li {border-bottom:1px solid #e5ebf3;display:flex;align-items:center;padding:3px 10px;gap:3px}
+  #centralLista li.cn-nova {background:#f2f7ff}
+  #avisosClube .cn-item {display:flex;gap:12px;align-items:flex-start;flex:1;min-width:0;padding:13px 8px;border-radius:10px;
+    background:none;color:#142644;margin:0;line-height:1.4;text-align:left;font-size:14px;white-space:normal}
+  #avisosClube .cn-item:hover,#avisosClube .cn-ler:hover,#avisosClube .cn-filtros button:hover {background:#e7effb}
+  #avisosClube .cn-icone {display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:12px;color:#2458bf;background:#dfebff}
+  #avisosClube .cn-icone svg,#avisosClube .cn-ler svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  #centralLista .cn-icone[data-tipo="cancelamento"],#centralLista .cn-icone[data-tipo="atrasada"] {color:#b7243e;background:#ffe5e9}
+  #centralLista .cn-icone[data-tipo="vaga"],#centralLista .cn-icone[data-tipo="aniversario"] {color:#086746;background:#d5f6ea}
+  #centralLista .cn-icone[data-tipo="avaliacao"],#centralLista .cn-icone[data-tipo="aberta"] {color:#915214;background:#ffedca}
+  #centralLista .cn-texto {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;font-weight:400}
+  #centralLista strong {font-weight:650;letter-spacing:normal;font-size:14px;color:#11213b}
+  #centralLista .cn-nova strong::before {content:"";display:inline-block;width:7px;height:7px;background:#2563eb;border-radius:50%;margin:0 7px 2px 0}
+  #centralLista .cn-descricao {color:#415674;font-size:13px}
+  #centralLista time {color:#586d87;font-size:12px}
+  #avisosClube .cn-ler {color:#164fb9;display:grid;place-items:center;padding:8px;flex:none;min-width:42px;min-height:44px}
+  #atalhosClube {padding:12px 18px 16px;color:#405676}
+  #atalhosClube summary {padding:8px 0;color:#1d4fb0;cursor:pointer;font-weight:600}
+  #recadosClube {padding-top:6px}
+  @media(max-width:520px){
+    #avisosClube[open] {margin:auto auto 0;width:100%;max-width:100%;max-height:88dvh;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+    #avisosClube .cn-filtros {padding:0 10px 8px}
+    #avisosClube .cn-filtros button {font-size:12px;min-height:42px;padding-inline:8px}
+    #avisosClube .cn-item {gap:9px;padding-inline:4px}
+    #avisosClube .cn-icone {width:32px;height:32px}
+    #centralLista li {padding-inline:9px}
+  }
+
+
+  body:not([data-perfil-menu="ADMIN"]) :is(#configPix,#aba-pix),#aba-pix [hidden] {display:none!important}
+  #aba-pix {max-width:1080px;color:#152848;overflow-wrap:anywhere}
+  #aba-pix .pix-topo {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
+  #aba-pix .pix-topo>div {flex:1 1 190px}
+  #aba-pix h3,#aba-pix h4,#aba-pix legend {font-weight:700;line-height:1.4;margin:0;padding:0;font-size:17px;color:#142a4a}
+  #aba-pix h3 {font-size:21px}
+  #aba-pix p,#aba-pix small {color:#51617a;font-weight:400;line-height:1.5;margin:4px 0 0}
+  #aba-pix small {font-size:13px}
+  #pixSituacao {background:#edf2f8;color:#43526c;border-radius:20px;font-size:13px;font-weight:650;padding:6px 12px}
+  #pixSituacao[data-ativo="true"] {background:#e2f8ef;color:#0a6b4e}
+  #aba-pix #pixAviso:not(:empty) {margin:0 0 14px;padding:12px 14px;background:#edf5ff;color:#164b94;border-radius:10px}
+  #aba-pix #pixAviso[data-erro="true"]:not(:empty) {background:#fff1eb;color:#9e3213}
+  #aba-pix .pix-grade {display:grid;grid-template-columns:minmax(0,1.7fr) minmax(285px,1fr);gap:16px;align-items:start}
+  #aba-pix .pix-bloco {display:block;background:#fff;border:1px solid #dce4ef;padding:20px;border-radius:15px;min-width:0;width:auto;max-width:none;margin:0;box-shadow:0 4px 18px #24385206}
+  #aba-pix fieldset {border:0;padding:0;margin:0;min-width:0}
+  #aba-pix .pix-linha {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:14px;align-items:end}
+  #aba-pix label {display:block;color:#263955;font-weight:600;font-size:14px;margin:15px 0 0;min-width:0}
+  #aba-pix :is(input,select) {display:block;width:100%;min-width:0;max-width:none;min-height:44px;margin:6px 0 0;font-size:16px;box-sizing:border-box}
+  #aba-pix .pix-ativar {display:flex;align-items:center;gap:10px;cursor:pointer;background:#f3f7ff;padding:12px;border-radius:10px}
+  #aba-pix #pixAtivo {flex:none;width:19px;height:19px;min-height:0;margin:0;accent-color:#225fe9}
+  #aba-pix .pix-confirmar {border-top:1px solid #e4eaf3;margin-top:20px}
+  #aba-pix button {margin:0;padding:11px 15px;min-height:44px;font-size:14px;white-space:normal}
+  #aba-pix .pix-secundario {color:#174d9e;background:#f3f7ff;border:1px solid #c5dafa;box-shadow:none}
+  #aba-pix .pix-secundario:hover {background:#e8f0ff}
+  #aba-pix button:disabled {opacity:.6;cursor:wait}
+  #aba-pix #pixSalvar,#aba-pix #pixGerar {margin-top:16px;width:100%}
+  #aba-pix #pixGerar:disabled {cursor:default}
+  #aba-pix .pix-previa {text-align:center}
+  #aba-pix .pix-previa p {margin-top:13px;font-size:14px}
+  #aba-pix #pixValor {display:block;font-size:25px;color:#096e55;margin-top:3px}
+  #aba-pix #pixQr {display:block;max-width:100%;width:260px;height:auto;image-rendering:pixelated;margin:12px auto}
+  #aba-pix #pixResultado span,#aba-pix #pixSeguranca,#aba-pix .pix-previa small {display:block;margin-top:6px}
+  #aba-pix .pix-previa small {margin-top:14px}
+  #aba-pix .pix-auditoria {margin-top:16px}
+  #pixHistorico>div {border-top:1px solid #e7ecf5;margin-top:12px;padding-top:12px}
+  #pixHistorico small {display:block}
+  @media(max-width:950px){
+    #aba-pix .pix-grade {grid-template-columns:minmax(0,1fr)}
+  }
+  @media(max-width:620px){
+    #aba-pix .pix-linha {grid-template-columns:minmax(0,1fr);gap:0}
+    #aba-pix .pix-bloco {padding:14px}
+    #aba-pix .pix-topo>div {flex-basis:100%}
+    #aba-pix #pixAtualizar {margin-left:auto}
+  }
+
+
+  body:not([data-tipo-gestao="mensalistas"]) :is(#configBloqueio,#aba-bloqueio,#configPix,#aba-pix) {display:none!important}
+  #regraAtraso {max-width:650px;margin:0;display:block;padding:0}
+  #regraAtraso p {color:#475569;line-height:1.55;margin:8px 0 15px}
+  #regraAtraso .regra-chave {display:flex;gap:10px;align-items:center;font-weight:650;cursor:pointer;margin:18px 0}
+  #ativarBloqueio {margin:0;width:19px;height:19px;min-height:0;accent-color:#225fe9;flex:none}
+  #diasBloqueio {display:block;width:130px;max-width:100%;margin:6px 0 0;font-size:16px}
+  #regraAtraso .regra-nota {color:#1e4681;background:#eff6ff;border-radius:10px;padding:12px 15px}
+  #estadoBloqueio {display:inline-block;margin:6px 0;color:#475569}
+  #bloqueioAtleta:not([hidden]),.bloqueio-presenca {display:block;flex-basis:100%;background:#fff4e4;color:#804214;
+    font-size:14px;font-weight:600;border-radius:10px;padding:10px 14px;margin-top:8px}
+  #anoPagamento {width:auto;max-width:100%;min-width:110px}
+  @media(max-width:640px){#salvarBloqueio,#anoPagamento {width:100%;margin-inline:0}}
+
+  #aba-bloqueio .mc-bloco,#aba-bloqueio #regraAtraso {
+    background:white;border:1px solid #dce4ef;padding:18px;border-radius:14px;
+    max-width:830px;min-width:0;margin:0 0 14px;box-sizing:border-box
+  }
+  #aba-bloqueio fieldset {border:0;margin:0;padding:0;min-width:0}
+  #aba-bloqueio h3 {margin:0 0 10px;color:#152848;font-size:17px}
+  .mc-bloco p,.mc-bloco small {display:block;color:#51617a;line-height:1.5;margin:6px 0 10px}
+  #aba-bloqueio .mc-campos {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:12px;margin:14px 0}
+  #aba-bloqueio .mc-campos label {font-size:14px;font-weight:600;min-width:0;color:#253a56}
+  #aba-bloqueio .mc-campos input {display:block;width:100%;min-width:0;min-height:44px;box-sizing:border-box;margin:6px 0 0;font-size:16px}
+  #aba-bloqueio .mc-campos button {margin:0;min-height:44px}
+  #listaPausas .mc-linha {display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0;border-top:1px solid #e3eaf4}
+  .mc-linha>div {flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
+  .mc-linha span {display:block;color:#546780}
+  #aba-bloqueio .mc-linha button {margin:0;font-size:14px;min-height:38px}
+  #aba-bloqueio .mc-linha .mc-remover {color:#b42318;border:1px solid #ffd2cd;background:#fff6f5}
+  #aba-bloqueio .mc-linha .mc-confirmar {color:white;background:#b42318}
+  #estadoPausas:not(:empty),#edicaoPausa:not([hidden]) {padding:10px 12px;background:#fff6e6;color:#794619;border-radius:8px}
+  #avisoMensalidades[data-situacao="ferias"] {--cor-aviso:#075985;--fundo-aviso:#eff9ff;--linha-aviso:#bce5fb}
+  #avisoPausaPagamento:not([hidden]),#avisoPausaPainel:not([hidden]) {padding:14px;border-radius:12px;color:#155783;background:#eff8ff;overflow-wrap:anywhere}
+  #cardMensalidades.sem-cobranca :is(.grafico-mensalidade-info,.grafico-mensalidade-visual,#descricaoGraficoMensalidade) {display:none!important}
+  @media(max-width:800px) {
+    #aba-bloqueio .mc-campos {grid-template-columns:minmax(0,1fr)}
+    #aba-bloqueio .mc-bloco,#aba-bloqueio #regraAtraso {padding:12px}
+    #aba-bloqueio .mc-linha button {flex:1 1 auto}
+  }
+
+  #mensalidadesAtleta {margin-top:14px}
+  #avisoMensalidades:not([hidden]) {
+    display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:15px 18px;
+    background:var(--fundo-aviso,#f2f6fd);color:var(--cor-aviso,#244c88);
+    border-radius:14px;border:1px solid var(--linha-aviso,#d5e3fa)
+  }
+  #avisoMensalidades[data-situacao="aberto"] {--cor-aviso:#814606;--fundo-aviso:#fffaeb;--linha-aviso:#f7dda2}
+  #avisoMensalidades[data-situacao="atraso"] {--cor-aviso:#a12029;--fundo-aviso:#fff3f2;--linha-aviso:#ffd2cf}
+  #avisoMensalidades[data-situacao="pago"] {--cor-aviso:#006347;--fundo-aviso:#ecfbf4;--linha-aviso:#b5ead5}
+  #iconeMensalidade:not(:empty) {display:grid;place-items:center;width:27px;height:27px;border:2px solid currentColor;border-radius:50%;font-size:17px;font-weight:750}
+  #iconeMensalidade:empty,#mesDoAviso:empty {display:none}
+  #textoMensalidade {flex:1 1 155px;min-width:0;line-height:1.4}
+  #mesDoAviso {display:block;font-size:13px;margin-bottom:2px}
+  #mensagemMensalidades {font-weight:650;font-size:15px}
+  #consultaMensalidades > summary {cursor:pointer;width:fit-content;padding:10px 2px;font-size:14px;color:#194fb7;font-weight:600}
+  #consultaMensalidades .mp-titulo {margin-top:6px}
   /* A mesma seção atende aos dois cadastros. O menu só aparece após a seleção. */
   body:not([data-tipo-gestao="mensalistas"]) #painel [data-painel="mensalistas"],
   body:not([data-tipo-gestao="equipe_amadora"]) #painel [data-painel="equipe_amadora"],
@@ -651,7 +808,8 @@
       <span id="rotuloVisao"></span>
     </button>
     <select class="anoClube" aria-label="Temporada do painel" onchange="clubes.filtrarAno(this.value)" hidden></select>
-    <button type="button" id="avisosTime" aria-label="Avisos da turma" onclick="clubes.avisos()">
+    <button type="button" id="avisosTime" aria-label="Notificações" aria-haspopup="dialog" aria-controls="avisosClube" onclick="clubes.avisos()">
+      <span id="centralContagem" aria-hidden="true" hidden></span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20a2 2 0 0 0 4 0"/></svg>
     </button>
     <span class="iniciais-conta"></span>
@@ -686,6 +844,41 @@
       </div>
     </div>
 
+    <section id="mensalidadesAtleta" aria-label="Mensalidade" hidden>
+      <div id="avisoMensalidades" role="status" aria-atomic="true" hidden>
+        <span id="iconeMensalidade" aria-hidden="true"></span>
+        <div id="textoMensalidade">
+          <span id="mesDoAviso"></span>
+          <span id="mensagemMensalidades"></span>
+        </div>
+        <button type="button" id="repetirMensalidades" onclick="meuPainel.mensalidades.carregar()" hidden>Tentar novamente</button>
+      </div>
+      <div id="bloqueioAtleta" role="status" hidden></div>
+      <details id="consultaMensalidades" hidden>
+        <summary>Consultar histórico</summary>
+        <div class="mp-titulo">
+          <h2 id="tituloMensalidadesAtleta">Minhas mensalidades</h2>
+          <select id="anoMensalidadesAtleta" aria-label="Ano das mensalidades" onchange="meuPainel.mensalidades.exibir()" hidden></select>
+        </div>
+        <div id="extratoMensalidades" hidden>
+          <div class="mp-mensal-resumo">
+            <div>
+              <span id="referenciaAtleta"></span>
+              <strong id="situacaoMensalidade" role="status"></strong>
+              <p id="detalheMensalidade"></p>
+            </div>
+            <div><span>Total pago no ano</span><strong id="totalPagoAtleta"></strong></div>
+            <div><span>Em aberto no ano</span><strong id="totalPendenteAtleta"></strong></div>
+          </div>
+          <p id="notaMensalidades"></p>
+          <details id="detalheExtrato">
+            <summary>Histórico mensal</summary>
+            <ol id="listaMensalidades"></ol>
+          </details>
+        </div>
+      </details>
+    </section>
+
     <div class="mp-titulo">
       <h2>Próximo jogo</h2>
       <button type="button" onclick="mostrarSecao('jogos')">Ver jogos <span aria-hidden="true">→</span></button>
@@ -716,33 +909,6 @@
         </div>
         <div id="erroAtleta" role="alert"></div>
       </div>
-    <section id="mensalidadesAtleta" aria-labelledby="tituloMensalidadesAtleta" hidden>
-      <div class="mp-titulo">
-        <h2 id="tituloMensalidadesAtleta">Minhas mensalidades</h2>
-        <select id="anoMensalidadesAtleta" aria-label="Ano das mensalidades" onchange="meuPainel.mensalidades.exibir()" hidden></select>
-      </div>
-      <div id="avisoMensalidades" class="mp-estado" hidden>
-        <span id="mensagemMensalidades" role="status"></span>
-        <button type="button" id="repetirMensalidades" onclick="meuPainel.mensalidades.carregar()" hidden>Tentar novamente</button>
-      </div>
-      <div id="extratoMensalidades" hidden>
-        <div class="mp-mensal-resumo">
-          <div>
-            <span id="referenciaAtleta"></span>
-            <strong id="situacaoMensalidade" role="status"></strong>
-            <p id="detalheMensalidade"></p>
-          </div>
-          <div><span>Total pago no ano</span><strong id="totalPagoAtleta"></strong></div>
-          <div><span>Em aberto no ano</span><strong id="totalPendenteAtleta"></strong></div>
-        </div>
-        <p id="notaMensalidades"></p>
-        <details id="detalheExtrato">
-          <summary>Histórico mensal</summary>
-          <ol id="listaMensalidades"></ol>
-        </details>
-      </div>
-    </section>
-
     </div>
     <section id="competicoesAtleta" aria-labelledby="tituloCopasAtleta" hidden>
       <div class="mp-titulo">
@@ -910,15 +1076,16 @@
     <!-- ÁREA DE DESTAQUE E ALERTAS -->
 
 <!-- CARD DE SITUAÇÃO DAS MENSALIDADES -->
-<div class="card card-grande painel-destaques card-grafico-individual" data-painel="mensalistas">
+<div id="cardMensalidades" class="card card-grande painel-destaques card-grafico-individual" data-painel="mensalistas">
 
   <div class="painel-destaques-cabecalho">
     <div>
       <h3>Situação das mensalidades</h3>
-      <p>Acompanhamento dos pagamentos do mês atual.</p>
+      <p id="descricaoGraficoMensalidade">Acompanhamento dos pagamentos do mês atual.</p>
     </div>
   </div>
 
+  <p id="avisoPausaPainel" hidden></p>
   <div class="grafico-mensalidade-info">
     <div class="grafico-mensalidade-titulo">
       <p id="mensalidadeDescricao">
@@ -1048,12 +1215,145 @@
   <div class="menu-config">
 
     <button onclick="abrirAbaConfig('usuarios')">👤 Usuários</button>
-    <button onclick="abrirAbaConfig('permissoes')">🔐 Permissões</button>
     <button onclick="abrirAbaConfig('sistema')">⚙️ Sistema</button>
+    <button type="button" id="configBloqueio" onclick="abrirAbaConfig('bloqueio')">Mensalidades</button>
+    <button type="button" id="configPix" onclick="abrirAbaConfig('pix')">Pix</button>
     <button type="button" onclick="abrirAbaConfig('adversarios')">Adversários</button>
     <button type="button" onclick="abrirAbaConfig('locais')">Locais de jogo</button>
 
   </div>
+
+<div id="aba-pix" class="aba-config" style="display:none">
+  <div class="pix-topo">
+    <div><h3>Pix da turma</h3><p id="pixTurmaNome"></p></div>
+    <span id="pixSituacao" hidden></span>
+    <button class="pix-secundario" type="button" id="pixAtualizar">Recarregar</button>
+  </div>
+  <p id="pixAviso" role="status" aria-live="polite"></p>
+  <div class="pix-grade">
+    <form id="pixForm" class="pix-bloco" autocomplete="off">
+      <fieldset id="pixCampos" disabled>
+        <legend>Dados de recebimento</legend>
+        <label class="pix-ativar"><input type="checkbox" id="pixAtivo"> Ativar Pix para mensalidades</label>
+        <div class="pix-linha">
+          <label>Tipo de chave
+            <select id="pixTipo" required>
+              <option value="">Selecione</option>
+              <option value="cpf">CPF</option>
+              <option value="cnpj">CNPJ</option>
+              <option value="telefone">Telefone</option>
+              <option value="email">E-mail</option>
+              <option value="aleatoria">Aleatória</option>
+            </select>
+          </label>
+          <label>Chave Pix
+            <input type="text" id="pixChave" maxlength="120" required autocomplete="off" autocapitalize="none" spellcheck="false">
+          </label>
+        </div>
+        <label>Nome do beneficiário
+          <input type="text" id="pixNome" placeholder="Como consta na conta bancária" maxlength="100" required>
+        </label>
+        <div class="pix-linha">
+          <label>Cidade
+            <input type="text" id="pixCidade" maxlength="80" required>
+          </label>
+          <label>Instituição financeira <small>(opcional)</small>
+            <input type="text" id="pixBanco" maxlength="80">
+          </label>
+        </div>
+        <div class="pix-confirmar">
+          <label>Sua senha do SYNGEST
+            <input type="password" id="pixSenha" autocomplete="current-password" maxlength="256" required aria-describedby="pixSeguranca">
+          </label>
+          <small id="pixSeguranca">Use apenas a senha de acesso ao sistema. Nunca informe a senha do banco.</small>
+          <button type="submit" id="pixSalvar">Salvar configurações</button>
+        </div>
+      </fieldset>
+    </form>
+    <section class="pix-bloco pix-previa" aria-labelledby="pixTitulo">
+      <h4 id="pixTitulo">Prévia do QR Code</h4>
+      <p>Mensalidade da turma</p>
+      <strong id="pixValor">—</strong>
+      <div id="pixResultado" hidden>
+        <canvas width="390" height="390" id="pixQr" role="img" aria-label="Prévia do QR Code Pix da mensalidade"></canvas>
+        <b id="pixDestinatario"></b>
+        <span id="pixChaveQr"></span>
+        <p>Este código pode iniciar um Pix. Confira o beneficiário no app do banco e saia sem concluir a transferência.</p>
+      </div>
+      <p id="pixInstrucao">Preencha a chave, o nome e a cidade para conferir o código antes de salvar.</p>
+      <button type="button" id="pixGerar" class="pix-secundario" disabled>Visualizar QR Code</button>
+      <small>O valor vem da aba Mensalidades. O registro dos pagamentos continua manual no Financeiro.</small>
+    </section>
+  </div>
+  <section class="pix-bloco pix-auditoria" aria-labelledby="pixTituloHistorico">
+    <h4 id="pixTituloHistorico">Últimas alterações</h4>
+    <div id="pixHistorico"></div>
+  </section>
+</div>
+
+
+<div id="aba-bloqueio" class="aba-config" style="display:none">
+  <form class="mc-bloco" id="formValorTurma" onsubmit="event.preventDefault();salvarMensalidade()">
+    <fieldset id="camposValorTurma" disabled>
+      <h3>Mensalidade e vencimento</h3>
+      <div class="mc-campos">
+        <label>Valor mensal (R$)
+          <input type="number" id="valorMensalidade" min="0.01" max="9999999.99" step="0.01" inputmode="decimal" placeholder="Ex. 50,00" required>
+        </label>
+        <label>Dia do vencimento
+          <input id="diaVencimento" type="number" min="1" max="31" step="1" inputmode="numeric" required>
+        </label>
+        <button type="submit">Salvar mensalidade</button>
+      </div>
+      <small id="orientacaoValor"></small>
+      <small>Em meses mais curtos, vale o último dia do mês. O vencimento também se aplica às mensalidades em aberto.</small>
+    </fieldset>
+  </form>
+
+  <section class="mc-bloco" aria-labelledby="tituloPausas">
+    <h3 id="tituloPausas">Períodos sem cobrança</h3>
+    <p>Cadastre cada mês de férias ou recesso da turma. A cobrança volta no primeiro mês que não estiver na lista.</p>
+    <form id="formPausa" onsubmit="event.preventDefault();feriasTurma.salvar()">
+      <fieldset id="camposPausa" disabled>
+        <div class="mc-campos">
+          <label>Mês e ano
+            <input type="month" id="mesPausa" min="1000-01" max="9999-12" placeholder="AAAA-MM" required>
+          </label>
+          <label>Motivo
+            <input type="text" id="motivoPausa" value="Férias" maxlength="100" required>
+          </label>
+          <button type="submit" id="salvarPausa">Adicionar mês</button>
+        </div>
+        <div id="edicaoPausa" hidden>
+          <p id="previaEdicao"></p>
+          <button type="button" class="bt-claro" onclick="feriasTurma.cancelar()">Cancelar edição</button>
+        </div>
+        <small>O motivo aparece no painel dos jogadores. Pagamentos registrados permanecem no caixa. Pendências de outros meses continuam valendo.</small>
+        <div id="listaPausas"></div>
+      </fieldset>
+    </form>
+    <div role="status" id="estadoPausas"></div>
+  </section>
+
+  <form id="regraAtraso" onsubmit="event.preventDefault(); bloqueioMensalidade.salvar()">
+    <h3>Bloqueio por atraso</h3>
+    <p>Defina quando uma mensalidade em atraso impede o jogador de confirmar presença ou entrar na fila de espera desta turma.</p>
+    <label class="regra-chave" for="ativarBloqueio">
+      <input type="checkbox" id="ativarBloqueio" disabled onchange="bloqueioMensalidade.exibir()">
+      Ativar bloqueio automático
+    </label>
+    <div id="prazoBloqueio" hidden>
+      <label for="diasBloqueio">Dias de tolerância após o vencimento</label>
+      <input id="diasBloqueio" type="number" min="0" max="365" step="1" required inputmode="numeric"
+        aria-describedby="exemploBloqueio" oninput="bloqueioMensalidade.prazo()" disabled>
+      <p id="exemploBloqueio"></p>
+    </div>
+    <p class="regra-nota">Ao ativar, o sistema verifica também os meses anteriores, desde o cadastro ou a retomada da cobrança. Confira se os pagamentos estão lançados. Isentos ficam liberados e meses sem cobrança não geram bloqueio.</p>
+    <p>O jogador pode consultar o painel, recusar um jogo ou sair da fila. Confirmações já feitas são mantidas. A promoção na fila volta a valer assim que todas as pendências que causaram o bloqueio forem quitadas.</p>
+    <button type="submit" id="salvarBloqueio" disabled>Salvar regra</button>
+    <span id="estadoBloqueio" role="status"></span>
+  </form>
+</div>
 
 <div id="aba-locais" class="aba-config" style="display:none">
   <div class="time-linha">
@@ -1079,18 +1379,6 @@
     <tbody id="listaUsuarios"></tbody>
   </table>
 </div>
-
-<div id="aba-permissoes" class="aba-config" style="display:none">
-  <h3>Permissões por turma</h3>
-  <p>A mesma conta pode ter um perfil diferente em cada turma. Para mudar o acesso, vá em Usuários e selecione Editar perfil.</p>
-  <h4>Administrador</h4>
-  <p>Gerencia o elenco, os jogos, o financeiro, os relatórios, os usuários e as configurações desta turma. Nas equipes, também gerencia competições e súmulas.</p>
-  <h4>Administrador e jogador</h4>
-  <p>Mantém o acesso de administrador e pode responder aos jogos como atleta. Nas turmas de mensalistas, também pode avaliar os jogos em que esteve presente. Em Usuários, selecione Vincular meu atleta para associar seu cadastro do elenco.</p>
-  <h4>Jogador</h4>
-  <p>Consulta o elenco ativo, os jogos, o ranking e o histórico. Pode ver quem já confirmou e responder à própria convocação dentro do prazo. Nas turmas de mensalistas, também pode avaliar os jogos em que participou.</p>
-</div>
-
 
 <div id="aba-adversarios" class="aba-config" style="display:none">
   <div class="time-linha">
@@ -1119,15 +1407,6 @@
      <input type="text" id="nomeSistema" placeholder="Ex: Nome da Turma">
 
      <button onclick="salvarConfiguracoesSistema()">Salvar</button>
-
-  <div class="preco-mensalidade">
-     <h3>Valor da Mensalidade</h3>
-
-   <input type="number" id="valorMensalidade" aria-label="Mensalidade da turma em reais" min="0.01" max="9999999.99" step="0.01" placeholder="Ex. 50,00">
-   <small id="orientacaoValor"></small>
-
-   <button onclick="salvarMensalidade()">Salvar</button>
-  </div>
 
  <h3>Modalidade</h3>
 
@@ -1293,7 +1572,7 @@
 
 <select id="jogadorPagamento"></select>
 
-<select id="mesPagamento" data-mes-automatico="true" onchange="listarPagantes()">
+<select aria-label="Mês de referência" id="mesPagamento" data-mes-automatico="true" onchange="listarPagantes()">
 <option>Janeiro</option>
 <option>Fevereiro</option>
 <option>Março</option>
@@ -1307,7 +1586,10 @@
 <option>Novembro</option>
 <option>Dezembro</option>
 </select>
+<label for="anoPagamento">Ano de referência</label>
+<select id="anoPagamento" onchange="listarPagantes(); renderPagamentos()"></select>
 
+  <p id="avisoPausaPagamento" role="status" hidden></p>
 <button id="btnPagamento" onclick="registrarPagamento()">
   Registrar Pagamento (R$0)
 </button>
@@ -2113,17 +2395,34 @@
   </form>
 </dialog>
 <dialog id="avisosClube" class="janela-time" aria-labelledby="tituloAvisos">
-  <header><h2 id="tituloAvisos">Avisos</h2><button class="fechar-time" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></header>
-  <div id="recadosClube"></div>
+  <header>
+    <div><h2 id="tituloAvisos">Notificações</h2><p id="centralNome"></p></div>
+    <button type="button" class="fechar-time" onclick="this.closest('dialog').close()" aria-label="Fechar notificações">×</button>
+  </header>
+  <div class="cn-filtros">
+    <button type="button" id="centralTodas" aria-pressed="true">Todas</button>
+    <button type="button" id="centralNovas" aria-pressed="false">Não lidas</button>
+    <button type="button" id="centralLer" hidden>Marcar todas como lidas</button>
+  </div>
+  <div id="centralCorpo">
+    <div id="centralEstado" role="status"></div>
+    <button type="button" id="centralRepetir" hidden>Tentar novamente</button>
+    <ol id="centralLista" aria-label="Últimos 30 dias"></ol>
+    <details id="atalhosClube" hidden>
+      <summary>Agenda e alertas da turma</summary>
+      <div id="recadosClube"></div>
+    </details>
+  </div>
 </dialog>
+
 
 <script src="js/utils.js"></script>
 <script src="js/api.js"></script>
-<script src="js/usuarios.js?v=20261224-avisos"></script>
+<script src="js/usuarios.js?v=20261226-ferias"></script>
 <script src="js/jogadores.js"></script>
-<script src="js/financeiro.js"></script>
-<script src="js/jogos.js?v=20261224-avisos"></script>
-<script src="js/relatorios.js"></script>
+<script src="js/financeiro.js?v=20261226-ferias"></script>
+<script src="js/jogos.js?v=20261227-central"></script>
+<script src="js/relatorios.js?v=20261226-ferias"></script>
 <script src="js/dashboard.js"></script>
 
 <script>
@@ -3064,6 +3363,7 @@ const clubes = (() => {
   }
 
   function encerrar() {
+    central.limpar()
     agendaJogos.limpar()
     locaisJogo.limpar()
     atual = edicao = null
@@ -3084,7 +3384,6 @@ const clubes = (() => {
     el("listaJogosAgendados").textContent = el("historicoJogos").textContent = ""
     el("rivalJogo").hidden = true
     el("cancelarTroca").hidden = true
-    el("avisosTime").classList.remove("com-avisos")
     el("sistema").classList.remove("compacto")
     el("recolherClubes").setAttribute("aria-expanded","true")
     el("recolherClubes").setAttribute("aria-label","Recolher menu")
@@ -3103,6 +3402,7 @@ const clubes = (() => {
     el("tipoConta").textContent = acessos.nomePerfil(turma)
     todos(".iniciais-conta").forEach(n=>n.textContent=iniciais(conta))
     cabecalho()
+    central.iniciar()
     carregar()
   }
 
@@ -3426,7 +3726,6 @@ const clubes = (() => {
 
   function painel() {
     if (!admin() || !document.body.dataset.tipoGestao) {
-      if (mesma(atual)) el("avisosTime").classList.toggle("com-avisos",proximos().length>0)
       return
     }
     const tudo=[...jogosAgendados,...historicoJogos]
@@ -3442,7 +3741,6 @@ const clubes = (() => {
     const filtra = j => !ano || dataJogo(j).startsWith(ano)
     const proximas=proximos().filter(filtra)
     agenda(proximas)
-    el("avisosTime").classList.toggle("com-avisos",proximas.length>0)
     if (!equipe()) return
     const historico=historicoJogos.filter(filtra).sort((a,b)=>ordem(b,a))
     el("equipeJogos").textContent=historico.length
@@ -3494,7 +3792,6 @@ const clubes = (() => {
     const s=atual, c=ativa(), v=++consulta
     const disciplina=el("disciplinaPainel"), gols=el("artilheirosPainel")
     avisosDisciplina=[]
-    el("avisosTime").classList.toggle("com-avisos",proximos().length>0)
     el("nomeCopaGols").textContent=c?nomeCopa(c):""
     todos("[data-equipe] button[onclick='clubes.boletim()']").forEach(bt=>bt.hidden=!c)
     disciplina.textContent=gols.textContent=c?"Consultando súmulas…":"Vincule um jogo a uma competição para acompanhar os atletas."
@@ -3511,7 +3808,6 @@ const clubes = (() => {
       const limite=dados.regulamento?.regras?.limiteAmarelos
       const alertas=dados.atletas.filter(a=>a.suspensao>0 || (limite>1 && a.ciclo===limite-1))
       avisosDisciplina=alertas.map(a=>a.nome+" · "+(a.suspensao?"Suspenso":"Pendurado")+" · "+nomeCopa(c))
-      if (alertas.length) el("avisosTime").classList.add("com-avisos")
       disciplina.replaceChildren()
       for (const a of alertas.slice(0,3)) disciplina.appendChild(atletaLinha(a,a.suspensao?"Suspenso":"Pendurado",a.suspensao?"impedido":"pendurado"))
       if (!alertas.length) disciplina.textContent=dados.jogos.some(j=>j.eventos) ? "Sem alertas de cartões nas súmulas lançadas." : "Ainda não há súmulas finalizadas."
@@ -3530,6 +3826,233 @@ const clubes = (() => {
     if (equipe() && ativa()) sumulas.abrir(ativa())
   }
 
+  // A caixa é da sessão e da turma atuais. Respostas antigas não atualizam outra conta.
+  const central=(()=>{
+    const janela=el("avisosClube"), lista=el("centralLista"), sino=el("avisosTime")
+    const estado=el("centralEstado"), ler=el("centralLer"), repetir=el("centralRepetir")
+    const apenasNovas=el("centralNovas"), todas=el("centralTodas")
+    const data=new Intl.DateTimeFormat("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"America/Sao_Paulo"})
+    const icones={
+      novo:["Novo jogo disponível","M4 6h16v15H4zM4 11h16M8 3v5m8-5v5M9 16h6m-3-3v6"],
+      alteracao:["Jogo atualizado","M4 6h16v15H4zM4 11h16M8 3v5m8-5v5M8 16h8"],
+      cancelamento:["Jogo cancelado","M12 2a10 10 0 1 0 .01 0M9 9l6 6m0-6-6 6"],
+      lembrete:["Vai jogar?","M12 2a10 10 0 1 0 .01 0M12 6v6l4 2"],
+      vaga:["Sua vaga foi confirmada","M12 2a10 10 0 1 0 .01 0M7 12l3 3 7-7"],
+      avaliacao:["Avalie o jogo","M12 2l3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z"],
+      aniversario:["Feliz aniversário!","M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C3 8 6 0 10 4l2 4c9 0 6-8 2-4z"],
+      aberta:["Mensalidade em aberto","M3 5h18v14H3zM3 10h18M7 15h4"],
+      atrasada:["Mensalidade em atraso","M12 2a10 10 0 1 0 .01 0M12 7v6m0 4v.1"]
+    }
+    let itens=[],novas=false,versao=0,gravando=false,pronta=false,token=null
+    const valida=s=>mesma(s) && token && token===localStorage.getItem("token")
+    const pendentes=()=>itens.filter(i=>!i.lida)
+    function atualizarSino(){
+      const n=pendentes().length, contador=el("centralContagem")
+      contador.hidden=!n
+      contador.textContent=n>99?"99+":String(n)
+      sino.setAttribute("aria-label",n ? "Notificações, "+n+(n===1?" não lida":" não lidas") : "Notificações")
+    }
+    function limpar(){
+      versao++
+      token=null
+      itens=[]
+      novas=gravando=pronta=false
+      if(janela.open) janela.close()
+      lista.replaceChildren()
+      estado.textContent=el("centralNome").textContent=""
+      repetir.hidden=ler.hidden=true
+      atualizarSino()
+    }
+    function svg(caminho){
+      const ns="http://www.w3.org/2000/svg",icone=document.createElementNS(ns,"svg"),p=document.createElementNS(ns,"path")
+      icone.setAttribute("viewBox","0 0 24 24")
+      icone.setAttribute("aria-hidden","true")
+      p.setAttribute("d",caminho)
+      icone.append(p)
+      return icone
+    }
+    function textoAviso(i){
+      const d=i.detalhe, final=i.status==="FINALIZADO", cancelado=i.status==="CANCELADO"
+      let titulo=icones[i.tipo][0]
+      let descricao=[d.quando,d.local].filter(Boolean).join(" · ")
+      if(i.tipo==="aniversario") descricao=atual.nome+" deseja a você um dia especial e um novo ano de muitas conquistas!"
+      else if(!i.jogo_id) descricao="Vencimento em "+i.referencia+". Consulte suas mensalidades."
+      else if(i.tipo==="cancelamento") descricao+=" — "+d.motivo
+      else if(i.tipo==="avaliacao" && i.avaliada) titulo="Avaliação enviada"
+      else if(i.tipo!=="avaliacao" && (final || cancelado)){
+        titulo=cancelado?"Partida cancelada":"Partida finalizada"
+        descricao=icones[i.tipo][0]+" · "+descricao
+      }
+      return {titulo,descricao}
+    }
+    function linha(i){
+      const item=criar("li"), botao=criar("button",null,"cn-item")
+      const icone=criar("span",null,"cn-icone"),texto=criar("span",null,"cn-texto")
+      const {titulo,descricao}=textoAviso(i)
+      const quando=criar("time",data.format(new Date(i.criado_em)))
+      quando.dateTime=i.criado_em
+      icone.dataset.tipo=i.tipo
+      icone.append(svg(icones[i.tipo][1]))
+      texto.append(criar("strong",titulo),criar("span",descricao,"cn-descricao"),quando)
+      botao.type="button"
+      botao.append(icone,texto)
+      botao.onclick=()=>abrirItem(i)
+      item.append(botao)
+      if(!i.lida){
+        item.className="cn-nova"
+        const b=criar("button",null,"cn-ler")
+        b.type="button"
+        b.title="Marcar como lida"
+        b.setAttribute("aria-label","Marcar como lida — "+titulo)
+        b.append(svg("M5 12l4 4L19 6"))
+        b.onclick=()=>marcar([i.id])
+        item.append(b)
+      }
+      return item
+    }
+    function desenhar(){
+      atualizarSino()
+      if(!janela.open) return
+      const naoLidas=pendentes(), exibidas=novas?naoLidas:itens
+      todas.setAttribute("aria-pressed",String(!novas))
+      apenasNovas.setAttribute("aria-pressed",String(novas))
+      apenasNovas.textContent=naoLidas.length?"Não lidas ("+naoLidas.length+")":"Não lidas"
+      ler.hidden=!naoLidas.length
+      ler.disabled=gravando
+      repetir.hidden=true
+      estado.textContent=!pronta?"Carregando notificações…":exibidas.length?"":novas?"Você leu todas as notificações.":"Nenhuma notificação nos últimos 30 dias."
+      lista.replaceChildren(...exibidas.map(linha))
+    }
+    async function requisicao(s,ids){
+      const res=await fetch(API+"/central/"+s.id+(ids?"/lidas":"/sincronizar"),{
+        method:ids?"PUT":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+        body:JSON.stringify(ids?{ids}:{}),signal:AbortSignal.timeout(15000)
+      })
+      if(!res.ok){
+        if((res.status===401 || res.status===403) && valida(s)) limpar()
+        throw Error("Central indisponível")
+      }
+      return res.json()
+    }
+    async function consultar(){
+      const s=atual
+      if(!valida(s) || gravando || document.hidden) return
+      const v=++versao
+      try {
+        const registros=await requisicao(s)
+        if(!valida(s) || v!==versao) return
+        if(!Array.isArray(registros)) throw Error()
+        itens=registros.filter(i=>Object.hasOwn(icones,i.tipo))
+        pronta=true
+        desenhar()
+      } catch {
+        if(valida(s) && v===versao && janela.open){
+          estado.textContent="Não foi possível atualizar as notificações."
+          repetir.hidden=false
+        }
+      }
+    }
+    async function marcar(ids){
+      const s=atual
+      if(!valida(s) || gravando || !ids.length) return false
+      const v=++versao
+      gravando=ler.disabled=true
+      try {
+        while(ids.length){
+          const parte=ids.splice(0,500)
+          const dados=await requisicao(s,parte)
+          if(!valida(s) || v!==versao) return false
+          const lidas=new Set(dados.ids)
+          for(const i of itens) if(lidas.has(i.id)) i.lida=true
+          if(lidas.size!==parte.length) throw Error()
+        }
+        return true
+      } catch {
+        if(valida(s) && v===versao){
+          atualizarSino()
+          estado.textContent="Não foi possível salvar a leitura. Atualize e tente novamente."
+          repetir.hidden=false
+        }
+        return false
+      } finally {
+        if(valida(s) && v===versao){
+          ler.disabled=gravando=false
+          if(repetir.hidden) desenhar()
+        }
+      }
+    }
+    async function abrirItem(i){
+      const s=atual
+      if(!valida(s) || gravando || !itens.includes(i)) return
+      if(!i.lida && !await marcar([i.id])) return
+      if(!valida(s) || !janela.open) return
+      janela.close()
+      try {
+        if(!i.jogo_id){
+          const destino=i.tipo==="aniversario"?"nomeAtleta":"mensalidadesAtleta"
+          if(!acessos.jogador()){
+            sessionStorage.setItem("syngest.central",s.id+"/"+destino)
+            return acessos.trocarVisao()
+          }
+          await mostrarSecao("meuPainel")
+          if(valida(s)) focarPainel(destino)
+        } else if(i.tipo==="avaliacao" && !i.avaliada){
+          await verificarAvaliacoesPendentes(i.jogo_id)
+        } else if(i.status==="AGENDADO"){
+          await abrirPartida(i.jogo_id)
+        } else {
+          await mostrarSecao("historico")
+          if(!valida(s)) return
+          const pos=historicoJogos.findIndex(j=>Number(j.id)===i.jogo_id)
+          const corpo=pos>=0?el("jogo-"+pos):null
+          if(corpo && corpo.style.display==="none") toggleJogo(pos)
+          const card=corpo?.closest(".historico-card") || el("cancelado-"+i.jogo_id)
+          card?.scrollIntoView({block:"center"})
+        }
+      } catch {
+        if(valida(s)) mostrarToast("Não foi possível abrir o aviso. Tente novamente.","error")
+      }
+    }
+    function focarPainel(id){
+      if(id==="mensalidadesAtleta") el("consultaMensalidades").open=true
+      el(id).scrollIntoView({block:"center"})
+    }
+    function destinoPessoal(){
+      const salvo=sessionStorage.getItem("syngest.central")
+      sessionStorage.removeItem("syngest.central")
+      if(!salvo || !valida(atual) || !acessos.jogador()) return false
+      for(const id of ["mensalidadesAtleta","nomeAtleta"]){
+        if(salvo===atual.id+"/"+id){focarPainel(id);return true}
+      }
+      return false
+    }
+    function iniciar(){
+      limpar()
+      token=localStorage.getItem("token")
+      consultar()
+    }
+    function abrir(){
+      if(!valida(atual)) return
+      novas=false
+      el("centralNome").textContent=atual.nome+" · Últimos 30 dias"
+      janela.showModal()
+      el("centralCorpo").scrollTop=0
+      desenhar()
+      consultar()
+    }
+    todas.onclick=()=>{novas=false;desenhar()}
+    apenasNovas.onclick=()=>{novas=true;desenhar()}
+    ler.onclick=()=>marcar(pendentes().map(i=>i.id))
+    repetir.onclick=consultar
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden) consultar()})
+    window.addEventListener("storage",e=>{
+      if((e.key==="token" || e.key==="turmaSelecionada" || e.key===null) && !valida(atual)) limpar()
+    })
+    setInterval(()=>{if(!janela.open) consultar()},60000)
+    return {iniciar,limpar,abrir,destinoPessoal}
+  })()
+
+
   function avisos() {
     const lista=el("recadosClube")
     lista.replaceChildren()
@@ -3539,8 +4062,10 @@ const clubes = (() => {
       lista.appendChild(botao)
     }
     for(const aviso of avisosDisciplina) lista.appendChild(criar("p",aviso))
-    if (!lista.childElementCount) lista.textContent="Nenhum aviso no momento."
-    el("avisosClube").showModal()
+    const atalhos=el("atalhosClube")
+    atalhos.open=false
+    atalhos.hidden=!lista.childElementCount
+    central.abrir()
   }
 
   function mudarSecao(id,itens) {
@@ -3568,7 +4093,7 @@ const clubes = (() => {
   }
 
   return {abrirPartida,iniciar,encerrar,carregar,listar,editar,selecionarRival,vinculo,decorar,atualizarConfrontos,
-    painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,
+    painel,novoJogo,estatisticas,boletim,avisos,mudarSecao,recolher,trocar,destinoPessoal:central.destinoPessoal,
     times,identificacao(){
       const clube = criar("span",null,"time-linha")
       clube.append(escudo(atual.nome,atual.imagem),criar("span",atual.nome))
@@ -3698,6 +4223,8 @@ function configurarModoGestao(turma){
   document.body.dataset.tipoGestao = modo
   configurarFinanceiro(modo,turma)
   abaCompeticao.configurar(modo, turma)
+  pixTurma.limpar()
+  limparAniversarios()
   if(!modo){
     acessos.limpar()
     clubes.encerrar()
@@ -3710,7 +4237,7 @@ function configurarModoGestao(turma){
 
 // O toque em uma notificação usa as mesmas permissões da navegação normal.
 async function abrirAvisoPartida(alvo=location.hash){
-  const partes=/^#partida\/(\d+)\/(\d+)(\/historico)?$/.exec(alvo || "")
+  const partes=/^#partida\/(\d+)\/(\d+)(\/historico|\/avaliacao)?$/.exec(alvo || "")
   if(!partes || !localStorage.getItem("token")) return
   const turma=Number(partes[1]),jogo=Number(partes[2])
   if(!Number.isSafeInteger(turma) || !Number.isSafeInteger(jogo)) return
@@ -3724,14 +4251,22 @@ async function abrirAvisoPartida(alvo=location.hash){
   }
   if(location.hash===alvo) history.replaceState(null,"",location.pathname+location.search)
   if(!acessos.podeVer("jogos")) return
-  if(partes[3]) return mostrarSecao("historico")
+  if(partes[3]==="/historico") return mostrarSecao("historico")
+  if(partes[3]==="/avaliacao"){
+    if(turmaDoJogadorMensalista()===turma) await verificarAvaliacoesPendentes(jogo)
+    return
+  }
   await clubes.abrirPartida(jogo)
 }
-function conferirAvisoPartida(){
-  const alvo=sessionStorage.getItem("syngest.partida")
+async function conferirAvisoPartida(){
+  const salvo=sessionStorage.getItem("syngest.partida")
   sessionStorage.removeItem("syngest.partida")
-  if(alvo && !alvo.startsWith("#partida/"+acessos.turmaId()+"/")) return
-  abrirAvisoPartida(alvo || location.hash).catch(()=>mostrarToast("Confira a agenda de jogos."))
+  const alvo=salvo || location.hash
+  if(alvo.startsWith("#partida/") && (!salvo || salvo.startsWith("#partida/"+acessos.turmaId()+"/"))){
+    await abrirAvisoPartida(alvo).catch(()=>mostrarToast("Confira a agenda de jogos."))
+  } else if(!clubes.destinoPessoal() && turmaDoJogadorMensalista()){
+    await verificarAvaliacoesPendentes()
+  }
 }
 if(navigator.serviceWorker){
   navigator.serviceWorker.addEventListener("message",e=>{
@@ -3791,11 +4326,7 @@ async function iniciarSistema(){
     acessos.botaoVisao()
     carregarJogosAgendados()
     await mostrarSecao("meuPainel")
-  conferirAvisoPartida()
-
-  if(turmaSelecionada.tipo_gestao === "mensalistas"){
-    await verificarAvaliacoesPendentes()
-  }
+  await conferirAvisoPartida()
 
 return
 
@@ -3856,18 +4387,16 @@ return
     mostrarSecao("painel")
   }
 
-  mostrarAniversarios()
   mostrarRanking()
   meuPainel.aniversario.carregar()
   carregarJogosAgendados()
-  if(mensalistas && turmaSelecionada.jogador_id) await verificarAvaliacoesPendentes()
 
 let dataSalva = localStorage.getItem("dataJogo")
 
 if(dataSalva){
   document.getElementById("dataJogo").value = dataSalva
 }
-  conferirAvisoPartida()
+  await conferirAvisoPartida()
 
 
 }
@@ -3880,7 +4409,9 @@ function turmaDoJogadorMensalista(){
   return Number(turma.turma_id) || null
 }
 
-async function verificarAvaliacoesPendentes(){
+let consultaAvaliacao = 0
+async function verificarAvaliacoesPendentes(jogoAlvo=null){
+  const consulta=++consultaAvaliacao
 
   try {
     const turmaId = turmaDoJogadorMensalista()
@@ -3889,27 +4420,35 @@ async function verificarAvaliacoesPendentes(){
     const avaliacoes = await apiGet(
       `/avaliacoes/pendentes/${turmaId}`
     )
-    if(turmaId !== turmaDoJogadorMensalista()) return
-
-    if(!Array.isArray(avaliacoes) || avaliacoes.length === 0){
+    if(consulta!==consultaAvaliacao || turmaId!==turmaDoJogadorMensalista()) return
+    if(!Array.isArray(avaliacoes)) throw Error("Consulta indisponível")
+    const jogo=jogoAlvo===null ? avaliacoes[0] : avaliacoes.find(j=>Number(j.jogo_id)===jogoAlvo)
+    if(!jogo){
+      if(jogoAlvo!==null) mostrarToast("Não há avaliação pendente para esta partida.")
       return
     }
 
-    const jogo = avaliacoes[0]
+    // Não substituir notas ou comentários que ainda estão sendo preenchidos.
+    if(window.jogoPendenteAvaliacao && document.getElementById("formularioAvaliacao").style.display==="block"){
+      if(Number(window.jogoPendenteAvaliacao.jogo_id)!==Number(jogo.jogo_id))
+        mostrarToast("Conclua a avaliação aberta antes de avaliar outra partida.")
+      return
+    }
+    fecharModalAvaliacao()
 
     window.jogoPendenteAvaliacao = { ...jogo, turma_id: turmaId }
 
-    const dataJogo = jogo.data
-      ? new Date(jogo.data).toLocaleDateString("pt-BR")
-      : ""
+    const dataJogo = jogo.data ? String(jogo.data).slice(0,10).split("-").reverse().join("/") : ""
 
     document.getElementById("textoJogoAvaliacao").textContent =
       `Jogo de ${dataJogo}${jogo.local ? " — " + jogo.local : ""}. Queremos saber como foi!`
 
     document.getElementById("modalAvaliacaoJogo").style.display = "flex"
+    if(jogoAlvo!==null) abrirFormularioAvaliacao()
 
   } catch(err) {
 
+    if(jogoAlvo!==null) mostrarToast("Não foi possível consultar esta avaliação. Tente novamente.")
     console.error(
       "Erro ao verificar avaliações pendentes:",
       err
@@ -4432,21 +4971,47 @@ function atualizarPainel(){
   `;
 
   
-  atualizarGraficoMensalidades();
+  const pausa=feriasTurma.pausa(cobrancas.hoje())
+  const aviso=document.getElementById("avisoPausaPainel")
+  document.getElementById("cardMensalidades").classList.toggle("sem-cobranca",!!pausa)
+  aviso.hidden=!pausa
+  aviso.textContent=pausa ? cobrancas.mesAtual()+" sem cobrança. Motivo: "+pausa.motivo : ""
+  atualizarGraficoMensalidades()
   atualizarGraficoParticipacoes();
 
 }
 
+// A lista do elenco pode estar desatualizada após uma inativação em outro aparelho.
+let consultaAniversarios=0
+function limparAniversarios(){
+  consultaAniversarios++
+  document.getElementById("listaAniversarios")?.replaceChildren()
+}
+
+async function mostrarAniversarios(){
+  const lista=document.getElementById("listaAniversarios")
+  const visivel=()=>!document.hidden && acessos.administrador() && acessos.podeVer("painel")
+    && document.getElementById("painel")?.classList.contains("ativa")
+  if(!lista || !visivel()) return
+  const turma=acessos.turmaId(), consulta=++consultaAniversarios
+  const atual=()=>consulta===consultaAniversarios && turma===acessos.turmaId() && visivel()
+  lista.textContent="Consultando aniversários…"
+  try{
+    const ativos=await apiGet("/jogadores/"+turma+"?visao=aniversarios")
+    if(atual()) renderizarAniversarios(lista,ativos)
+  }catch{
+    if(atual()) lista.textContent="Não foi possível consultar os aniversários. Abra o painel novamente."
+  }
+}
+
 // Comparar dias civis evita perder o aniversariante após a meia-noite.
-function mostrarAniversarios(){
-  const lista = document.getElementById("listaAniversarios")
-  if (!lista) return
+function renderizarAniversarios(lista,ativos){
   lista.replaceChildren()
   const dataHoje = new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"})
   const hoje = Date.parse(dataHoje+"T00:00:00Z")
   const ano = Number(dataHoje.slice(0,4))
   const proximos = []
-  for (const j of jogadores) {
+  for (const j of ativos) {
     if (j.status!=="ativo" || !j.nascimento) continue
     const nascimento = String(j.nascimento).slice(0,10)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nascimento) || nascimento>=dataHoje) continue
@@ -4480,8 +5045,8 @@ function mostrarAniversarios(){
 }
 
 document.addEventListener("visibilitychange",()=>{
-  if (!document.hidden && acessos.administrador() && document.getElementById("painel")?.classList.contains("ativa"))
-    mostrarAniversarios()
+  if(document.hidden) limparAniversarios()
+  else mostrarAniversarios()
 })
 
 function toggleGrupo(id, el){
@@ -4668,13 +5233,193 @@ function abrirConfiguracoes(){
 }
 
 
+// Configuração administrativa. A prévia nunca envia a senha nem altera o financeiro.
+const pixTurma=(()=>{
+  const el=s=>document.getElementById("pix"+s)
+  const campos={tipo:"Tipo",chave:"Chave",beneficiario:"Nome",cidade:"Cidade",instituicao:"Banco"}
+  const nomes={ativo:"ativação",tipo:"tipo de chave",chave:"chave Pix",beneficiario:"beneficiário",cidade:"cidade",instituicao:"instituição"}
+  const autorizado=()=>acessos.administrador() && acessos.mensalista() && acessos.podeVer("configuracoes")
+  const form=el("Form")
+  let sessao=null
+  const atual=s=>s && sessao===s && autorizado() && s.turma===acessos.turmaId() && s.token===localStorage.getItem("token")
+  function aviso(texto,erro=false){
+    el("Aviso").dataset.erro=String(erro)
+    el("Aviso").textContent=texto
+    if(erro) el("Aviso").scrollIntoView({block:"nearest"})
+  }
+  function travar(ocupado){
+    el("Campos").disabled=ocupado || sessao?.versao==null
+    el("Gerar").disabled=el("Campos").disabled || !(sessao?.valor>0)
+    el("Atualizar").disabled=ocupado
+    el("Salvar").textContent=ocupado && sessao?.versao!=null ? "Aguarde…" : "Salvar configurações"
+  }
+  function ocultarQr(){
+    el("Resultado").hidden=true
+    el("Qr").width=390
+    el("Destinatario").textContent=el("ChaveQr").textContent=""
+    el("Instrucao").hidden=false
+  }
+  function limpar(){
+    sessao=null
+    form.reset()
+    el("Senha").value=""
+    el("Historico").replaceChildren()
+    el("Situacao").hidden=true
+    el("Valor").textContent=el("TurmaNome").textContent=el("Instrucao").textContent=""
+    ocultarQr()
+    travar(false)
+    aviso("")
+  }
+  function dica(){
+    const [modo,texto]=({
+      cpf:["numeric","CPF do titular"],
+      cnpj:["text","CNPJ do titular"],
+      telefone:["tel","Número com DDD"],
+      email:["email","E-mail cadastrado no banco"],
+      aleatoria:["text","Cole a chave completa"]
+    })[el("Tipo").value] || ["text","Informe a chave Pix"]
+    el("Chave").inputMode=modo
+    el("Chave").placeholder=texto
+  }
+  function historico(linhas){
+    const lista=el("Historico")
+    lista.replaceChildren()
+    if(!linhas.length){
+      const p=document.createElement("p")
+      p.textContent="Nenhuma alteração registrada."
+      lista.append(p)
+    }
+    for(const item of linhas){
+      const linha=document.createElement("div"),detalhe=document.createElement("small")
+      const data=new Date(item.criado_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"})
+      linha.textContent=item.administrador+" · "+data+" (Brasília)"
+      detalhe.textContent=(item.ativo?"Pix ativo":"Pix desativado")+" · "+item.alterados.map(k=>nomes[k]).join(", ")
+      linha.append(detalhe)
+      lista.append(linha)
+    }
+  }
+  function valor(v){
+    // A aba Mensalidades também mostra o valor local da turma antes do primeiro salvamento.
+    // Apenas o valor confirmado pelo servidor libera o QR Code.
+    sessao.valor=Number(v)
+    const exibido=sessao.valor>0 ? sessao.valor : getMensalidade()
+    const temValor=Number.isFinite(exibido) && exibido>0
+    el("Valor").textContent=temValor ? formatarMoeda(exibido) : "Sem valor definido"
+    el("Instrucao").textContent=sessao.valor>0 ?
+      "Preencha a chave, o nome e a cidade para conferir o código antes de salvar." :
+      temValor ? "Valor salvo apenas neste navegador. Na aba Mensalidades, clique em “Salvar mensalidade” para liberar o QR Code e a ativação do Pix." :
+      "Defina o valor na aba Mensalidades para ativar o Pix e visualizar o QR Code."
+  }
+  function preencher({config,turma,historico:linhas,valor:v}){
+    ocultarQr()
+    el("TurmaNome").textContent=turma
+    el("Situacao").hidden=false
+    el("Situacao").textContent=config.ativo?"Pix ativo":"Pix desativado"
+    el("Situacao").dataset.ativo=String(config.ativo)
+    el("Ativo").checked=config.ativo
+    for(const [k,id] of Object.entries(campos)) el(id).value=config[k]
+    dica()
+    valor(v)
+    historico(linhas)
+    sessao.versao=config.versao
+  }
+  function desenhar(p){
+    if(!/^[01]{3249}$/.test(p.matriz)) throw Error("Prévia indisponível. Tente novamente.")
+    const ctx=el("Qr").getContext("2d")
+    ctx.fillStyle="#fff"
+    ctx.fillRect(0,0,390,390)
+    ctx.fillStyle="#000"
+    for(let i=0;i<p.matriz.length;i++){
+      if(p.matriz[i]==="1") ctx.fillRect((i%57+4)*6,(Math.floor(i/57)+4)*6,6,6)
+    }
+    valor(p.valor)
+    el("Destinatario").textContent=p.nome+" · "+p.cidade
+    el("ChaveQr").textContent=p.chave
+    el("Instrucao").hidden=true
+    el("Resultado").hidden=false
+    el("Resultado").scrollIntoView({block:"nearest"})
+  }
+  async function executar(acao){
+    const s=sessao
+    if(!atual(s) || s.ocupado || (acao!=="ler" && s.versao==null)) return
+    const url="/turmas/"+s.turma+"/pix"
+    s.ocupado=true
+    travar(true)
+    aviso(acao==="ler"?"Carregando dados do Pix…":"")
+    try{
+      if(acao==="ler"){
+        const dados=await apiGet(url)
+        if(!atual(s)) return
+        preencher(dados)
+        aviso("")
+        return
+      }
+      const dados={ativo:el("Ativo").checked}
+      for(const [k,id] of Object.entries(campos)) dados[k]=el(id).value.trim()
+      ocultarQr()
+      if(acao==="previa"){
+        const p=await apiPost(url+"/previa",dados)
+        if(atual(s)) desenhar(p)
+        return
+      }
+      const versao=s.versao
+      const envio=apiPut(url,{...dados,versao,senha:el("Senha").value})
+      el("Senha").value=""
+      const resposta=await envio
+      if(!atual(s)) return
+      preencher(resposta)
+      aviso(s.versao===versao?"Os dados já estavam atualizados.":"Configurações do Pix salvas.")
+      el("Aviso").scrollIntoView({block:"nearest"})
+    }catch(e){
+      if(atual(s)){
+        const msg=e?.erro || (!(e instanceof TypeError) && e?.message)
+        aviso(msg || "Falha na conexão. Recarregue para conferir os dados do Pix.",true)
+      }
+    }finally{
+      if(s===sessao){
+        if(!atual(s)) limpar()
+        else {
+          s.ocupado=false
+          if(acao==="salvar") el("Senha").value=""
+          travar(false)
+        }
+      }
+    }
+  }
+  function carregar(){
+    limpar()
+    if(!autorizado()) return
+    sessao={turma:acessos.turmaId(),token:localStorage.getItem("token")}
+    return executar("ler")
+  }
+  el("Atualizar").onclick=carregar
+  el("Tipo").onchange=dica
+  form.oninput=e=>{
+    if(e.target!==el("Senha")) ocultarQr()
+    aviso("")
+  }
+  el("Gerar").onclick=()=>{
+    for(const id of Object.values(campos)) if(!el(id).reportValidity()) return
+    return executar("previa")
+  }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    if(form.reportValidity()) return executar("salvar")
+  }
+  return {carregar,limpar}
+})()
+
+
 function abrirAbaConfig(aba){
   if (!acessos.podeVer("configuracoes")) return
+  if((aba==="bloqueio" || aba==="pix") && (!acessos.administrador() || !acessos.mensalista())) return
+  if(aba!=="pix") pixTurma.limpar()
   document.querySelectorAll(".menu-config button").forEach(btn=>{
     btn.classList.toggle("aba-ativa",btn.getAttribute("onclick").includes("'"+aba+"'"))
   })
   if(aba==="adversarios") clubes.listar()
   if(aba==="locais") locaisJogo.carregar()
+  if(aba==="bloqueio") bloqueioMensalidade.carregar()
 
   let abas = document.querySelectorAll(".aba-config")
 
@@ -4691,6 +5436,7 @@ function abrirAbaConfig(aba){
   }
 
   // 🔥 carregamento automático
+  if(aba==="pix") return pixTurma.carregar()
   if(aba === "usuarios"){
     return acessos.listar()
   }
@@ -4880,13 +5626,15 @@ function mostrarPagina(pagina){
 
 async function mostrarSecao(id){
   if (!acessos.podeVer(id)) return
+  if(id!=="configuracoes") pixTurma.limpar()
   if(id === "competicao" && !abaCompeticao.permitida()) return
   if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
   if(id === "painel"){
     const modo = document.body.dataset.tipoGestao
     if(!modo) return
     if(modo === "equipe_amadora") atualizarPainel()
-    mostrarAniversarios()
+  }else{
+    limparAniversarios()
   }
 
   if (id!=="meuPainel") meuPainel.limpar()
@@ -4905,6 +5653,7 @@ async function mostrarSecao(id){
   el.classList.add("ativa")
   el.style.display = "block"
   navegacaoMobile.selecionar(id)
+  if(id==="painel") mostrarAniversarios()
 
   if(id === "financeiro"){
     await atualizarFinanceiro()
@@ -5011,6 +5760,7 @@ if(idFiltros === "filtrosParticipacoes"){
 }
 
 function logout(){
+  sessionStorage.removeItem("syngest.central")
   sessionStorage.removeItem("syngest.partida")
   meuPainel.aniversario.desconectar()
   sessionStorage.removeItem("visaoAtleta")

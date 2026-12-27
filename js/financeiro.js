@@ -15,7 +15,7 @@ const cobrancas = (() => {
   const isento = (j,ref) => j.mensalista_isento===true || ref<String(j.cobranca_desde || "").slice(0,7)
   const elegivel = (j,mes,a=ano()) => {
     const ref = chave(mes,a)
-    return j.status==="ativo" && meses.includes(mes) && !!inicio(j) && ref>=inicio(j) && !isento(j,ref)
+    return j.status==="ativo" && meses.includes(mes) && !!inicio(j) && ref>=inicio(j) && !isento(j,ref) && !feriasTurma.pausa(ref)
   }
   const pagos = (lista,mes,a=ano()) => new Set(lista.filter(p=>p.mes===mes && anoDe(p)===a).map(p=>Number(p.jogador_id)))
 
@@ -29,6 +29,10 @@ const cobrancas = (() => {
       if (registros.length) {
         for (const p of registros) linhas.push({mes,situacao:"Pago",valor:Number(p.valor),data:p.data})
       } else if (inicio(dados) && ref>=inicio(dados) && ref<=dados.referencia) {
+        if(dados.meses_sem_cobranca?.some(p=>p.referencia===ref)){
+          linhas.push({mes,situacao:"Sem cobrança",valor:null})
+          continue
+        }
         const dispensa = isento(dados,ref)
         if (!dispensa) pendentes++
         linhas.push({mes,situacao:dispensa?"Isento":"Pendente",valor:dispensa?null:Number(dados.valor_mensalidade)||null})
@@ -39,6 +43,241 @@ const cobrancas = (() => {
   }
   return {meses,hoje,ano,mesAtual,chave,anoDe,inicio,isento,elegivel,pagos,extrato}
 })()
+
+// Calendário da turma selecionada. O jogador recebe o seu calendário no próprio extrato.
+const feriasTurma = (() => {
+  const el=id=>document.getElementById(id)
+  let periodos=[], turma=null, edicao=null, versao=0, ocupado=false, vencimento=10
+  const pausa=ref=>periodos.find(p=>p.referencia===ref)
+  const nome=ref=>cobrancas.meses[Number(ref.slice(-2))-1]+" de "+ref.slice(0,4)
+  const autorizado=()=>turma!=null && turma===acessos.turmaId() && acessos.administrador() && acessos.mensalista()
+
+  function definirDia(dia){
+    vencimento=Number(dia) || 10
+    el("diaVencimento").value=vencimento
+  }
+
+  function sincronizar(info){
+    periodos=Array.isArray(info?.meses_sem_cobranca) ? info.meses_sem_cobranca : []
+    definirDia(info?.dia_vencimento)
+  }
+
+  function limpar(){
+    versao++
+    turma=edicao=null
+    ocupado=false
+    el("camposPausa").disabled=el("camposValorTurma").disabled=true
+    el("estadoPausas").textContent=""
+    el("listaPausas").replaceChildren()
+    el("edicaoPausa").hidden=true
+  }
+
+  function abrir(info){
+    sincronizar(info)
+    turma=acessos.turmaId()
+    el("camposPausa").disabled=el("camposValorTurma").disabled=false
+    definirValorDaTurma(info.valor_mensalidade)
+    cancelar()
+    atualizar()
+  }
+
+  function atualizar(){
+    invalidarAdimplencia()
+    listarPagantes()
+    mostrarInadimplentes()
+    atualizarPainel()
+    bloqueioMensalidade.prazo()
+  }
+
+  function preencher(p){
+    edicao=p
+    el("mesPausa").value=p?.referencia || cobrancas.hoje()
+    el("motivoPausa").value=p?.motivo || "Férias"
+    el("salvarPausa").textContent=p ? "Salvar alteração" : "Adicionar mês"
+    el("edicaoPausa").hidden=!p
+    el("previaEdicao").textContent=p ? "Editando "+nome(p.referencia)+". Se mudar o mês, a cobrança volta a valer no mês original." : ""
+    el("estadoPausas").textContent=""
+    listar()
+    if(p) el("mesPausa").focus()
+  }
+
+  function cancelar(){preencher(null)}
+
+  function botao(texto,acao,classe="bt-claro"){
+    const b=document.createElement("button")
+    b.type="button"
+    b.className=classe
+    b.textContent=texto
+    b.addEventListener("click",acao)
+    return b
+  }
+
+  function listar(remover=null){
+    const lista=el("listaPausas")
+    lista.replaceChildren()
+    if(!periodos.length) {
+      const vazio=document.createElement("p")
+      vazio.textContent="Nenhum mês dispensado. A cobrança segue a programação normal."
+      lista.append(vazio)
+    }
+    for(const p of periodos){
+      const linha=document.createElement("div"), info=document.createElement("div")
+      const titulo=document.createElement("strong"), detalhe=document.createElement("span")
+      linha.className="mc-linha"
+      titulo.textContent=nome(p.referencia)
+      detalhe.textContent=p.motivo
+      info.append(titulo,detalhe)
+      linha.append(info)
+      if(p===remover){
+        detalhe.textContent="A cobrança voltará a valer e poderá bloquear jogadores com pendências."
+        linha.append(botao("Cancelar",()=>listar()),botao("Reativar cobrança",()=>gravar(p.id,null),"mc-confirmar"))
+      }else{
+        linha.append(botao("Editar",()=>preencher(p)),botao("Excluir",()=>listar(p),"mc-remover"))
+      }
+      lista.append(linha)
+    }
+  }
+
+  async function salvar(){
+    if(!el("formPausa").reportValidity()) return
+    const referencia=el("mesPausa").value, motivo=el("motivoPausa").value.trim()
+    if(!motivo) return el("estadoPausas").textContent="Informe o motivo."
+    if(periodos.some(p=>p.referencia===referencia && p.id!==edicao?.id))
+      return el("estadoPausas").textContent="Este mês já está na lista. Use Editar para mudar o motivo."
+    await gravar(edicao?.id,{referencia,motivo})
+  }
+
+  async function gravar(id,dados){
+    if(ocupado || !autorizado()) return
+    const v=versao, atual=()=>v===versao && autorizado()
+    const url="/turmas/"+turma+"/meses-sem-cobranca"
+    ocupado=el("camposPausa").disabled=true
+    el("estadoPausas").textContent="Salvando…"
+    try {
+      const resposta=!dados ? await apiDelete(url+"/"+id)
+        : id ? await apiPut(url+"/"+id,dados) : await apiPost(url,dados)
+      if(!atual()) return
+      if(!Array.isArray(resposta?.meses_sem_cobranca)) throw Error("Confira o calendário da turma.")
+      periodos=resposta.meses_sem_cobranca
+      cancelar()
+      atualizar()
+      mostrarToast(dados ? "Mês sem cobrança salvo." : "Cobrança reativada para o mês.")
+    } catch(e){
+      if(atual()) el("estadoPausas").textContent=e?.erro || e?.message || "Não foi possível salvar o período."
+    } finally {
+      if(atual()) ocupado=el("camposPausa").disabled=false
+    }
+  }
+  return {limpar,sincronizar,abrir,pausa,salvar,cancelar,definirDia,dia:()=>vencimento}
+})()
+
+const bloqueioMensalidade = (() => {
+  const el = id => document.getElementById(id)
+  const permitido = () => acessos.administrador() && acessos.mensalista()
+  let turma=null, versao=0, ocupado=false
+
+  function prazo(){
+    const campo=el("diasBloqueio"), n=campo.valueAsNumber
+    const texto=el("exemploBloqueio")
+    if(!campo.validity.valid || !Number.isInteger(n)) {
+      texto.textContent="Informe um número inteiro entre 0 e 365."
+      return
+    }
+    const hoje=cobrancas.hoje().split("-").map(Number)
+    if(feriasTurma.pausa(cobrancas.hoje())){
+      texto.textContent="Este mês não gera bloqueio. Pendências anteriores continuam valendo."
+      return
+    }
+    const dia=Math.min(feriasTurma.dia(),new Date(Date.UTC(hoje[0],hoje[1],0)).getUTCDate())
+    const data=new Date(Date.UTC(hoje[0],hoje[1]-1,dia+n))
+    const corte=data.toLocaleDateString("pt-BR",{timeZone:"UTC"})
+    texto.textContent="Para a mensalidade deste mês, o bloqueio começa em "+corte+" se o pagamento continuar em aberto. O prazo é contado em dias corridos."
+  }
+
+  function exibir(){
+    const chave=el("ativarBloqueio")
+    chave.disabled=el("salvarBloqueio").disabled=ocupado || !turma
+    el("diasBloqueio").disabled=chave.disabled || !chave.checked
+    el("prazoBloqueio").hidden=!chave.checked
+    if(chave.checked) prazo()
+  }
+
+  function limpar(){
+    versao++
+    feriasTurma.limpar()
+    turma=null
+    ocupado=false
+    el("ativarBloqueio").checked=false
+    el("diasBloqueio").value="5"
+    el("estadoBloqueio").textContent=""
+    exibir()
+  }
+
+  async function carregar(){
+    limpar()
+    if(!permitido()) return
+    const id=acessos.turmaId(), v=versao
+    const atual=()=>v===versao && permitido() && acessos.turmaId()===id
+    el("estadoBloqueio").textContent="Consultando regra…"
+    try{
+      const info=await apiGet("/turmas/"+id)
+      if(!atual()) return
+      if(Number(info?.id)!==Number(id) || info.tipo_gestao!=="mensalistas" ||
+         (info.bloqueio_atraso_dias!==null && !Number.isInteger(info.bloqueio_atraso_dias))) throw Error()
+      turma=id
+      el("ativarBloqueio").checked=info.bloqueio_atraso_dias!==null
+      el("diasBloqueio").value=info.bloqueio_atraso_dias ?? 5
+    feriasTurma.abrir(info)
+      el("estadoBloqueio").textContent=""
+      exibir()
+    } catch {
+      if(atual()) el("estadoBloqueio").textContent="Não foi possível carregar a regra. Abra a aba novamente."
+    }
+  }
+
+  async function salvar(){
+    if(ocupado || !turma || turma!==acessos.turmaId() || !permitido()) return
+    if(!el("regraAtraso").reportValidity()) return
+    const dias=el("ativarBloqueio").checked ? el("diasBloqueio").valueAsNumber : null
+    const v=versao, atual=()=>v===versao && permitido() && turma===acessos.turmaId()
+    ocupado=true
+    exibir()
+    el("estadoBloqueio").textContent="Salvando…"
+    try{
+      const r=await apiPut("/turmas/"+turma+"/bloqueio-mensalidade",{dias})
+      if(!atual()) return
+      if(r?.bloqueio_atraso_dias!==dias) throw Error("Não foi possível confirmar a regra.")
+      el("estadoBloqueio").textContent=""
+      mostrarToast(dias===null ? "Bloqueio por atraso desativado." : "Regra de bloqueio salva.")
+    } catch(e) {
+      if(atual()) el("estadoBloqueio").textContent=e?.message || "Não foi possível salvar a regra."
+    } finally {
+      if(atual()){ocupado=false;exibir()}
+    }
+  }
+  return {limpar,carregar,salvar,exibir,prazo}
+})()
+
+function anoPagamentoSelecionado(){
+  return Number(document.getElementById("anoPagamento").value) || cobrancas.ano()
+}
+
+function listarAnosPagamento(){
+  const campo=document.getElementById("anoPagamento")
+  const atual=cobrancas.ano(), escolhido=anoPagamentoSelecionado()
+  let primeiro=atual
+  for(const j of jogadores){
+    const a=Number(cobrancas.inicio(j).slice(0,4))
+    if(a>=1000 && a<primeiro) primeiro=a
+  }
+  for(const p of pagamentos){
+    const a=cobrancas.anoDe(p)
+    if(a>=1000 && a<primeiro) primeiro=a
+  }
+  campo.replaceChildren()
+  for(let a=atual;a>=primeiro;a--) campo.add(new Option(String(a),String(a)))
+  campo.value=escolhido>=primeiro && escolhido<=atual ? String(escolhido) : String(atual)
+}
 
 let valorDaTurma = 0
 
@@ -58,11 +297,16 @@ function listarPagantes() {
   const anterior = seletor.value
   seletor.replaceChildren()
   if (document.body.dataset.tipoGestao!=="mensalistas") return
-  const ano = cobrancas.ano()
+  listarAnosPagamento()
+  const ano = anoPagamentoSelecionado()
+  const pausa=feriasTurma.pausa(cobrancas.chave(mes,ano))
+  const aviso=document.getElementById("avisoPausaPagamento")
+  aviso.hidden=!pausa
+  aviso.textContent=pausa ? mes+" de "+ano+" sem cobrança. Motivo: "+pausa.motivo+". Os pagamentos anteriores foram mantidos." : ""
   const aptos = jogadores.filter(j=>cobrancas.elegivel(j,mes,ano))
   const placeholder = document.createElement("option")
   placeholder.value = ""
-  placeholder.textContent = aptos.length ? "Selecione o jogador" : "Nenhum jogador com cobrança neste mês"
+  placeholder.textContent = pausa ? "Mês sem cobrança" : aptos.length ? "Selecione o jogador" : "Nenhum jogador com cobrança neste mês"
   seletor.append(placeholder)
   for (const j of aptos) {
     const opcao = document.createElement("option")
@@ -86,6 +330,10 @@ function configurarFinanceiro(modo,turma){
   const equipe = modo === "equipe_amadora"
   const campo = id => document.getElementById(id)
 
+  campo("anoPagamento").replaceChildren()
+  bloqueioMensalidade.limpar()
+  feriasTurma.sincronizar(modo==="mensalistas" ? turma : null)
+  campo("avisoPausaPagamento").hidden=true
   if(!modo){
     // Evita reaproveitar lançamentos da sessão anterior.
     valorDaTurma = 0
@@ -161,10 +409,11 @@ async function registrarPagamento(){
   }
 
   let mes = document.getElementById("mesPagamento").value
+  const ano=anoPagamentoSelecionado()
 
-  if (!cobrancas.elegivel(jogador,mes)) return mostrarToast("Este jogador não tem cobrança neste mês.")
+  if (!cobrancas.elegivel(jogador,mes,ano)) return mostrarToast("Este jogador não tem cobrança neste mês.")
   if (!valorDaTurma) return mostrarToast("Confira a mensalidade em Configurações.")
-  const pagamentoExistente = cobrancas.pagos(pagamentos,mes).has(jogadorId)
+  const pagamentoExistente = cobrancas.pagos(pagamentos,mes,ano).has(jogadorId)
 
   if (pagamentoExistente) {
     mostrarToast("Esse jogador já pagou esse mês!")
@@ -185,6 +434,7 @@ async function registrarPagamento(){
   let pagamento = {
     jogador_id: jogador.id,
     mes: mes,
+    ano_referencia: ano,
     valor: valorDaTurma,
     turma_id: turmaId
   }
@@ -218,6 +468,7 @@ function selecionarMesAtual() {
   if (!seletor) return;
 
   seletor.value = cobrancas.mesAtual()
+  document.getElementById("anoPagamento").value=String(cobrancas.ano())
 }
 
 async function carregarPagamentos(){
@@ -256,7 +507,7 @@ function mostrarPagamentos(){
   lista.innerHTML = ""
 
   let pagamentosPorMes = {}
-  const ano = cobrancas.ano()
+  const ano = anoPagamentoSelecionado()
 
   // 🔹 Agrupar por mês
   for(let i=0;i<pagamentos.length;i++){
@@ -297,7 +548,7 @@ if(!chave) return
       <td colspan="5"
         style="cursor:pointer;font-weight:bold;background:#eee;text-align:left;padding-left:20px"
         onclick="toggleMes('${mes}', this)">
-        ▶ ${mes}
+        ▶ ${mes} de ${ano}
       </td>
     `
 
@@ -683,11 +934,15 @@ async function salvarMensalidade(){
   const campo = document.getElementById("valorMensalidade")
   const valor = Number(campo.value)
   if (!(valor>0) || !campo.checkValidity()) return mostrarToast("Informe um valor positivo com até duas casas decimais.")
+  const dia=document.getElementById("diaVencimento").valueAsNumber
+  if(!Number.isInteger(dia) || dia<1 || dia>31) return mostrarToast("Informe um dia entre 1 e 31.")
   const turma = Number(acessos.turmaId())
   try {
-    const salvo = await apiPut("/turmas/"+turma+"/mensalidade",{valor})
+    const salvo = await apiPut("/turmas/"+turma+"/mensalidade",{valor,dia_vencimento:dia})
     if (!turmaFinanceiraAtual(turma) || !acessos.administrador()) return
     definirValorDaTurma(salvo.valor_mensalidade)
+    feriasTurma.definirDia(salvo.dia_vencimento)
+    bloqueioMensalidade.prazo()
     setMensalidade(valorDaTurma)
     mostrarToast("Mensalidade salva para a turma.")
   } catch (e) {
@@ -1026,7 +1281,7 @@ function mostrarPagamentosMobile(){
 
   let grupos = {}
 
-  const ano = cobrancas.ano()
+  const ano = anoPagamentoSelecionado()
   pagamentos.forEach(p => {
     if (cobrancas.anoDe(p)!==ano) return
     let mes = p.mes || p.mes_pagamento || extrairMes(p.data)
@@ -1046,7 +1301,7 @@ container.innerHTML = Object.keys(grupos).map(mes => {
 
     <!-- 🔹 MÊS -->
     <div class="mes-card" onclick="toggleMesMobile('${chave}')">
-  ▶ ${mes}
+  ▶ ${mes} de ${ano}
     </div>
 
     <div id="grupo_${chave}" style="display:none">
@@ -1137,7 +1392,13 @@ async function atualizarFinanceiro(){
   if(modo === "mensalistas"){
     const id = Number(acessos.turmaId())
     cargas.push(carregarPagamentos(),carregarJogadores(),apiGet("/turmas/"+id).then(t=>{
-      if (turmaFinanceiraAtual(id) && acessos.administrador()) definirValorDaTurma(t.valor_mensalidade)
+      if (turmaFinanceiraAtual(id) && acessos.administrador()){
+        feriasTurma.sincronizar(t)
+        definirValorDaTurma(t.valor_mensalidade)
+        listarPagantes()
+        mostrarInadimplentes()
+        atualizarPainel()
+      }
     }))
   }
   await Promise.all(cargas)

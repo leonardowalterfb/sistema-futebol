@@ -384,12 +384,19 @@ const meuPainel = (() => {
   })()
 
   const mensalidades = (() => {
-    let consulta = 0, dados = null
+    let consulta = 0, dados = null, proximaConsulta
     const ano = () => el("anoMensalidadesAtleta")
 
     function limpar() {
       consulta++
       dados = null
+      clearTimeout(proximaConsulta)
+      el("consultaMensalidades").open = false
+      el("consultaMensalidades").hidden = true
+      el("bloqueioAtleta").hidden=true
+      el("bloqueioAtleta").textContent=""
+      el("avisoMensalidades").removeAttribute("data-situacao")
+      el("mesDoAviso").textContent = el("iconeMensalidade").textContent = ""
       for (const id of ["mensalidadesAtleta","avisoMensalidades","extratoMensalidades","anoMensalidadesAtleta"]) el(id).hidden = true
       for (const id of ["anoMensalidadesAtleta","mensagemMensalidades","referenciaAtleta","situacaoMensalidade",
         "detalheMensalidade","totalPagoAtleta","totalPendenteAtleta","notaMensalidades","listaMensalidades"]) el(id).replaceChildren()
@@ -407,10 +414,10 @@ const meuPainel = (() => {
       const situacao = el("situacaoMensalidade")
       el("referenciaAtleta").textContent = corrente ? mensal+" de "+a : "Resumo de "+a
       const isento = corrente ? dados.mensalista_isento : linhas.length>0 && linhas.every(l=>l.situacao==="Isento")
-      situacao.textContent = isento ? "Mensalista isento" : corrente ? atual?.situacao || "Sem cobrança"
+      situacao.textContent = corrente && atual?.situacao==="Sem cobrança" ? "Sem cobrança" : isento ? "Mensalista isento" : corrente ? atual?.situacao || "Sem cobrança"
         : pendentes ? "Pendente" : "Sem pendências"
-      situacao.dataset.estado = isento ? "Isento" : situacao.textContent==="Pendente" ? "Pendente" : "Pago"
-      el("detalheMensalidade").textContent = isento ? "Sem cobrança de mensalidade."
+      situacao.dataset.estado = isento || atual?.situacao==="Sem cobrança" ? "Isento" : situacao.textContent==="Pendente" ? "Pendente" : "Pago"
+      el("detalheMensalidade").textContent = isento || (corrente && atual?.situacao==="Sem cobrança") ? "Sem cobrança de mensalidade."
         : !corrente ? "Situação do ano selecionado."
         : atual?.situacao==="Pago" ? "Pagamento de "+formatarMoeda(atual.valor)+" registrado."
         : valor>0 ? "Mensalidade de "+formatarMoeda(valor) : "Valor ainda não definido pela turma."
@@ -437,19 +444,67 @@ const meuPainel = (() => {
       el("detalheExtrato").hidden = !linhas.length
     }
 
-    async function carregar() {
-      if (!ativo() || !acessos.mensalista() || el("dadosAtleta").hidden) return
-      limpar()
-      const v = consulta
-      const atual = () => v===consulta && ativo() && acessos.mensalista() && !el("dadosAtleta").hidden
-      el("mensalidadesAtleta").hidden = el("avisoMensalidades").hidden = false
-      el("mensagemMensalidades").textContent = "Carregando suas mensalidades…"
-      el("repetirMensalidades").hidden = true
+    // Só a competência do servidor define o aviso, inclusive ao consultar outro ano.
+    function mostrarMes(d) {
+      const ref = d.referencia
+      const anoAtual = Number(ref.slice(0,4))
+      const mes = cobrancas.meses[Number(ref.slice(-2))-1]
+      const hoje = d.hoje || new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"})
+      const pago = d.pagamentos.some(p=>p.mes===mes && cobrancas.anoDe(p)===anoAtual)
+      let estado, texto, icone
+      const pausa=d.meses_sem_cobranca?.find(p=>p.referencia===ref)
+      const dia=Math.min(Number(d.dia_vencimento)||10,new Date(Date.UTC(anoAtual,Number(ref.slice(-2)),0)).getUTCDate())
+      if(pausa){
+        estado="ferias"; icone="i"
+        texto=pausa.motivo.toLowerCase()==="férias"
+          ? "Sua turma está de férias. Não haverá cobrança de mensalidade neste mês."
+          : "Não haverá cobrança de mensalidade neste mês. Motivo: "+pausa.motivo
+        if(pago) texto+=" Seu pagamento já registrado continua no histórico."
+      } else if (cobrancas.isento(d,ref)) {
+        estado="isento"; icone="✓"; texto="Você está isento da mensalidade deste mês."
+      } else if (pago) {
+        estado="pago"; icone="✓"; texto=d.bloqueio_mensalidade ? "A mensalidade deste mês está paga." : "Você está com a mensalidade em dia."
+      } else if (!cobrancas.inicio(d) || cobrancas.inicio(d)>ref) {
+        estado="isento"; icone="i"; texto="Sem cobrança neste mês."
+      } else if (hoje.slice(0,7)===ref && Number(hoje.slice(-2))>=dia) {
+        estado="atraso"; icone="!"; texto="Você está com a mensalidade deste mês em atraso."
+      } else {
+        estado="aberto"; icone="!"; texto="Atenção! Você possui uma mensalidade em aberto."
+      }
+      el("avisoMensalidades").dataset.situacao = estado
+      el("mesDoAviso").textContent = (estado==="ferias" ? "Sem cobrança · " : "")+mes+" de "+anoAtual
+      el("iconeMensalidade").textContent = icone
+      if (el("mensagemMensalidades").textContent!==texto) el("mensagemMensalidades").textContent = texto
+      const aviso=el("bloqueioAtleta")
+      aviso.hidden=!d.bloqueio_mensalidade
+      aviso.textContent=d.bloqueio_mensalidade
+        ? "Confirmações e fila de espera bloqueadas. Há uma pendência de "+d.bloqueio_mensalidade+". Consulte o histórico e regularize com o administrador."
+        : ""
+      if(jogo && !el("partidaAtleta").hidden) presenca()
+      return estado==="aberto" || estado==="atraso"
+    }
+
+    async function carregar(atualizar=false) {
+      const turma = acessos.turmaId()
+      const visivel = () => ativo() && acessos.mensalista() && turma===acessos.turmaId() && !el("dadosAtleta").hidden
+      if (!visivel()) return
+      if (!atualizar) {
+        limpar()
+        el("mensalidadesAtleta").hidden = el("avisoMensalidades").hidden = false
+        el("mensagemMensalidades").textContent = "Consultando sua mensalidade…"
+        el("repetirMensalidades").hidden = true
+      }
+      const v = ++consulta
+      const atual = () => v===consulta && visivel()
       try {
-        const d = await apiGet("/meu-painel/"+acessos.turmaId()+"/mensalidades")
+        const d = await apiGet("/meu-painel/"+turma+"/mensalidades")
         if (!atual()) return
-        if (!d?.referencia || !Array.isArray(d.pagamentos)) throw Error()
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(d?.referencia) || !Array.isArray(d.pagamentos)) throw Error()
+        const anterior = ano().value
+        const mesmoMes = d.referencia===dados?.referencia
         dados = d
+        const pendente = mostrarMes(d)
+        ano().replaceChildren()
         const anoAtual = Number(d.referencia.slice(0,4))
         const anos = new Set([anoAtual,...d.pagamentos.map(cobrancas.anoDe).filter(Boolean)])
         const primeiro = Number(cobrancas.inicio(d).slice(0,4)) || anoAtual
@@ -459,19 +514,25 @@ const meuPainel = (() => {
           item.value = String(a)
           ano().append(item)
         }
-        ano().value = String(anoAtual)
+        ano().value = mesmoMes && anos.has(Number(anterior)) ? anterior : String(anoAtual)
         exibir()
         ano().hidden = anos.size<2
-        el("avisoMensalidades").hidden = true
-        el("extratoMensalidades").hidden = false
+        el("consultaMensalidades").hidden = el("extratoMensalidades").hidden = false
+        // Atualiza a pendência no painel aberto sem interromper a resposta ao jogo.
+        proximaConsulta = setTimeout(()=>{
+          if (atual() && !document.hidden) carregar(true)
+        },pendente || d.bloqueio_mensalidade ? 60000 : 15*60000)
       } catch {
         if (!atual()) return
-        el("mensagemMensalidades").textContent = "Não foi possível consultar suas mensalidades."
+        limpar()
+        el("mensalidadesAtleta").hidden = el("avisoMensalidades").hidden = false
+        el("mensagemMensalidades").textContent = "Não foi possível consultar a mensalidade deste mês."
         el("repetirMensalidades").hidden = false
+        if(jogo && !el("partidaAtleta").hidden) presenca()
       }
     }
 
-    return {limpar,carregar,exibir}
+    return {limpar,carregar,exibir,bloqueado:()=>!!dados?.bloqueio_mensalidade}
   })()
 
   const competicoes = (() => {
@@ -779,13 +840,14 @@ const meuPainel = (() => {
     el("vagasAtleta").innerHTML=vagasJogo.resumo(jogo.vagas)
     el("vagasAtleta").hidden=!jogo.vagas
     status.textContent = enviando ? "Salvando…" : sim ? "Presença confirmada" : nao ? "Você não vai"
-      : espera ? vagasJogo.posicao(jogo) : "Aguardando sua resposta"
+      : espera ? vagasJogo.posicao(jogo) : mensalidades.bloqueado() ? "Confirmação bloqueada" : "Aguardando sua resposta"
     el("vouAtleta").hidden = sim || espera
     el("vouAtleta").textContent = vagasJogo.lotado(jogo.vagas) ? "Entrar na fila" : "Confirmar presença"
     el("naoVouAtleta").hidden = nao
     el("naoVouAtleta").textContent = espera ? "Sair da fila" : sim ? "Alterar para “Não vou”" : "Não vou"
     acompanharFila()
-    el("vouAtleta").disabled = el("naoVouAtleta").disabled = enviando
+    el("vouAtleta").disabled = enviando || mensalidades.bloqueado()
+    el("naoVouAtleta").disabled = enviando
     prazo()
   }
 
@@ -848,6 +910,7 @@ const meuPainel = (() => {
 
   async function responder(resposta) {
     if (!ativo() || !jogo || enviando || !["CONFIRMADO","RECUSADO"].includes(resposta)) return
+    if (resposta==="CONFIRMADO" && mensalidades.bloqueado()) return mensalidades.carregar(true)
     if (Date.now() >= fim) return carregar()
     const v = versao
     enviando = true
@@ -863,6 +926,7 @@ const meuPainel = (() => {
       mostrarToast(vagasJogo.mensagem(p))
     } catch (e) {
       if (v===versao && ativo()) el("erroAtleta").textContent = e?.erro || (e instanceof TypeError ? "" : e?.message) || "Não foi possível salvar. Tente novamente."
+      if (v===versao && ativo() && acessos.mensalista()) mensalidades.carregar(true)
     } finally {
       if (v===versao) {
         enviando = false

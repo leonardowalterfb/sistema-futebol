@@ -194,6 +194,7 @@ async function preencherVagas(db,jogo,entrada=null){
       WHERE p.jogo_id=$1 AND p.fila_desde IS NOT NULL
         AND (p.convidado_id IS NOT NULL OR EXISTS (
           SELECT 1 FROM jogadores a WHERE a.id=p.jogador_id AND a.turma_id=$3 AND a.status='ativo'
+            AND ${pendenciaInscricaoSQL("a")} IS NULL
         ))
       ORDER BY p.fila_desde,p.id
       LIMIT GREATEST(0,$2::int - (SELECT COUNT(*) FROM presencas WHERE jogo_id=$1 AND resposta='CONFIRMADO'))
@@ -211,6 +212,13 @@ async function registrarInscricao(db,jogo,jogadorId,convidadoId,resposta){
     [jogo.id,jogadorId,convidadoId])
   exigirSumula(p,"Presença deste participante não encontrada.",404)
   const pedido = resposta==="CONFIRMADO"
+  if(pedido && jogadorId!=null && p.resposta!=="CONFIRMADO"){
+    const {rows:[alvo]}=await db.query(`SELECT ${pendenciaInscricaoSQL("a")} AS atraso
+      FROM jogadores a WHERE a.id=$1 AND a.turma_id=$2`,[jogadorId,jogo.turma_id])
+    exigirSumula(alvo,"Jogador não encontrado nesta turma.",404)
+    exigirSumula(!alvo.atraso,"Confirmação e fila bloqueadas. Mensalidade pendente de "+alvo.atraso+".",403)
+  }
+
   // Repetir o pedido não perde a posição, nem devolve uma vaga já garantida.
   if(!(pedido && (p.espera || p.resposta==="CONFIRMADO"))){
     const entrar = pedido && jogo.limite_vagas!=null
@@ -342,6 +350,18 @@ app.get(
     try {
 
       const { turmaId } = req.params
+
+      // O painel consulta o status atual sem trazer fotos e o resto do cadastro.
+      if(req.query.visao === "aniversarios"){
+        if(req.usuarioTurma?.perfil !== "ADMIN") return res.status(403).json({erro:"Apenas administradores desta turma podem acessar este recurso."})
+        const {rows}=await pool.query(
+          `SELECT nome, nascimento::date::text AS nascimento, status
+             FROM jogadores
+            WHERE turma_id=$1 AND status='ativo' AND nascimento IS NOT NULL`,
+          [turmaId]
+        )
+        return res.json(rows)
+      }
 
       // JOGADOR
       if(req.usuarioTurma?.perfil === "JOGADOR" || req.query.visao === "jogador"){
@@ -558,7 +578,10 @@ if(!pode){
 
     const cpfLimpo = d.cpf.replace(/\D/g, "")
 
-await pool.query(
+const dbEdicao = await pool.connect()
+try {
+  await dbEdicao.query("BEGIN")
+  await dbEdicao.query(
   `UPDATE jogadores SET
   nome=$1,
   telefone=$2,
@@ -587,6 +610,14 @@ d.numero_camisa || null,
 id,d.mensalista_isento ?? null,turmaId
   ]
 )
+  if (d.mensalista_isento != null) await reverFilas(dbEdicao,turmaId,id)
+  await dbEdicao.query("COMMIT")
+} catch(err) {
+  await dbEdicao.query("ROLLBACK").catch(()=>{})
+  throw err
+} finally {
+  dbEdicao.release()
+}
 
     res.json({ ok: true })
 
@@ -764,7 +795,7 @@ if(!pode){
 })
 
 // ================= PAGAMENTOS =================
-// A competência é o mês selecionado no ano do lançamento, no horário de Brasília.
+// A competência é separada da data do recebimento. Nos pagamentos antigos vale o ano da data.
 const mesesCobranca = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho",
   "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"]
 
@@ -775,6 +806,113 @@ async function validarIsencao(turma, valor) {
   return !!r.rowCount
 }
 
+// Vencimento limitado ao último dia do mês, mais a tolerância em dias corridos.
+// O alias é interno. Uma mensalidade anterior em aberto continua valendo na virada do mês.
+function pendenciaInscricaoSQL(atleta) {
+  const meses = mesesCobranca.map(m=>"'"+m+"'").join(",")
+  return `(SELECT to_char(c.mes,'MM/YYYY')
+    FROM turmas regra
+    CROSS JOIN LATERAL generate_series(
+      date_trunc('month',GREATEST(${atleta}.data_cadastro::date,${atleta}.cobranca_desde)::timestamp),
+      date_trunc('month',((now() AT TIME ZONE 'America/Sao_Paulo')::date - regra.bloqueio_atraso_dias)::timestamp),
+      interval '1 month') c(mes)
+    WHERE regra.id=${atleta}.turma_id AND regra.tipo_gestao='mensalistas'
+      AND regra.bloqueio_atraso_dias IS NOT NULL AND ${atleta}.status='ativo'
+      AND ${atleta}.mensalista_isento IS NOT TRUE AND ${atleta}.data_cadastro IS NOT NULL
+      AND LEAST(c.mes::date + (regra.dia_vencimento-1),
+                (c.mes + interval '1 month')::date - 1) + regra.bloqueio_atraso_dias
+          <= (now() AT TIME ZONE 'America/Sao_Paulo')::date
+      AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f
+                      WHERE f.turma_id=regra.id AND f.referencia=c.mes::date)
+      AND NOT EXISTS (
+        SELECT 1 FROM pagamentos pg WHERE pg.turma_id=regra.id AND pg.jogador_id=${atleta}.id
+          AND pg.mes=(ARRAY[${meses}])[EXTRACT(MONTH FROM c.mes)::int]
+          AND COALESCE(pg.ano_referencia,EXTRACT(YEAR FROM pg.data)::int)=EXTRACT(YEAR FROM c.mes)::int)
+    ORDER BY c.mes LIMIT 1)`
+}
+
+// Quem já estava na fila mantém a ordem. Só ocupa uma vaga se estiver liberado.
+async function reverFilas(db,turmaId,atleta=null) {
+  const {rows}=await db.query(`SELECT j.id,j.turma_id,j.limite_vagas FROM jogos j
+    WHERE j.turma_id=$1 AND j.status='AGENDADO' AND j.limite_vagas IS NOT NULL
+      AND ${inicioPartida}>clock_timestamp()
+      AND EXISTS (SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.fila_desde IS NOT NULL
+        AND ($2::int IS NULL OR p.jogador_id=$2))
+    ORDER BY j.id FOR UPDATE OF j`,[turmaId,atleta])
+  for(const jogo of rows) await preencherVagas(db,jogo)
+}
+
+// A turma é bloqueada durante a alteração. O lançamento de pagamentos usa
+// FOR SHARE na mesma linha para conferir o calendário após uma eventual espera.
+const calendarioTurmaSQL = `COALESCE((SELECT json_agg(json_build_object(
+  'id',f.id,'referencia',to_char(f.referencia,'YYYY-MM'),'motivo',f.motivo)
+  ORDER BY f.referencia DESC) FROM meses_sem_cobranca f WHERE f.turma_id=t.id),'[]'::json)`
+
+async function alterarCobranca(req,res,operacao) {
+  const turma=req.params.turmaId
+  let db
+  try {
+    db=await pool.connect()
+    await db.query("BEGIN")
+    const acesso=await db.query("SELECT id FROM turmas WHERE id=$1 AND tipo_gestao='mensalistas' FOR UPDATE",[turma])
+    exigirSumula(acesso.rowCount,"Esta turma não trabalha com mensalidades.",403)
+    const retorno=await operacao(db,turma)
+    await reverFilas(db,turma)
+    await db.query("COMMIT")
+    res.status(req.method==="POST" ? 201 : 200).json(retorno)
+  } catch(err) {
+    if(db) await db.query("ROLLBACK").catch(()=>{})
+    if(err.statusSumula) return res.status(err.statusSumula).json({erro:err.message})
+    if(err.code==="23505") return res.status(409).json({erro:"Este mês já está cadastrado sem cobrança."})
+    console.error("Erro ao salvar configurações de mensalidade:",err.code)
+    res.status(500).json({erro:"Não foi possível salvar as configurações de mensalidade."})
+  } finally {
+    db?.release()
+  }
+}
+
+function alterarMesSemCobranca(req,res) {
+  const excluir=req.method==="DELETE", inserir=req.method==="POST"
+  const id=Number(req.params.periodoId)
+  if(!inserir && (!Number.isInteger(id) || id<1 || id>2147483647))
+    return res.status(400).json({erro:"Período inválido."})
+  const {referencia,motivo="Férias"}=req.body || {}
+  if(!excluir) {
+    if(typeof referencia!=="string" || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(referencia))
+      return res.status(400).json({erro:"Informe o mês e o ano."})
+    if(typeof motivo!=="string" || !motivo.trim() || motivo.trim().length>100 || /[<>\u0000-\u001f]/.test(motivo))
+      return res.status(400).json({erro:"Informe um motivo com até 100 caracteres."})
+  }
+  return alterarCobranca(req,res,async(db,turma)=>{
+    let resultado
+    if(excluir) {
+      resultado=await db.query("DELETE FROM meses_sem_cobranca WHERE turma_id=$1 AND id=$2",[turma,id])
+    } else {
+      const valores=[turma,referencia+"-01",motivo.trim()]
+      resultado=inserir
+        ? await db.query("INSERT INTO meses_sem_cobranca (turma_id,referencia,motivo) VALUES ($1,$2,$3)",valores)
+        : await db.query("UPDATE meses_sem_cobranca SET referencia=$2,motivo=$3 WHERE turma_id=$1 AND id=$4",[...valores,id])
+    }
+    exigirSumula(resultado.rowCount,"Período não encontrado nesta turma.",404)
+    const {rows:[dados]}=await db.query(`SELECT ${calendarioTurmaSQL} AS meses_sem_cobranca FROM turmas t WHERE t.id=$1`,[turma])
+    return dados
+  })
+}
+const rotaMeses="/turmas/:turmaId/meses-sem-cobranca"
+app.post(rotaMeses,...acessoAdminTurma,alterarMesSemCobranca)
+app.put(rotaMeses+"/:periodoId",...acessoAdminTurma,alterarMesSemCobranca)
+app.delete(rotaMeses+"/:periodoId",...acessoAdminTurma,alterarMesSemCobranca)
+
+app.put("/turmas/:turmaId/bloqueio-mensalidade", ...acessoAdminTurma, async(req,res)=>{
+  const dias=req.body?.dias
+  if(dias!==null && (!Number.isInteger(dias) || dias<0 || dias>365))
+    return res.status(400).json({erro:"Informe um número inteiro de 0 a 365 dias."})
+  return alterarCobranca(req,res,async(db,turma)=>{
+    const {rows:[regra]}=await db.query("UPDATE turmas SET bloqueio_atraso_dias=$1 WHERE id=$2 RETURNING bloqueio_atraso_dias",[dias,turma])
+    return regra
+  })
+})
+
 app.get("/meu-painel/:turmaId/mensalidades", verificarToken, verificarAcessoTurma, async(req,res)=>{
   const atleta = req.usuarioTurma.jogador_id
   if (!atleta) return res.status(403).json({erro:"Vincule um atleta para consultar as mensalidades."})
@@ -783,8 +921,13 @@ app.get("/meu-painel/:turmaId/mensalidades", verificarToken, verificarAcessoTurm
     const {rows:[dados]} = await pool.query(`
       SELECT j.mensalista_isento, j.cobranca_desde::text,
              j.data_cadastro::date::text AS data_cadastro,
+             ${pendenciaInscricaoSQL("j")} AS bloqueio_mensalidade,
+             t.dia_vencimento, ${calendarioTurmaSQL} AS meses_sem_cobranca,
+             (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje,
              t.valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
-             COALESCE((SELECT json_agg(json_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
+             COALESCE((SELECT json_agg(jsonb_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
+                       || CASE WHEN p.ano_referencia<>EXTRACT(YEAR FROM p.data)
+                            THEN jsonb_build_object('ano',p.ano_referencia) ELSE '{}'::jsonb END
                        ORDER BY p.data DESC,p.id DESC) FROM pagamentos p
                        WHERE p.turma_id=j.turma_id AND p.jogador_id=j.id),'[]'::json) AS pagamentos
       FROM jogadores j JOIN turmas t ON t.id=j.turma_id
@@ -802,21 +945,310 @@ app.put("/turmas/:turmaId/mensalidade", ...acessoAdminTurma, async(req,res)=>{
   const valor = req.body?.valor
   if (typeof valor!=="number" || !/^\d{1,7}(\.\d{1,2})?$/.test(String(valor)) || valor<=0)
     return res.status(400).json({erro:"Informe um valor positivo com até duas casas decimais."})
-  try {
-    const r = await pool.query(`UPDATE turmas SET valor_mensalidade=$1
-      WHERE id=$2 AND tipo_gestao='mensalistas' RETURNING valor_mensalidade`,[valor,req.params.turmaId])
-    if (!r.rowCount) return res.status(403).json({erro:"Esta turma não trabalha com mensalidades."})
-    res.json(r.rows[0])
-  } catch {
-    res.status(500).json({erro:"Não foi possível salvar o valor da mensalidade."})
-  }
+  const dia=req.body.dia_vencimento
+  if(dia!==undefined && (!Number.isInteger(dia) || dia<1 || dia>31))
+    return res.status(400).json({erro:"O dia de vencimento deve estar entre 1 e 31."})
+  return alterarCobranca(req,res,async(db,turma)=>{
+    const {rows:[salva]}=await db.query(`UPDATE turmas SET valor_mensalidade=$1,
+      dia_vencimento=COALESCE($2::smallint,dia_vencimento)
+      WHERE id=$3 RETURNING valor_mensalidade,dia_vencimento`,[valor,dia,turma])
+    return salva
+  })
 })
+
+// Pix da turma. A configuração e a prévia não registram recebimentos.
+function instalarPixTurma(){
+  const rota="/turmas/:turmaId/pix"
+  const campos=["ativo","tipo","chave","beneficiario","cidade","instituicao"]
+  const falhas=new Map()
+  function exigir(ok,mensagem,status=400){
+    if(!ok) throw Object.assign(new Error(mensagem),{statusPix:status})
+  }
+  function texto(valor,max,rotulo,opcional=false){
+    exigir(typeof valor==="string" && !/[<>\x00-\x1f\x7f]/.test(valor),"Confira "+rotulo+".")
+    const s=valor.normalize("NFC").trim().replace(/\s+/g," ")
+    exigir((opcional||s.length>0) && s.length<=max,"Confira "+rotulo+" (até "+max+" caracteres).")
+    return s
+  }
+  function documento(s,cpf){
+    if(!(cpf?/^\d{11}$/:/^[A-Z0-9]{12}\d{2}$/).test(s)||/^(.)\1+$/.test(s)) return false
+    for(let k=s.length-2;k<s.length;k++){
+      let soma=0
+      for(let i=0;i<k;i++){
+        const peso=cpf?k+1-i:2+((k-1-i)%8)
+        soma+=(s.charCodeAt(i)-48)*peso
+      }
+      if((11-soma%11)%11%10!==Number(s[k])) return false
+    }
+    return true
+  }
+  function normalizarChave(tipo,valor){
+    exigir(typeof valor==="string" && valor.length<=120,"Informe uma chave Pix válida.")
+    let chave=valor.trim()
+    switch(tipo){
+      case "cpf":
+      case "cnpj":
+        exigir(/^[A-Za-z0-9./ -]+$/.test(chave),"Confira o documento informado.")
+        chave=chave.toUpperCase().replace(/[./ -]/g,"")
+        exigir(documento(chave,tipo==="cpf"),"Confira os dígitos do "+tipo.toUpperCase()+".")
+        break
+      case "telefone":
+        chave=chave.replace(/[() -]/g,"")
+        if(/^[1-9]\d{9,10}$/.test(chave)) chave="+55"+chave
+        if(/^55[1-9]\d{9,10}$/.test(chave)) chave="+"+chave
+        exigir(/^\+[1-9]\d{1,14}$/.test(chave) && (!chave.startsWith("+55") || /^\+55[1-9]\d{9,10}$/.test(chave)),
+          "Informe o telefone com DDD. Para outros países, inclua + e o código do país.")
+        break
+      case "email":
+        chave=chave.toLowerCase()
+        exigir(chave.length<=77 && /^[a-z0-9.!#$'*+\/=?^_\x60{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(chave)
+          && !/^\s*\.|\.\.|\.\@/.test(chave),"Informe um e-mail válido com até 77 caracteres.")
+        break
+      case "aleatoria":
+        chave=chave.toLowerCase()
+        exigir(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(chave),"Cole a chave aleatória completa, incluindo os hífens.")
+        break
+      default: exigir(false,"Selecione o tipo de chave Pix.")
+    }
+    return chave
+  }
+  // Guarda os textos originais. Só os campos 59 e 60 do QR usam a versão abreviada.
+  function resumir(valor,limite){
+    const palavras=valor.normalize("NFD").replace(/\p{M}/gu,"").toUpperCase()
+      .replace(/[^A-Z0-9 ]/g," ").trim().split(/\s+/)
+    for(let i=palavras.length-2;i>=0 && palavras.join(" ").length>limite;i--){
+      if(palavras[i].length>1) palavras[i]=palavras[i][0]
+    }
+    return palavras.join(" ").slice(0,limite).trim()
+  }
+  function validar(dados){
+    const {tipo,ativo}=dados
+    exigir(typeof ativo==="boolean","Informe se deseja ativar o Pix.")
+    const chave=normalizarChave(tipo,dados.chave)
+    const beneficiario=texto(dados.beneficiario,100,"o nome do beneficiário")
+    const cidade=texto(dados.cidade,80,"a cidade")
+    const instituicao=texto(dados.instituicao??"",80,"a instituição financeira",true)
+    exigir(/[A-Z]/.test(resumir(beneficiario,25)) && /[A-Z]/.test(resumir(cidade,15)),
+      "O nome e a cidade precisam conter letras.")
+    return {ativo,tipo,chave,beneficiario,cidade,instituicao}
+  }
+
+  // BR Code estático. Os campos do QR são ASCII, a chave conserva a caixa exigida pelo DICT.
+  function brCode(chave,nome,cidade,valor){
+    const campo=(id,s)=>id+String(s.length).padStart(2,"0")+s
+    const dados="000201"+campo("26",campo("00","br.gov.bcb.pix")+campo("01",chave))
+      +"520400005303986"+(valor?campo("54",valor):"")+"5802BR"+campo("59",nome)+campo("60",cidade)
+      +"62070503***6304"
+    let crc=0xffff
+    for(const c of dados){
+      crc^=c.charCodeAt(0)<<8
+      for(let i=0;i<8;i++) crc=((crc<<1)^((crc&0x8000)?0x1021:0))&0xffff
+    }
+    return dados+crc.toString(16).toUpperCase().padStart(4,"0")
+  }
+
+  // QR em modo byte, versão 10-M. Os 213 bytes comportam até a chave de 77 caracteres.
+  // Tamanho fixo para manter a mesma escala no celular. Nenhuma chave vai para serviços de imagem.
+  function matrizPix(payload){
+    if(!/^[\x20-\x7e]{1,213}$/.test(payload)) throw Error("Tamanho do QR inválido")
+    const bits=(n,t)=>n.toString(2).padStart(t,"0")
+    const mensagem="0100"+bits(payload.length,16)+Array.from(payload,c=>bits(c.charCodeAt(0),8)).join("")+"0000"
+    const bytes=mensagem.match(/.{8}/g).map(b=>parseInt(b,2))
+    for(let i=0;bytes.length<216;i++) bytes.push(i%2?17:236)
+    // Reed-Solomon do padrão QR, cinco blocos, cada um com 26 bytes de correção.
+    function produto(a,b){
+      let r=0
+      while(b){
+        if(b&1) r^=a
+        a=(a<<1)^((a&128)?0x11d:0)
+        b>>=1
+      }
+      return r
+    }
+    const gerador=Array(26).fill(0)
+    gerador[25]=1
+    for(let i=0,raiz=1;i<26;i++,raiz=produto(raiz,2)){
+      for(let k=0;k<26;k++) gerador[k]=produto(gerador[k],raiz)^(gerador[k+1]||0)
+    }
+    const blocos=[43,43,43,43,44].map(n=>bytes.splice(0,n))
+    const paridade=blocos.map(bloco=>{
+      const resto=Array(26).fill(0)
+      for(const b of bloco){
+        const fator=resto.shift()^b
+        resto.push(0)
+        for(let i=0;i<26;i++) resto[i]^=produto(gerador[i],fator)
+      }
+      return resto
+    })
+    let fluxo=""
+    for(const grupo of [blocos,paridade]){
+      for(let i=0;i<grupo[4].length;i++) for(const b of grupo) if(i<b.length) fluxo+=bits(b[i],8)
+    }
+    const n=57, base=Array.from({length:n},()=>Array(n).fill(null))
+    for(let i=0;i<n;i++) base[6][i]=base[i][6]=+(i%2===0)
+    function alvo(x,y,r){
+      for(let a=-r;a<=r;a++) for(let b=-r;b<=r;b++){
+        const d=Math.max(Math.abs(a),Math.abs(b))
+        if(base[y+a] && x+b>=0 && x+b<n)
+          base[y+a][x+b]=+(r===4?d!==2&&d!==4:d!==1)
+      }
+    }
+    for(const [x,y] of [[3,3],[53,3],[3,53]]) alvo(x,y,4)
+    for(const [x,y] of [[28,6],[6,28],[28,28],[50,28],[28,50],[50,50]]) alvo(x,y,2)
+    // Informação de versão BCH(18,6) para a versão 10.
+    for(let i=0;i<18;i++) base[Math.floor(i/3)][46+i%3]=base[46+i%3][Math.floor(i/3)]=(0x0a4d3>>i)&1
+    const mascaras=[
+      (x,y)=>(x+y)%2,(x,y)=>y%2,(x,y)=>x%3,(x,y)=>(x+y)%3,
+      (x,y)=>(Math.floor(y/2)+Math.floor(x/3))%2,(x,y)=>x*y%2+x*y%3,
+      (x,y)=>(x*y%2+x*y%3)%2,(x,y)=>((x+y)%2+x*y%3)%2
+    ]
+    function penalidade(m){
+      let custo=0,escuros=0
+      function linha(s){
+        for(const t of s.match(/0{5,}|1{5,}/g)||[]) custo+=t.length-2
+        custo+=40*(s.match(/(?=10111010000|00001011101)/g)||[]).length
+      }
+      for(let y=0;y<n;y++){
+        linha(m[y].join(""))
+        linha(m.map(f=>f[y]).join(""))
+        for(let x=0;x<n;x++){
+          const v=m[y][x]
+          escuros+=v
+          if(x&&y&&v===m[y-1][x]&&v===m[y][x-1]&&v===m[y-1][x-1]) custo+=3
+        }
+      }
+      return custo+10*Math.floor(Math.abs(escuros*20/(n*n)-10))
+    }
+    let melhor,custo=Infinity
+    mascaras.forEach((mascara,id)=>{
+      const m=base.map(f=>f.slice())
+      let resto=id
+      for(let i=0;i<10;i++) resto=(resto<<1)^((resto&512)?0x537:0)
+      const formato=((id<<10)|resto)^0x5412
+      for(let i=0;i<15;i++){
+        const bit=(formato>>i)&1
+        m[i<6?i:i<8?i+1:n-15+i][8]=bit
+        m[8][i<8?n-1-i:i===8?7:14-i]=bit
+      }
+      m[n-8][8]=1
+      let k=0,subindo=true
+      for(let col=n-1;col>0;col-=2){
+        if(col===6) col--
+        for(let j=0;j<n;j++){
+          const y=subindo?n-1-j:j
+          for(let x=col;x>=col-1;x--) if(m[y][x]===null)
+            m[y][x]=Number(fluxo[k++])^Number(mascara(x,y)===0)
+        }
+        subindo=!subindo
+      }
+      if(k!==fluxo.length) throw Error("Matriz QR inválida")
+      const atual=penalidade(m)
+      if(atual<custo){custo=atual;melhor=m}
+    })
+    return melhor.map(f=>f.join("")).join("")
+  }
+
+
+
+  async function acesso(db,turma,usuario,gravar=false){
+    const {rows:[conta]}=await db.query(`SELECT t.valor_mensalidade,t.nome AS turma,u.nome,
+        ${gravar?"u.senha,u.primeiro_acesso":"NULL AS sem_senha"}
+      FROM turmas t JOIN usuarios_turmas ut ON ut.turma_id=t.id
+      JOIN usuarios u ON u.id=ut.usuario_id
+      WHERE t.id=$1 AND t.tipo_gestao='mensalistas' AND ut.usuario_id=$2 AND ut.perfil='ADMIN'
+      ${gravar?"FOR UPDATE OF t FOR SHARE OF u,ut":""}`,[turma,usuario])
+    exigir(conta,"Pix disponível apenas para administradores de turmas de mensalistas.",403)
+    return conta
+  }
+  async function ler(db,turma){
+    const {rows:[atual]}=await db.query(`SELECT versao,ativo,tipo,chave,beneficiario,cidade,instituicao
+      FROM pix_turmas WHERE turma_id=$1`,[turma])
+    return atual || {versao:0,ativo:false,tipo:"",chave:"",beneficiario:"",cidade:"",instituicao:""}
+  }
+  async function painel(db,turma,conta,config){
+    const {rows}=await db.query(`SELECT versao,administrador,ativo,alterados,criado_em
+      FROM pix_turmas_historico WHERE turma_id=$1 ORDER BY versao DESC LIMIT 10`,[turma])
+    return {config,turma:conta.turma,valor:conta.valor_mensalidade,historico:rows}
+  }
+  async function conferirSenha(usuario,senha){
+    exigir(typeof senha==="string" && senha.length>0 && senha.length<=256,"Informe sua senha do SYNGEST.")
+    const agora=Date.now()
+    for(const [id,t] of falhas) if(t.ate<=agora) falhas.delete(id)
+    const limite=falhas.get(usuario) || {qtd:0,ate:agora+300000}
+    exigir(limite.qtd<5,"Muitas tentativas. Aguarde cinco minutos antes de tentar novamente.",429)
+    limite.qtd++
+    falhas.set(usuario,limite)
+    const {rows:[conta]}=await pool.query("SELECT senha,primeiro_acesso FROM usuarios WHERE id=$1",[usuario])
+    const ok=conta?.senha && !conta.primeiro_acesso && await bcrypt.compare(senha,conta.senha)
+    exigir(ok,"Senha do SYNGEST incorreta. Confira e tente novamente.",403)
+    falhas.delete(usuario)
+    return conta.senha
+  }
+  async function salvar(turma,usuario,dados){
+    const novo=validar(dados)
+    exigir(Number.isInteger(dados.versao) && dados.versao>=0,"Reabra a configuração para salvar.",409)
+    const hash=await conferirSenha(usuario,dados.senha)
+    const db=await pool.connect()
+    try {
+      await db.query("BEGIN")
+      const conta=await acesso(db,turma,usuario,true)
+      exigir(!conta.primeiro_acesso && conta.senha===hash,"Sua senha mudou. Entre novamente.",403)
+      const atual=await ler(db,turma)
+      exigir(atual.versao===dados.versao,"Outro administrador alterou o Pix. Recarregue antes de editar.",409)
+      exigir(!novo.ativo || Number(conta.valor_mensalidade)>0,"Defina a mensalidade antes de ativar o Pix.")
+      const alterados=campos.filter(c=>atual[c]!==novo[c])
+      if(alterados.length){
+        const {rows:[registro]}=await db.query(`INSERT INTO pix_turmas AS p
+            (turma_id,ativo,tipo,chave,beneficiario,cidade,instituicao)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            ON CONFLICT(turma_id) DO UPDATE SET ativo=EXCLUDED.ativo,tipo=EXCLUDED.tipo,
+              chave=EXCLUDED.chave,beneficiario=EXCLUDED.beneficiario,cidade=EXCLUDED.cidade,
+              instituicao=EXCLUDED.instituicao,versao=p.versao+1,atualizado_em=now()
+            RETURNING versao`,[turma,...campos.map(c=>novo[c])])
+        // Não registrar senha, QR, conteúdo de chaves ou documentos no histórico.
+        await db.query(`INSERT INTO pix_turmas_historico
+          (turma_id,versao,usuario_id,administrador,ativo,alterados) VALUES($1,$2,$3,$4,$5,$6)`,
+          [turma,registro.versao,usuario,conta.nome||"Administrador",novo.ativo,alterados])
+      }
+      const resposta=await painel(db,turma,conta,await ler(db,turma))
+      await db.query("COMMIT")
+      return resposta
+    } catch(e){
+      await db.query("ROLLBACK").catch(()=>{})
+      throw e
+    } finally {db.release()}
+  }
+  const responder=acao=>async(req,res)=>{
+    try {
+      const turma=Number(req.params.turmaId),usuario=req.usuario.id
+      const conta=await acesso(pool,turma,usuario)
+      res.json(await acao(turma,usuario,conta,req.body||{}))
+    } catch(e){
+      if(e.statusPix) return res.status(e.statusPix).json({erro:e.message})
+      console.error("Falha na configuração Pix",e.code)
+      res.status(500).json({erro:"Não foi possível concluir a operação do Pix. Recarregue para conferir."})
+    }
+  }
+  app.get(rota,...acessoAdminTurma,responder(async(t,u,conta)=>painel(pool,t,conta,await ler(pool,t))))
+  app.put(rota,...acessoAdminTurma,responder((t,u,conta,d)=>salvar(t,u,d)))
+  app.post(rota+"/previa",...acessoAdminTurma,responder((t,u,conta,d)=>{
+    const pix=validar(d)
+    const valor=Number(conta.valor_mensalidade)
+    exigir(valor>0 && valor<=9999999.99,"Defina um valor válido na aba Mensalidades antes de gerar a prévia.")
+    const nome=resumir(pix.beneficiario,25),cidade=resumir(pix.cidade,15)
+    const codigo=brCode(pix.chave,nome,cidade,valor.toFixed(2))
+    return {nome,cidade,valor,matriz:matrizPix(codigo),chave:pix.chave}
+  }))
+}
+instalarPixTurma()
+
+
 
 app.get(
   "/pagamentos/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const result = await pool.query(
-      "SELECT p.*, EXTRACT(YEAR FROM p.data)::int AS ano FROM pagamentos p JOIN turmas t ON t.id=p.turma_id WHERE p.turma_id=$1 AND t.tipo_gestao='mensalistas'",
+      "SELECT p.*, COALESCE(p.ano_referencia,EXTRACT(YEAR FROM p.data)::int) AS ano FROM pagamentos p JOIN turmas t ON t.id=p.turma_id WHERE p.turma_id=$1 AND t.tipo_gestao='mensalistas'",
       [req.params.turmaId]
     )
     res.json(result.rows)
@@ -849,17 +1281,24 @@ app.post("/pagamentos", verificarToken, async (req, res) => {
       return res.status(status).json({erro})
     }
     if (!j) return await recusar("Selecione um atleta ativo desta turma de mensalistas.",400)
-    const ano = j.hoje.slice(0,4)
+    const corrente = Number(j.hoje.slice(0,4))
+    const ano = req.body.ano_referencia===undefined ? corrente : req.body.ano_referencia
+    if (!Number.isInteger(ano) || ano<1000 || ano>corrente)
+      return await recusar("Ano de referência inválido.",400)
     const referencia = ano+"-"+String(numero).padStart(2,"0")
     if (j.mensalista_isento || !j.inicio || referencia<j.inicio)
       return await recusar("Não há cobrança para este jogador no mês escolhido.")
+    const pausa=await db.query("SELECT 1 FROM meses_sem_cobranca WHERE turma_id=$1 AND referencia=$2::date",
+      [turma_id,referencia+"-01"])
+    if(pausa.rowCount) return await recusar("Não há cobrança de mensalidade para a turma neste mês.")
     if (!(Number(j.valor_mensalidade)>0)) return await recusar("Salve a mensalidade nas configurações da turma.")
     if (valor!==Number(j.valor_mensalidade)) return await recusar("A mensalidade mudou. Atualize a tela e confira o valor.")
     const existe = await db.query(`SELECT 1 FROM pagamentos WHERE turma_id=$1 AND jogador_id=$2
-      AND mes=$3 AND EXTRACT(YEAR FROM data)=$4`,[turma_id,jogador_id,mes,Number(ano)])
+      AND mes=$3 AND COALESCE(ano_referencia,EXTRACT(YEAR FROM data)::int)=$4`,[turma_id,jogador_id,mes,Number(ano)])
     if (existe.rowCount) return await recusar("Esse jogador já pagou a mensalidade de "+mes+" de "+ano+".")
-    await db.query(`INSERT INTO pagamentos (jogador_id,jogador_nome,mes,valor,data,turma_id)
-      VALUES ($1,$2,$3,$4,$5,$6)`,[jogador_id,j.nome,mes,j.valor_mensalidade,j.hoje,turma_id])
+    await db.query(`INSERT INTO pagamentos (jogador_id,jogador_nome,mes,valor,data,turma_id,ano_referencia)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)`,[jogador_id,j.nome,mes,j.valor_mensalidade,j.hoje,turma_id,ano])
+    await reverFilas(db,turma_id,jogador_id)
     await db.query("COMMIT")
     res.json({ok:true})
   } catch (err) {
@@ -1829,6 +2268,7 @@ const presencas = await pool.query(
      COALESCE(j.posicao, c.posicao) AS posicao,
      COALESCE(j.nivel, c.nivel) AS nivel,
      j.numero_camisa,
+     ${pendenciaInscricaoSQL("j")} IS NOT NULL AS bloqueado_por_atraso,
      ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila,
      p.resposta_em,
      p.presente_real
@@ -1864,6 +2304,7 @@ const presenca = await pool.query(
      p.id,
      p.jogador_id,
      j.nome,
+     ${pendenciaInscricaoSQL("j")} IS NOT NULL AS bloqueado_por_atraso,
      ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila,
      p.resposta_em,
      p.presente_real
@@ -2195,6 +2636,8 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, r
       }
     }
 
+    // Usa as presenças conferidas acima. O aviso só fica disponível após o COMMIT.
+    await aniversariosPush.jogos.registrar(client,jogoId,"avaliacao")
     await client.query("COMMIT")
     transacaoIniciada = false
 
@@ -2822,7 +3265,7 @@ app.get("/turmas/:turmaId", ...acessoAdminTurma, async (req, res) => {
     const id = req.params.turmaId
 
     const result = await pool.query(
-      "SELECT * FROM turmas WHERE id = $1",
+      `SELECT t.*, ${calendarioTurmaSQL} AS meses_sem_cobranca FROM turmas t WHERE t.id = $1`,
       [id]
     )
 
@@ -2932,7 +3375,7 @@ app.get("/dashboard/:turmaId", ...acessoAdminTurma, async (req, res) => {
 
     // 🔹 PAGAMENTOS
     const pagamentos = await pool.query(
-      "SELECT *, EXTRACT(YEAR FROM data)::int AS ano FROM pagamentos WHERE turma_id = $1",
+      "SELECT *, COALESCE(ano_referencia,EXTRACT(YEAR FROM data)::int) AS ano FROM pagamentos WHERE turma_id = $1",
       [turmaId]
     )
 
@@ -4090,6 +4533,94 @@ async function salvarSumula(db,req,jogoId,turmaId){
 }
 
 // Avisos do app. O provedor recebe apenas um sinal, sem o conteúdo da mensagem.
+// Caixa individual. Uma inscrição push pode ser removida ou lida pelo aparelho
+// sem apagar o histórico nem marcar a notificação como lida pelo usuário.
+const rotaCentral="/central/:turmaId"
+const donoCentral=`u.id=$1 AND u.usuario_id=$2 AND u.turma_id=$3 AND u.perfil IN ('ADMIN','JOGADOR')`
+const mesmoDestinatario=`n.vinculo_id=u.id AND n.usuario_id=u.usuario_id AND n.turma_id=u.turma_id
+  AND n.jogador_id IS NOT DISTINCT FROM u.jogador_id
+  AND (a.id IS NOT NULL OR (u.jogador_id IS NULL AND u.perfil='ADMIN'))
+  AND n.criado_em>=now()-interval '30 days'`
+const parametrosCentral=req=>[req.usuarioTurma.id,req.usuario.id,Number(req.params.turmaId)]
+
+// O vencimento e as exceções seguem o painel do atleta. A cobrança é sempre a
+// da competência atual. Ao pagar ou entrar em férias ela desaparece da caixa.
+const pendenciasCentral=`WITH pessoa AS (
+  SELECT u.id,u.usuario_id,u.turma_id,a.id AS jogador_id,a.nascimento,
+         a.data_cadastro,a.mensalista_isento,a.cobranca_desde,t.tipo_gestao,t.dia_vencimento,
+         (now() AT TIME ZONE 'America/Sao_Paulo')::date AS hoje
+    FROM usuarios_turmas u JOIN turmas t ON t.id=u.turma_id
+    JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
+    WHERE ${donoCentral}
+), mensal AS (
+  SELECT *,LEAST(mes+(dia_vencimento-1),(mes+interval '1 month')::date-1) AS vence
+  FROM pessoa CROSS JOIN LATERAL (SELECT date_trunc('month',hoje)::date AS mes) ref
+  WHERE tipo_gestao='mensalistas' AND mensalista_isento IS NOT TRUE AND data_cadastro IS NOT NULL
+    AND GREATEST(data_cadastro::date,cobranca_desde)<mes+interval '1 month'
+    AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f WHERE f.turma_id=pessoa.turma_id AND f.referencia=mes)
+    AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.turma_id=pessoa.turma_id AND p.jogador_id=pessoa.jogador_id
+      AND p.mes=($4::text[])[EXTRACT(MONTH FROM hoje)::int]
+      AND COALESCE(p.ano_referencia,EXTRACT(YEAR FROM p.data)::int)=EXTRACT(YEAR FROM hoje)::int)
+), pessoais AS (
+  SELECT id,usuario_id,turma_id,jogador_id,'aniversario' AS tipo,hoje AS referencia
+    FROM pessoa WHERE ${aniversarioEm("nascimento","hoje")}
+  UNION ALL
+  SELECT id,usuario_id,turma_id,jogador_id,CASE WHEN hoje>=vence THEN 'atrasada' ELSE 'aberta' END,vence FROM mensal
+)`
+
+app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(req,res)=>{
+  const args=[...parametrosCentral(req),mesesCobranca]
+  try {
+    // Uma segunda consulta vê também o registro criado por outra aba concorrente.
+    await pool.query(`${pendenciasCentral}
+      INSERT INTO syngest_push.central(vinculo_id,usuario_id,turma_id,jogador_id,tipo,referencia)
+      SELECT id,usuario_id,turma_id,jogador_id,tipo,referencia FROM pessoais
+      ON CONFLICT DO NOTHING`,args)
+    const {rows}=await pool.query(`${pendenciasCentral}
+      SELECT n.id::text,n.tipo,n.jogo_id,n.detalhe,n.criado_em,n.lido_em IS NOT NULL AS lida,
+        to_char(n.referencia,'DD/MM/YYYY') AS referencia,j.status,
+        CASE WHEN n.tipo='avaliacao' THEN EXISTS (SELECT 1 FROM avaliacoes_jogos av
+          WHERE av.jogo_id=n.jogo_id AND av.jogador_id=n.jogador_id) ELSE false END AS avaliada
+      FROM syngest_push.central n JOIN usuarios_turmas u ON u.id=n.vinculo_id
+      JOIN turmas t ON t.id=u.turma_id
+      LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
+      LEFT JOIN jogos j ON j.id=n.jogo_id AND j.turma_id=u.turma_id
+      WHERE ${donoCentral} AND ${mesmoDestinatario}
+        AND (n.jogo_id IS NULL OR j.id IS NOT NULL)
+        AND (n.tipo NOT IN ('aberta','atrasada') OR EXISTS
+          (SELECT 1 FROM pessoais x WHERE x.tipo=n.tipo AND x.referencia=n.referencia))
+        AND (n.tipo<>'avaliacao' OR (t.tipo_gestao='mensalistas' AND j.status='FINALIZADO'
+          AND EXISTS(SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.jogador_id=a.id AND p.presente_real)))
+        AND (n.tipo<>'lembrete' OR (j.status='AGENDADO' AND ${inicioPartida}>now()
+          AND EXISTS(SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.jogador_id=a.id
+            AND p.resposta='PENDENTE' AND p.fila_desde IS NULL)))
+      ORDER BY n.criado_em DESC,n.id DESC`,args)
+    res.json(rows)
+  } catch(e) {
+    console.error("Erro ao carregar a central",e.code)
+    res.status(503).json({erro:"Não foi possível carregar suas notificações."})
+  }
+})
+
+// Marcar todas afeta só os IDs exibidos, inclusive se um aviso chegar durante o clique.
+app.put(rotaCentral+"/lidas",verificarToken,verificarAcessoTurma,async(req,res)=>{
+  const ids=req.body?.ids
+  if(!Array.isArray(ids) || !ids.length || ids.length>500 ||
+    ids.some(id=>typeof id!=="string" || !/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n))
+    return res.status(400).json({erro:"Seleção inválida."})
+  try {
+    const {rows}=await pool.query(`UPDATE syngest_push.central n SET lido_em=COALESCE(n.lido_em,now())
+      FROM usuarios_turmas u LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
+      WHERE ${donoCentral} AND ${mesmoDestinatario} AND n.id=ANY($4::bigint[])
+      RETURNING n.id::text`,[...parametrosCentral(req),ids])
+    res.json({ids:rows.map(x=>x.id)})
+  } catch(e) {
+    console.error("Erro ao salvar a leitura",e.code)
+    res.status(503).json({erro:"Não foi possível marcar a leitura."})
+  }
+})
+
+
 const aniversariosPush = (() => {
   const ambiente = process.env.RENDER==="true" || process.env.NODE_ENV==="production" ? "producao" : "local"
   const senha = process.env.PUSH_KEY_PASSWORD || process.env.JWT_SECRET
@@ -4303,6 +4834,10 @@ const aniversariosPush = (() => {
     const cancelavel=`(${convocado} OR (j.programacao_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM presencas x WHERE x.jogo_id=j.id)))`
     const pendente=`p.resposta='PENDENTE' AND p.fila_desde IS NULL`
+    // Revalidar ao reservar e ao abrir o aviso, inclusive se o atleta já avaliou em outro aparelho.
+    const avaliavel=`(j.status='FINALIZADO' AND p.presente_real IS TRUE
+      AND EXISTS (SELECT 1 FROM turmas t WHERE t.id=j.turma_id AND t.tipo_gestao='mensalistas')
+      AND NOT EXISTS (SELECT 1 FROM avaliacoes_jogos av WHERE av.jogo_id=j.id AND av.jogador_id=a.id))`
     const ativos=`JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=j.turma_id AND a.status='ativo'
       LEFT JOIN presencas p ON p.jogo_id=j.id AND p.jogador_id=a.id`
     const destinoAtual=`JOIN syngest_push.aparelhos d ON d.id=n.aparelho_id AND d.jogos_ativos
@@ -4311,7 +4846,8 @@ const aniversariosPush = (() => {
         AND u.jogador_id=n.jogador_id AND u.perfil IN ('ADMIN','JOGADOR')
       ${ativos}`
     const valido=`n.expira_em>now() AND n.lido_em IS NULL AND (
-      (n.tipo='cancelamento' AND j.status='CANCELADO' AND ${cancelavel})
+      (n.tipo='avaliacao' AND ${avaliavel})
+      OR (n.tipo='cancelamento' AND j.status='CANCELADO' AND ${cancelavel})
       OR (j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} AND
          CASE n.tipo WHEN 'lembrete' THEN ${pendente}
               WHEN 'novo' THEN ${pendente}
@@ -4320,13 +4856,70 @@ const aniversariosPush = (() => {
     const inserir=`INSERT INTO syngest_push.avisos_jogos AS n
       (aparelho_id,jogo_id,jogador_id,tipo,expira_em)
       SELECT DISTINCT d.id,j.id,a.id,$2::text,
-        CASE WHEN $2='cancelamento' THEN LEAST(${inicioPartida}+interval '2 hours',now()+interval '6 hours')
+        CASE WHEN $2='avaliacao' THEN now()+interval '24 hours'
+             WHEN $2='cancelamento' THEN LEAST(${inicioPartida}+interval '2 hours',now()+interval '6 hours')
              ELSE ${inicioPartida} END
       FROM jogos j JOIN usuarios_turmas u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')
       JOIN syngest_push.aparelhos d ON d.usuario_id=u.usuario_id AND d.ambiente=$1 AND d.jogos_ativos
       ${ativos}`
 
+    // A caixa da conta independe do aparelho e da entrega pelo provedor de push.
+    const inicioCentral=`INSERT INTO syngest_push.central
+      (vinculo_id,usuario_id,turma_id,jogador_id,jogo_id,tipo,detalhe)
+      SELECT u.id,u.usuario_id,j.turma_id,u.jogador_id,j.id,$1::text,
+        jsonb_build_object('quando',to_char(j.data+j.hora,'DD/MM · HH24:MI'),
+          'local',j.local,'motivo',CASE WHEN $1='cancelamento' THEN j.motivo_cancelamento END)
+      FROM jogos j JOIN usuarios_turmas u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')`
+    const adminSemAtleta=`(u.perfil='ADMIN' AND u.jogador_id IS NULL)`
+
+    async function registrarCentral(db,id,tipo,atletas){
+      await db.query("SAVEPOINT central_partida")
+      try {
+        await db.query(`${inicioCentral}
+          LEFT ${ativos}
+          WHERE j.id=$2 AND ($3::int[] IS NULL OR a.id=ANY($3))
+            AND CASE WHEN $1='avaliacao' THEN ${avaliavel}
+              WHEN $1='cancelamento' THEN j.status='CANCELADO' AND (${cancelavel} OR ${adminSemAtleta})
+              WHEN $1='vaga' THEN j.status='AGENDADO' AND p.resposta='CONFIRMADO'
+              ELSE j.status='AGENDADO' AND ${inicioPartida}>now() AND (${convocado} OR ${adminSemAtleta}) END
+            AND (a.id IS NOT NULL OR ${adminSemAtleta})
+          ON CONFLICT DO NOTHING`,[tipo,id,atletas])
+      } catch(e) {
+        await db.query("ROLLBACK TO SAVEPOINT central_partida")
+        console.error("Falha ao registrar na central",e.code)
+      } finally { await db.query("RELEASE SAVEPOINT central_partida") }
+    }
+
+    // A automação também atende quem nunca cadastrou um telefone.
+    let proximaRotina=0,proximoDia=""
+    async function rotinaCentral(){
+      if(Date.now()<proximaRotina) return
+      const dia=horario(new Date()).dia
+      if(dia!==proximoDia){
+        await pool.query("DELETE FROM syngest_push.central WHERE criado_em<now()-interval '30 days'")
+        await pool.query(`INSERT INTO syngest_push.central
+          (vinculo_id,usuario_id,turma_id,jogador_id,tipo,referencia)
+          SELECT u.id,u.usuario_id,u.turma_id,a.id,'aniversario',$1::date
+          FROM usuarios_turmas u JOIN jogadores a ON a.turma_id=u.turma_id AND a.id=u.jogador_id
+          WHERE u.perfil IN ('ADMIN','JOGADOR') AND a.status='ativo'
+            AND ${aniversarioEm("a.nascimento","$1::date")} ON CONFLICT DO NOTHING`,[dia])
+        proximoDia=dia
+      }
+      await pool.query(`${inicioCentral} ${ativos}
+        WHERE j.status='AGENDADO' AND ${pendente}
+          AND ${inicioPartida}>now()+interval '10 minutes'
+          AND ${inicioPartida}<=now()+make_interval(hours=>$2::int)
+          AND NOT EXISTS (SELECT 1 FROM syngest_push.central c
+            WHERE c.vinculo_id=u.id AND c.jogo_id=j.id AND (c.tipo='lembrete'
+              OR (c.tipo IN ('novo','alteracao') AND
+                  c.criado_em>=${inicioPartida}-make_interval(hours=>$2::int)-interval '1 hour')))
+        ON CONFLICT DO NOTHING`,["lembrete",antecedencia])
+      proximaRotina=Date.now()+60000
+    }
+
+
     async function registrar(db,id,tipo,atletas=null){
+      await registrarCentral(db,id,tipo,atletas)
       if(!habilitado()) return
       // A falha de um aviso não pode impedir a confirmação de uma vaga ou o cancelamento.
       await db.query("SAVEPOINT avisos_partida")
@@ -4340,7 +4933,8 @@ const aniversariosPush = (() => {
         }
         await db.query(`${inserir}
           WHERE j.id=$3 AND ($4::int[] IS NULL OR a.id=ANY($4))
-            AND CASE WHEN $2='cancelamento' THEN j.status='CANCELADO' AND ${cancelavel}
+            AND CASE WHEN $2='avaliacao' THEN ${avaliavel}
+                     WHEN $2='cancelamento' THEN j.status='CANCELADO' AND ${cancelavel}
                         AND ${inicioPartida}+interval '2 hours'>now()
                      ELSE j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} END
           ON CONFLICT(aparelho_id,jogo_id,tipo) DO UPDATE SET
@@ -4398,10 +4992,11 @@ const aniversariosPush = (() => {
 
     let rodando=false,proximaLimpeza=0
     async function processar(){
-      if(rodando || !habilitado()) return
+      if(rodando) return
       rodando=true
       try {
-        if(!await temFila(pool)) return
+        await rotinaCentral().catch(e=>console.error("Falha na rotina da central",e.code))
+        if(!habilitado() || !await temFila(pool)) return
         if(Date.now()>=proximaLimpeza){
           await pool.query("DELETE FROM syngest_push.avisos_jogos WHERE expira_em<now()-interval '7 days'")
           proximaLimpeza=Date.now()+3600000

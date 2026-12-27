@@ -2496,9 +2496,10 @@ async function gerarRelatorioAdimplencia() {
   try {
     const turmaId = Number(turmaSelecionada.turma_id);
 
-    const [jogadores, pagamentosTurma] = await Promise.all([
+    const [jogadores, pagamentosTurma, cadastro] = await Promise.all([
       apiGet(`/jogadores/${turmaId}`),
-      apiGet(`/pagamentos/${turmaId}`)
+      apiGet(`/pagamentos/${turmaId}`),
+      apiGet(`/turmas/${turmaId}`)
     ]);
     if(!relatoriosMensalistas() || !turmaFinanceiraAtual(turmaId)) return
 
@@ -2506,6 +2507,9 @@ async function gerarRelatorioAdimplencia() {
       throw new Error("Não foi possível carregar jogadores e pagamentos.");
     }
 
+    if(!Array.isArray(cadastro?.meses_sem_cobranca)) throw Error("Calendário indisponível.")
+    feriasTurma.sincronizar(cadastro)
+    const semCobranca=!!feriasTurma.pausa(cobrancas.chave(mes,ano))
     const pagos = cobrancas.pagos(pagamentosTurma,mes,ano)
     const jogadoresAtivos = jogadores
       .filter(j=>cobrancas.elegivel(j,mes,ano))
@@ -2526,6 +2530,7 @@ async function gerarRelatorioAdimplencia() {
 
     window.adimplenciaRelatorioPDF = {
   mes:mes+" de "+ano,
+  semCobranca,
   jogadores: jogadoresFiltrados,
   totalAdimplentes,
   totalInadimplentes,
@@ -2577,12 +2582,13 @@ async function gerarRelatorioAdimplencia() {
         </div>
 
         <p style="color:#64748b;font-size:13px;">
-          Exibindo ${jogadoresFiltrados.length} jogador(es). Isentos ficam fora dos totais.
+          ${semCobranca ? "Mês sem cobrança para todos os jogadores da turma."
+            : `Exibindo ${jogadoresFiltrados.length} jogador(es). Isentos ficam fora dos totais.`}
         </p>
 
         ${
           jogadoresFiltrados.length === 0
-            ? "<p>Nenhum jogador encontrado para esse filtro.</p>"
+            ? semCobranca ? "" : "<p>Nenhum jogador encontrado para esse filtro.</p>"
             : `
               <div style="overflow-x:auto;">
                 <table style="width:100%;">
@@ -2779,7 +2785,7 @@ function exportarAdimplenciaPDF() {
     doc.setFontSize(10);
     doc.setTextColor(...cinza);
     doc.text(
-      "Nenhum jogador encontrado para o filtro selecionado.",
+      relatorio.semCobranca ? "Mês sem cobrança para toda a turma." : "Nenhum jogador encontrado para o filtro selecionado.",
       margem + 3,
       y + 9
     );
