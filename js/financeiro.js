@@ -19,6 +19,12 @@ const cobrancas = (() => {
   }
   const pagos = (lista,mes,a=ano()) => new Set(lista.filter(p=>p.mes===mes && anoDe(p)===a).map(p=>Number(p.jogador_id)))
 
+  // O servidor entrega as vigências em ordem decrescente, com a base por último.
+  function valorEm(valores,ref,padrao){
+    const faixa=valores?.find(p=>!p.inicio || p.inicio<=ref)
+    return Number(faixa?.valor ?? padrao) || 0
+  }
+
   function extrato(dados,a) {
     const linhas = []
     const lista = dados.pagamentos.filter(p=>anoDe(p)===a)
@@ -35,13 +41,13 @@ const cobrancas = (() => {
         }
         const dispensa = isento(dados,ref)
         if (!dispensa) pendentes++
-        linhas.push({mes,situacao:dispensa?"Isento":"Pendente",valor:dispensa?null:Number(dados.valor_mensalidade)||null})
+        linhas.push({mes,situacao:dispensa?"Isento":"Pendente",valor:dispensa?null:valorEm(dados.valores_mensalidade,ref,dados.valor_mensalidade)||null})
       }
     }
     const total = lista.reduce((s,p)=>s+Math.round(Number(p.valor)*100),0)/100
     return {linhas:linhas.reverse(),total,pendentes}
   }
-  return {meses,hoje,ano,mesAtual,chave,anoDe,inicio,isento,elegivel,pagos,extrato}
+  return {meses,hoje,ano,mesAtual,chave,anoDe,inicio,isento,elegivel,pagos,extrato,valorEm}
 })()
 
 // Calendário da turma selecionada. O jogador recebe o seu calendário no próprio extrato.
@@ -76,7 +82,8 @@ const feriasTurma = (() => {
     sincronizar(info)
     turma=acessos.turmaId()
     el("camposPausa").disabled=el("camposValorTurma").disabled=false
-    definirValorDaTurma(info.valor_mensalidade)
+    definirValorDaTurma(info.valor_mensalidade,info.valores_mensalidade)
+    reajustesMensais.abrir(info)
     cancelar()
     atualizar()
   }
@@ -205,6 +212,7 @@ const bloqueioMensalidade = (() => {
   function limpar(){
     versao++
     feriasTurma.limpar()
+    reajustesMensais.limpar()
     turma=null
     ocupado=false
     el("ativarBloqueio").checked=false
@@ -280,13 +288,20 @@ function listarAnosPagamento(){
 }
 
 let valorDaTurma = 0
+let valoresPorMes = []
 
-function definirValorDaTurma(valor) {
+function precoDoPagamento(){
+  const mes=document.getElementById("mesPagamento").value
+  return cobrancas.valorEm(valoresPorMes,cobrancas.chave(mes,anoPagamentoSelecionado()),valorDaTurma)
+}
+
+function definirValorDaTurma(valor,valores) {
+  valoresPorMes=Array.isArray(valores)?valores:[]
   valorDaTurma = Number(valor)>0 ? Number(valor) : 0
   const campo = document.getElementById("valorMensalidade")
   campo.value = valorDaTurma || getMensalidade() || ""
   document.getElementById("orientacaoValor").textContent = valorDaTurma
-    ? "O valor salvo vale para todos os dispositivos desta turma."
+    ? "A alteração do valor vale a partir deste mês. Pagamentos já registrados serão mantidos. Para mudar só nos próximos meses, use Reajustes."
     : "Confira e salve o valor para liberar os lançamentos e mostrar a mensalidade aos jogadores."
   atualizarBotaoPagamento()
 }
@@ -476,6 +491,7 @@ const confirmacoesMensais=(()=>{
     clubes.atualizarCentral()
     await carregar()
     if(aprova && valida(a.s)){
+      controleCaixa.atualizar()
       try{
         await carregarPagamentos()
       }catch{
@@ -500,10 +516,12 @@ const confirmacoesMensais=(()=>{
 })()
 
 function configurarFinanceiro(modo,turma){
+  controleCaixa.limpar()
   confirmacoesMensais.limpar()
   const equipe = modo === "equipe_amadora"
   const campo = id => document.getElementById(id)
 
+  valoresPorMes=[]
   campo("anoPagamento").replaceChildren()
   bloqueioMensalidade.limpar()
   feriasTurma.sincronizar(modo==="mensalistas" ? turma : null)
@@ -530,7 +548,7 @@ function configurarFinanceiro(modo,turma){
   }
 
   if (modo==="mensalistas") {
-    definirValorDaTurma(turma.valor_mensalidade)
+    definirValorDaTurma(turma.valor_mensalidade,turma.valores_mensalidade)
     campo("mesReferenciaAdimplencia").value = cobrancas.mesAtual()
     listarPagantes()
   }
@@ -586,7 +604,8 @@ async function registrarPagamento(){
   const ano=anoPagamentoSelecionado()
 
   if (!cobrancas.elegivel(jogador,mes,ano)) return mostrarToast("Este jogador não tem cobrança neste mês.")
-  if (!valorDaTurma) return mostrarToast("Confira a mensalidade em Configurações.")
+  const preco=precoDoPagamento()
+  if (!preco) return mostrarToast("Confira a mensalidade em Configurações.")
   const pagamentoExistente = cobrancas.pagos(pagamentos,mes,ano).has(jogadorId)
 
   if (pagamentoExistente) {
@@ -609,7 +628,7 @@ async function registrarPagamento(){
     jogador_id: jogador.id,
     mes: mes,
     ano_referencia: ano,
-    valor: valorDaTurma,
+    valor: preco,
     turma_id: turmaId
   }
 
@@ -617,6 +636,7 @@ async function registrarPagamento(){
 
     // Salva no backend
     await apiPost("/pagamentos", pagamento)
+    controleCaixa.atualizar()
 
     // Confirma somente após sucesso do servidor
     mostrarToast("✅ Pagamento registrado com sucesso!")
@@ -789,7 +809,12 @@ async function removerPagamento(id){
     return
   }
 
-  await apiDelete("/pagamentos/" + id)
+  try{
+    await apiDelete("/pagamentos/" + id)
+  }catch(e){
+    return mostrarToast(e?.erro || "Não foi possível atualizar o lançamento. Confira o Financeiro.","error")
+  }
+  controleCaixa.atualizar()
 
   mostrarToast("Pagamento removido com sucesso")
 
@@ -831,8 +856,6 @@ async function registrarDespesa(){
     return
   }
 
-  let data = new Date().toISOString()
-
   let turmaSelecionada = JSON.parse(
   localStorage.getItem("turmaSelecionada")
 )
@@ -847,11 +870,15 @@ let turmaId = Number(turmaSelecionada.turma_id)
   let despesa = {
     descricao,
     valor: parseFloat(valor),
-    data,
     turma_id: turmaId
   }
 
-  await apiPost("/despesas", despesa)
+  try{
+    await apiPost("/despesas", despesa)
+  }catch(e){
+    return mostrarToast(e?.erro || "Não foi possível atualizar o lançamento. Confira o Financeiro.","error")
+  }
+  controleCaixa.atualizar()
 
   // 🔥 ATUALIZA DADOS
   await carregarDespesas()
@@ -918,7 +945,7 @@ if(data.includes("/")){
   mesNumero = Number(partes[1])
 }else{
   let dataObj = new Date(data)
-  mesNumero = dataObj.getMonth() + 1
+  mesNumero = dataObj.getUTCMonth() + 1
 }
 
   const nomesMeses = [
@@ -989,7 +1016,12 @@ async function removerDespesa(id){
     return
   }
 
-  await apiDelete(`/despesas/${id}`)
+  try{
+    await apiDelete(`/despesas/${id}`)
+  }catch(e){
+    return mostrarToast(e?.erro || "Não foi possível atualizar o lançamento. Confira o Financeiro.","error")
+  }
+  controleCaixa.atualizar()
 
   mostrarToast("Despesa removida com sucesso")
 
@@ -1097,32 +1129,177 @@ let data = new Date(
 }
 
 function atualizarBotaoPagamento(){
-  const botao = document.getElementById("btnPagamento")
-  botao.disabled = !valorDaTurma || document.getElementById("jogadorPagamento").disabled
-  botao.textContent = valorDaTurma ? "Registrar pagamento ("+formatarMoeda(valorDaTurma)+")" : "Mensalidade sem valor definido"
-  document.getElementById("configurarValorAviso").hidden = !!valorDaTurma
+  const botao=document.getElementById("btnPagamento")
+  const preco=precoDoPagamento()
+  botao.disabled=!preco || document.getElementById("jogadorPagamento").disabled
+  botao.textContent=preco ? "Registrar pagamento ("+formatarMoeda(preco)+")" : "Mensalidade sem valor definido"
+  document.getElementById("configurarValorAviso").hidden=!!preco
 }
 
-async function salvarMensalidade(){
-  if (document.body.dataset.tipoGestao!=="mensalistas" || !acessos.administrador()) return
-  const campo = document.getElementById("valorMensalidade")
-  const valor = Number(campo.value)
-  if (!(valor>0) || !campo.checkValidity()) return mostrarToast("Informe um valor positivo com até duas casas decimais.")
-  const dia=document.getElementById("diaVencimento").valueAsNumber
-  if(!Number.isInteger(dia) || dia<1 || dia>31) return mostrarToast("Informe um dia entre 1 e 31.")
-  const turma = Number(acessos.turmaId())
-  try {
-    const salvo = await apiPut("/turmas/"+turma+"/mensalidade",{valor,dia_vencimento:dia})
-    if (!turmaFinanceiraAtual(turma) || !acessos.administrador()) return
-    definirValorDaTurma(salvo.valor_mensalidade)
-    feriasTurma.definirDia(salvo.dia_vencimento)
-    bloqueioMensalidade.prazo()
-    setMensalidade(valorDaTurma)
-    mostrarToast("Mensalidade salva para a turma.")
-  } catch (e) {
-    mostrarToast(e.erro || e.message || "Não foi possível salvar a mensalidade.")
+// A configuração é independente do mês escolhido em Financeiro.
+const reajustesMensais=(()=>{
+  const el=id=>document.getElementById(id)
+  const nome=ref=>cobrancas.meses[Number(ref.slice(-2))-1]+" de "+ref.slice(0,4)
+  const dataBR=new Intl.DateTimeFormat("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"})
+  let sessao=null, gravando=false, confirmar=null
+  const valido=s=>s && sessao===s && Number(acessos.turmaId())===Number(s.id) &&
+    acessos.administrador() && acessos.mensalista() && turmaFinanceiraAtual(Number(s.id))
+  const futuros=()=>sessao.valores_mensalidade.filter(p=>p.inicio>sessao.mes_vigente).reverse()
+  function mensagem(texto,erro=false){
+    el("rmEstado").textContent=texto
+    el("rmEstado").dataset.erro=String(erro)
+    if(erro) mostrarToast(texto)
   }
+  function limpar(){
+    sessao=null
+    gravando=false
+    confirmar=null
+    el("rmCampos").disabled=true
+    el("rmHistorico").open=false
+    el("rmRegistros").replaceChildren()
+    el("rmLista").replaceChildren()
+    el("rmInicio").value=el("rmValor").value=""
+    el("rmPrevia").textContent=el("rmVigente").textContent=""
+    mensagem("")
+  }
+  function linha(titulo,descricao){
+    const item=document.createElement("div"),corpo=document.createElement("div")
+    item.className="mc-linha"
+    const destaque=document.createElement("strong"),sub=document.createElement("span")
+    destaque.textContent=titulo
+    sub.textContent=descricao
+    corpo.append(destaque,sub)
+    item.append(corpo)
+    return item
+  }
+  function botao(texto,acao,classe=""){
+    const b=document.createElement("button")
+    b.type="button"
+    b.textContent=texto
+    b.className=classe
+    b.onclick=acao
+    return b
+  }
+  function listar(){
+    const lista=el("rmLista")
+    lista.replaceChildren()
+    for(const r of futuros()){
+      const mes=nome(r.inicio)
+      const item=linha(mes+" · "+formatarMoeda(r.valor),confirmar===r.inicio ?
+        "Cancelar este reajuste? O valor anterior continuará até o próximo reajuste." : "Agendado")
+      if(confirmar===r.inicio){
+        item.append(botao("Manter",()=>{confirmar=null;listar()}),
+          botao("Confirmar cancelamento",()=>gravar({inicio:r.inicio,cancelar:true}),"mc-confirmar"))
+      }else{
+        item.append(botao("Editar",()=>{
+          confirmar=null
+          el("rmInicio").value=r.inicio
+          el("rmValor").value=Number(r.valor).toFixed(2)
+          prever()
+          listar()
+          el("rmValor").focus()
+        }),botao("Cancelar",()=>{confirmar=r.inicio;listar()},"mc-remover"))
+      }
+      lista.append(item)
+    }
+  }
+  function prever(){
+    if(!sessao) return
+    const ref=el("rmInicio").value
+    const futuro=futuros()
+    const existente=futuro.find(p=>p.inicio===ref)
+    const proximo=futuro.find(p=>p.inicio>ref)
+    el("rmAgendar").textContent=existente?"Atualizar reajuste":"Agendar reajuste"
+    const valor=el("rmValor").valueAsNumber
+    let texto="Salve o valor atual da turma para agendar reajustes."
+    if(Number(sessao.valor_mensalidade)>0){
+      if(!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(ref) || ref<=sessao.mes_vigente) texto="Escolha um mês futuro."
+      else {
+        const preco=cobrancas.valorEm(sessao.valores_mensalidade,ref,sessao.valor_mensalidade)
+        texto=(existente?"Valor já agendado":"Valor previsto")+" para "+nome(ref)+": "+formatarMoeda(preco)+"."
+        if(valor>0 && valor!==preco && el("rmValor").checkValidity()) texto+=" Novo valor de "+formatarMoeda(valor)+"."
+        if(proximo) texto+=" O reajuste de "+nome(proximo.inicio)+" será mantido."
+        if(feriasTurma.pausa(ref)) texto+=" Esse mês continua sem cobrança."
+      }
+    }
+    el("rmPrevia").textContent=texto
+  }
+  function abrir(info){
+    limpar()
+    if(!info?.mes_vigente || !info.versao_valores || !Array.isArray(info.historico_valores)){
+      mensagem("Atualize o servidor para consultar os reajustes.")
+      return
+    }
+    sessao=info
+    const [a,m]=info.mes_vigente.split("-").map(Number)
+    const inicio=(m===12?a+1:a)+"-"+String(m===12?1:m+1).padStart(2,"0")
+    el("rmInicio").min=el("rmInicio").value=inicio
+    el("rmCampos").disabled=!(Number(info.valor_mensalidade)>0)
+    if(!el("rmCampos").disabled) el("rmVigente").textContent=nome(info.mes_vigente)+" · "+formatarMoeda(info.valor_mensalidade)
+    listar()
+    prever()
+    const registros=el("rmRegistros")
+    if(!info.historico_valores.length){
+      registros.textContent=Number(info.valor_mensalidade)>0 ?
+        "O valor atual será usado como base para meses sem histórico." : "Nenhum valor cadastrado."
+    }
+    for(const h of info.historico_valores){
+      const titulo=h.acao==="base"?"Valor anterior ao histórico":h.acao==="inicial"?"Primeiro valor":
+        (h.acao==="cancelamento"?"Cancelamento de ":"A partir de ")+nome(h.inicio)
+      const autor=h.acao==="base"?"Base para os meses anteriores":h.administrador+" · "+dataBR.format(new Date(h.criado_em))
+      registros.append(linha(titulo+" · "+formatarMoeda(h.valor),autor))
+    }
+  }
+  async function gravar(dados){
+    const s=sessao
+    if(gravando || !valido(s)) return
+    const futuro=!!dados.inicio
+    if(futuro && (Number(el("valorMensalidade").value)!==Number(s.valor_mensalidade) ||
+       el("diaVencimento").valueAsNumber!==Number(s.dia_vencimento)))
+      return mensagem("Salve ou desfaça as alterações da mensalidade atual antes de agendar.",true)
+    gravando=true
+    el("camposValorTurma").disabled=el("rmCampos").disabled=true
+    mensagem("Salvando…")
+    try{
+      const salvo=await apiPut("/turmas/"+s.id+(futuro?"/reajustes-mensalidade":"/mensalidade"),
+        {...dados,versao:s.versao_valores})
+      if(!valido(s)) return
+      if(!salvo?.versao_valores || Number(salvo.id)!==Number(s.id)) throw Error("Reabra a aba para conferir o valor salvo.")
+      const expandido=el("rmHistorico").open
+      definirValorDaTurma(salvo.valor_mensalidade,salvo.valores_mensalidade)
+      feriasTurma.definirDia(salvo.dia_vencimento)
+      el("camposValorTurma").disabled=false
+      abrir(salvo)
+      el("rmHistorico").open=expandido
+      const texto=dados.cancelar?"Reajuste cancelado.":futuro?"Reajuste salvo para "+nome(dados.inicio)+".":"Mensalidade salva para a turma."
+      mensagem(texto)
+      mostrarToast(texto)
+      bloqueioMensalidade.prazo()
+      invalidarAdimplencia()
+      if(!futuro) setMensalidade(valorDaTurma)
+    }catch(e){
+      if(valido(s)) mensagem(e.erro || e.message || "Não foi possível salvar. Confira os dados e tente novamente.",true)
+    }finally{
+      if(sessao===s){
+        gravando=false
+        el("camposValorTurma").disabled=false
+        el("rmCampos").disabled=!(Number(s.valor_mensalidade)>0)
+      }
+    }
+  }
+  function agendar(){
+    if(!el("rmForm").reportValidity()) return
+    return gravar({inicio:el("rmInicio").value,valor:el("rmValor").valueAsNumber})
+  }
+  return {abrir,limpar,agendar,prever,gravar}
+})()
+
+async function salvarMensalidade(){
+  if(!document.getElementById("formValorTurma").reportValidity()) return
+  return reajustesMensais.gravar({valor:document.getElementById("valorMensalidade").valueAsNumber,
+    dia_vencimento:document.getElementById("diaVencimento").valueAsNumber})
 }
+
 
 function formatarDataBR(dataISO){
 
@@ -1154,11 +1331,16 @@ if(!turmaSelecionada){
 
 let turmaId = Number(turmaSelecionada.turma_id)
 
-await apiPost("/receitas", {
-  descricao,
-  valor,
-  turma_id: turmaId
-})
+  try{
+    await apiPost("/receitas", {
+      descricao,
+      valor,
+      turma_id: turmaId
+    })
+  }catch(e){
+    return mostrarToast(e?.erro || "Não foi possível atualizar o lançamento. Confira o Financeiro.","error")
+  }
+  controleCaixa.atualizar()
 
   mostrarToast("Entrada registrada!")
 
@@ -1275,7 +1457,8 @@ function mostrarDespesasPorMes(){
 
   for(let d of despesas){
 
-    let data = new Date(d.data)
+    const dia = new Date(d.data)
+    const data = new Date(dia.getUTCFullYear(),dia.getUTCMonth(),dia.getUTCDate())
 
     let chave = `${data.getFullYear()}-${data.getMonth()}`
 
@@ -1441,7 +1624,12 @@ async function excluirReceita(id){
 
   if(!confirm("Deseja excluir essa entrada?")) return
 
-  await apiDelete(`/receitas/${id}`)
+  try{
+    await apiDelete(`/receitas/${id}`)
+  }catch(e){
+    return mostrarToast(e?.erro || "Não foi possível atualizar o lançamento. Confira o Financeiro.","error")
+  }
+  controleCaixa.atualizar()
 
   mostrarToast("Entrada removida!")
 
@@ -1568,7 +1756,7 @@ async function atualizarFinanceiro(){
     cargas.push(carregarPagamentos(),carregarJogadores(),apiGet("/turmas/"+id).then(t=>{
       if (turmaFinanceiraAtual(id) && acessos.administrador()){
         feriasTurma.sincronizar(t)
-        definirValorDaTurma(t.valor_mensalidade)
+        definirValorDaTurma(t.valor_mensalidade,t.valores_mensalidade)
         listarPagantes()
         mostrarInadimplentes()
         atualizarPainel()
@@ -1824,4 +2012,206 @@ function gerarRelatorioDespesas() {
   tabela.append(cabecalho, corpo);
   resultado.appendChild(tabela);
 }
+
+
+// Mês de caixa: entradas e saídas pela data real do movimento.
+const controleCaixa=(()=>{
+  const el=id=>document.getElementById(id)
+  const nome=mes=>cobrancas.meses[Number(mes.slice(5))-1]+" de "+mes.slice(0,4)
+  const moeda=valor=>formatarMoeda(Number(valor))
+  let sessao=null, consulta=0, dados=null, ocupado=false
+  const ativa=s=>!!s && s===sessao && s.turma===Number(acessos.turmaId()) &&
+    acessos.administrador() && acessos.podeVer("financeiro") &&
+    el("financeiro").classList.contains("ativa") && s.token===localStorage.getItem("token")
+  function informar(id,texto="",erro=false){
+    const campo=el(id)
+    campo.textContent=texto
+    campo.hidden=!texto
+    campo.dataset.erro=String(erro)
+  }
+  function destravar(){
+    ocupado=false
+    for(const id of ["cxMes","cxAtualizar","cxConfirmar","cxCancelar","cxConferir","cxMotivo"]) el(id).disabled=false
+  }
+  function cancelar(){
+    el("cxForm").hidden=true
+    el("cxIniciar").hidden=false
+    el("cxMotivo").value=""
+    informar("cxFalha")
+  }
+  function expandir(abrir){
+    el("cxDetalhes").hidden=!abrir
+    el("cxConferir").setAttribute("aria-expanded",String(abrir))
+    el("cxConferir").textContent=abrir?"Ocultar detalhes":"Conferir mês"
+    if(!abrir) cancelar()
+  }
+  function limpar(){
+    consulta++
+    sessao=dados=null
+    el("caixaMensal").hidden=true
+    el("cxCorpo").hidden=true
+    el("cxStatus").hidden=true
+    el("cxItens").replaceChildren()
+    el("cxHistorico").replaceChildren()
+    el("cxAudit").open=false
+    el("cxMes").value=""
+    el("cxMes").removeAttribute("max")
+    for(const id of ["cxInicial","cxEntradas","cxSaidas","cxFinal","cxResultado","cxNota","cxComposicao","cxRegra","cxPergunta","cxConsequencia"]) el(id).textContent=""
+    informar("cxAviso")
+    destravar()
+    expandir(false)
+  }
+  function realcar(campo,n){
+    campo.classList.toggle("cx-negativo",Number(n)<0)
+    campo.classList.toggle("cx-positivo",Number(n)>0)
+  }
+  function texto(tag,conteudo){
+    const no=document.createElement(tag)
+    no.textContent=conteudo
+    return no
+  }
+  function linha(lista,titulo,detalhe,valor,classe){
+    const item=document.createElement("div"),descricao=document.createElement("div")
+    item.className="cx-item"
+    descricao.append(texto("strong",titulo),texto("small",detalhe))
+    const total=texto("strong",valor)
+    if(classe) total.className=classe
+    item.append(descricao,total)
+    lista.append(item)
+  }
+  function mostrar(r){
+    dados=r
+    const mes=nome(r.referencia)
+    el("cxMes").max=r.atual
+    el("cxMes").value=r.referencia
+    el("caixaMensal").dataset.fechado=String(r.fechado)
+    informar("cxStatus",r.fechado?"Fechado":"Aberto")
+    el("cxInicial").textContent=moeda(r.saldo_inicial)
+    el("cxEntradas").textContent=moeda(r.entradas)
+    el("cxSaidas").textContent=moeda(r.despesas)
+    el("cxFinal").textContent=moeda(r.saldo_final)
+    realcar(el("cxInicial"),r.saldo_inicial)
+    realcar(el("cxFinal"),r.saldo_final)
+    const resultado=Math.round(Number(r.entradas)*100)-Math.round(Number(r.despesas)*100)
+    el("cxResultado").textContent="Resultado do mês "+moeda(resultado/100)
+    realcar(el("cxResultado"),resultado)
+    const ultimo=r.historico[0]
+    const nota=ultimo ? (r.fechado?"Fechado":"Reaberto")+" por "+ultimo.administrador+" em "+ultimo.quando :
+      "O saldo inicial inclui todas as movimentações anteriores."
+    el("cxNota").textContent=r.quantidade+(r.quantidade===1?" lançamento. ":" lançamentos. ")+nota
+    el("cxComposicao").textContent=r.tipo_gestao==="mensalistas" ?
+      "Mensalidades recebidas "+moeda(r.mensalidades)+" · Outras entradas "+moeda(r.receitas) :
+      "Entradas da equipe em "+mes.toLowerCase()
+    el("cxRegra").textContent=r.tipo_gestao==="mensalistas" ?
+      "O caixa usa o dia do recebimento, mesmo quando a mensalidade é de outro mês. Comprovantes em análise não entram no saldo." :
+      "O caixa considera as datas em que as entradas e saídas foram registradas."
+    const itens=el("cxItens")
+    itens.replaceChildren()
+    if(!r.itens.length) itens.append(texto("p","Nenhuma movimentação neste mês."))
+    const tipos={mensalidade:"Mensalidade",entrada:"Entrada",saida:"Saída"}
+    for(const item of r.itens){
+      const saida=item.tipo==="saida"
+      linha(itens,item.descricao||tipos[item.tipo],item.data+" · "+tipos[item.tipo],
+        moeda(saida?-Number(item.valor):item.valor),saida?"cx-negativo":"cx-positivo")
+    }
+    const historico=el("cxHistorico")
+    historico.replaceChildren()
+    el("cxAudit").hidden=!r.historico.length
+    for(const h of r.historico){
+      const titulo=(h.acao==="fechar"?"Fechamento":"Reabertura")+" · "+h.quando
+      linha(historico,titulo,h.administrador+(h.motivo?" · "+h.motivo:"")+" · Entradas "+moeda(h.entradas)+" · Saídas "+moeda(h.despesas),"Saldo "+moeda(h.saldo_final))
+    }
+    const alterado=r.fechado && Number(r.saldo_recalculado)!==Number(r.saldo_inicial)
+    let aviso=""
+    if(alterado) aviso="Houve alteração em um mês anterior. O saldo inicial recalculado é "+moeda(r.saldo_recalculado)+". Os valores abaixo são os do fechamento original. Para atualizá-los, reabra e feche este mês novamente."
+    else if(r.inconsistencias) aviso="Há lançamentos sem data ou com valor inválido. Revise os registros antes de fechar."
+    else if(r.fechados.includes(r.atual) && r.referencia!==r.atual) aviso="O mês atual está fechado. Para registrar movimentações de hoje, selecione "+nome(r.atual).toLowerCase()+" e reabra o mês."
+    else if(r.fechado) aviso="As movimentações de "+mes.toLowerCase()+" estão bloqueadas. Para fazer uma correção, selecione Reabrir mês nos detalhes e informe o motivo."
+    informar("cxAviso",aviso,alterado || !!r.inconsistencias)
+    cancelar()
+    el("cxIniciar").disabled=!r.fechado && !!r.inconsistencias
+    el("cxIniciar").textContent=r.fechado?"Reabrir mês":"Fechar mês"
+    el("cxCorpo").hidden=false
+  }
+  const confere=(s,r,mes)=>Number(r?.turma_id)===s.turma && (!mes || r.referencia===mes) &&
+    typeof r.versao==="string" && Array.isArray(r.itens) && Array.isArray(r.historico) && Array.isArray(r.fechados)
+  async function carregar(mes){
+    const s=sessao
+    if(!ativa(s) || ocupado) return
+    const v=++consulta
+    dados=null
+    cancelar()
+    el("cxCorpo").hidden=el("cxStatus").hidden=true
+    if(mes!=null && (!el("cxMes").checkValidity() || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(mes)))
+      return informar("cxAviso","Escolha o mês atual ou um mês anterior.",true)
+    informar("cxAviso","Consultando o caixa…")
+    try{
+      const r=await apiGet(s.rota+(mes?"?mes="+mes:""))
+      if(!ativa(s) || v!==consulta) return
+      if(!confere(s,r,mes)) throw Error()
+      mostrar(r)
+    }catch(e){
+      if(ativa(s) && v===consulta) informar("cxAviso",e?.erro||"Não foi possível consultar o caixa. Tente atualizar.",true)
+    }
+  }
+  function iniciar(){
+    limpar()
+    const turma=Number(acessos.turmaId())
+    sessao={turma,rota:"/turmas/"+turma+"/fechamento",token:localStorage.getItem("token")}
+    if(!ativa(sessao)) return
+    el("caixaMensal").hidden=false
+    return carregar()
+  }
+  function atualizar(){
+    if(ativa(sessao)) return carregar(el("cxMes").value || undefined)
+  }
+  function solicitar(){
+    if(ocupado || !dados || !ativa(sessao)) return
+    const reabrir=dados.fechado
+    const mes=nome(dados.referencia).toLowerCase()
+    el("cxIniciar").hidden=true
+    el("cxForm").hidden=false
+    el("cxPergunta").textContent=(reabrir?"Reabrir ":"Fechar ")+mes+"?"
+    el("cxConsequencia").textContent=reabrir?
+      "Os administradores poderão alterar os lançamentos desse mês. O motivo e o seu nome ficarão registrados." :
+      "O saldo final de "+moeda(dados.saldo_final)+" ficará registrado. Novos lançamentos, alterações e exclusões nesse mês ficarão bloqueados até a reabertura."
+    el("cxJustificativa").hidden=!reabrir
+    el("cxMotivo").required=reabrir
+    el("cxConfirmar").textContent=reabrir?"Confirmar reabertura":"Confirmar fechamento"
+    el(reabrir?"cxMotivo":"cxCancelar").focus()
+  }
+  async function confirmar(e){
+    e.preventDefault()
+    const s=sessao, r=dados
+    if(!ativa(s) || ocupado || !r || el("cxForm").hidden) return
+    if(el("cxMes").value!==r.referencia) return atualizar()
+    const acao=r.fechado?"reabrir":"fechar"
+    const body={referencia:r.referencia,versao:r.versao,acao}
+    if(r.fechado){
+      body.motivo=el("cxMotivo").value.trim()
+      if(!body.motivo) return informar("cxFalha","Informe o motivo da reabertura.",true)
+    }
+    ocupado=true
+    for(const id of ["cxMes","cxAtualizar","cxConfirmar","cxCancelar","cxConferir","cxMotivo"]) el(id).disabled=true
+    informar("cxFalha")
+    try{
+      const salvo=await apiPost(s.rota,body)
+      if(!ativa(s)) return
+      if(!confere(s,salvo,r.referencia) || salvo.fechado===r.fechado) throw Error()
+      mostrar(salvo)
+      mostrarToast(salvo.fechado?"Mês fechado com sucesso.":"Mês reaberto. O motivo foi registrado.")
+      el("cxStatus").scrollIntoView({block:"nearest"})
+    }catch(err){
+      if(ativa(s)) informar("cxFalha",err?.erro||"Atualize o caixa para conferir a situação antes de repetir.",true)
+    }finally{ if(sessao===s) destravar() }
+  }
+  el("cxMes").onchange=()=>carregar(el("cxMes").value)
+  el("cxAtualizar").onclick=atualizar
+  el("cxConferir").onclick=()=>expandir(el("cxDetalhes").hidden)
+  el("cxIniciar").onclick=solicitar
+  el("cxCancelar").onclick=()=>{cancelar();el("cxIniciar").focus()}
+  el("cxForm").onsubmit=confirmar
+  window.addEventListener("storage",()=>{if(sessao && !ativa(sessao)) limpar()})
+  return {limpar,iniciar,atualizar}
+})()
 

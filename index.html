@@ -9,6 +9,102 @@
 <style>
 
 
+  /* Resumo administrativo */
+  body:not([data-perfil-menu="ADMIN"]) #pendenciasPainel,
+  body:not([data-perfil-menu="ADMIN"]) #detalhesPendencias {display:none!important}
+  #pendenciasPainel {
+    container-type:inline-size;background:#fff;border:1px solid #dfe6f1;
+    box-shadow:0 2px 5px #33415504;border-radius:15px;margin:0 0 20px;padding:8px 18px 14px;
+    min-width:0;text-align:left;color:#142641
+  }
+  #pendenciasPainel .cp-topo,#detalhesPendencias .cp-topo {
+    display:flex;justify-content:space-between;align-items:center;gap:10px
+  }
+  #pendenciasPainel h2,#detalhesPendencias h2 {
+    color:#142641;font-size:18px;font-weight:750;letter-spacing:-.025em;line-height:1.25;
+    text-transform:none;margin:0;padding:0;text-align:left;border:0
+  }
+  #pendenciasPainel button,#detalhesPendencias button {
+    appearance:none;box-sizing:border-box;cursor:pointer;font:inherit;min-height:44px;min-width:0;
+    background:none;box-shadow:none;transform:none;transition:background .15s;
+    margin:0;padding:0;border:0;color:inherit;width:auto;white-space:normal;text-align:left
+  }
+  #pendenciasPainel button:focus-visible,#detalhesPendencias button:focus-visible {
+    outline:3px solid #2563eb;outline-offset:-2px
+  }
+  #pendenciasPainel svg {width:19px;height:19px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
+    stroke-linejoin:round;fill:none;flex:none}
+  #pendenciasPainel #atualizarPendencias {
+    display:flex;align-items:center;justify-content:center;gap:6px;color:#245cc5;
+    font-size:13px;font-weight:650;min-width:44px;border-radius:10px;padding:0 7px
+  }
+  #atualizarPendencias svg {width:16px;height:16px}
+  #pendenciasPainel #atualizarPendencias:disabled {opacity:.6;cursor:wait}
+  #estadoPendencias:not(:empty) {font-size:14px;padding:5px 0 1px;color:#546780}
+  #estadoPendencias[data-estado="vazio"] {color:#11644d}
+  #estadoPendencias[data-estado="erro"] {color:#a32d20}
+  #acoesPendencias:not(:empty) {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:10px;margin-top:6px}
+  #pendenciasPainel .cp-acao {
+    display:grid;grid-template-columns:34px minmax(0,1fr);gap:7px 9px;align-items:center;
+    border:1px solid #e3eaf4;border-radius:12px;padding:12px 14px;background:#fbfcff
+  }
+  #pendenciasPainel .cp-icone {
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+    color:var(--cp-cor);background:var(--cp-fundo)
+  }
+  .cp-acao[data-tipo="recibos"] {--cp-cor:#b24b10;--cp-fundo:#ffeadb}
+  .cp-acao[data-tipo="atrasos"] {--cp-cor:#b32443;--cp-fundo:#fee5ea}
+  .cp-acao[data-tipo="jogos"] {--cp-cor:#966207;--cp-fundo:#fef1c7}
+  .cp-acao[data-tipo="fila"] {--cp-cor:#1d54be;--cp-fundo:#e3efff}
+  .cp-acao[data-tipo="hoje"] {--cp-cor:#067458;--cp-fundo:#d8f6eb}
+  .cp-acao .cp-numero {font-size:23px;line-height:1.2;font-weight:750;font-variant-numeric:tabular-nums;color:#13233e}
+  .cp-acao .cp-nome {grid-column:1/-1;align-self:start;font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;color:#41516c}
+  #pendenciasPainel .cp-link,#detalhesPendencias .cp-link {
+    display:flex;align-items:center;gap:8px;color:#205ac9;
+    font-size:13px;font-weight:650;align-self:end;grid-column:1/-1
+  }
+  .cp-link::after {content:"";width:6px;height:6px;transform:rotate(45deg);border:solid currentColor;border-width:1.6px 1.6px 0 0;flex:none}
+  #pendenciasPainel .cp-acao:hover,#pendenciasPainel #atualizarPendencias:hover,
+  #detalhesPendencias button:hover {background:#f0f6ff;border-color:#b5cff6}
+  #pendenciasPainel .cp-acao:only-child {grid-template-columns:34px auto minmax(0,1fr) auto;padding:10px 14px}
+  #pendenciasPainel .cp-acao:only-child :is(.cp-nome,.cp-link) {grid-column:auto;align-self:center}
+  #detalhesPendencias[open] {
+    display:flex;flex-direction:column;overflow:hidden;padding:16px 20px;
+    width:min(530px,calc(100vw - 22px));max-height:85vh;max-height:85dvh;box-sizing:border-box;text-align:left
+  }
+  #detalhesPendencias #fecharPendencias {background:#f2f6fc;color:#314b71;font-size:24px;width:44px;flex:none;text-align:center;border-radius:50%}
+  #orientacaoPendencias {font-size:14px;line-height:1.45;margin:6px 0 12px;color:#53637d}
+  #listaPendencias {overflow:auto;overscroll-behavior:contain;min-height:0}
+  #listaPendencias h3 {font-size:14px;color:#19375f;padding:10px;margin:0;background:#eff5ff;border-radius:8px;font-weight:650;text-transform:none;letter-spacing:0}
+  #detalhesPendencias .cp-item {
+    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
+    gap:7px 15px;width:100%;padding:13px 10px;min-height:60px;border-bottom:1px solid #e1e9f5;border-radius:0
+  }
+  .cp-item .cp-dados {display:grid;gap:4px;flex:1 1 165px;overflow-wrap:anywhere}
+  .cp-dados strong {font-size:15px;color:#193051;font-weight:650}
+  .cp-dados small {color:#52647b;font-size:13px}
+  #detalhesPendencias .cp-item .cp-link {align-self:center;padding-right:4px}
+  @container (max-width:879px) {
+    #acoesPendencias:not(:empty) {display:flex;flex-direction:column;gap:6px}
+    #pendenciasPainel .cp-acao,#pendenciasPainel .cp-acao:only-child {
+      grid-template-columns:34px auto minmax(0,1fr) auto;gap:8px;padding:10px 12px
+    }
+    #pendenciasPainel .cp-acao :is(.cp-nome,.cp-link) {grid-column:auto;align-self:center}
+    #pendenciasPainel .cp-numero {font-size:19px}
+  }
+  @container (max-width:480px) {
+    #pendenciasPainel .cp-acao,#pendenciasPainel .cp-acao:only-child {grid-template-columns:34px minmax(0,1fr) auto;gap:4px 10px}
+    #pendenciasPainel .cp-icone {grid-row:1/3}
+    #pendenciasPainel .cp-numero {grid-area:1/3/3/4}
+    #pendenciasPainel .cp-acao .cp-nome,#pendenciasPainel .cp-acao .cp-link {grid-column:2}
+    #atualizarPendencias span {display:none}
+  }
+  @media(max-width:640px) {
+    #pendenciasPainel {padding:6px 10px 10px;margin-bottom:14px}
+    #pendenciasPainel h2 {font-size:16px;margin-left:3px}
+    #detalhesPendencias[open] {padding:12px}
+  }
+
   /* Central de notificações */
   #avisosTime.com-avisos::after {display:none}
   #centralContagem:not([hidden]) {position:absolute;top:-1px;right:-2px;min-width:20px;height:20px;padding:0 4px;
@@ -109,6 +205,31 @@
 
 
   body:not([data-tipo-gestao="mensalistas"]) :is(#configBloqueio,#aba-bloqueio,#configPix,#aba-pix) {display:none!important}
+  #lembretesMensais {display:block}
+  #lembretesMensais [hidden],#destinoMensal[hidden] {display:none!important}
+  #lembretesMensais .lm-topo,#lembretesMensais .lm-linha {
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px
+  }
+  #aba-bloqueio #lembretesMensais h3 {margin:0}
+  #lmEstado {padding:4px 10px;border-radius:16px;background:#eef2f7;color:#455671;font-size:13px;font-weight:650}
+  #lmEstado[data-ativo="true"] {color:#05634d;background:#def7ee}
+  #lembretesMensais .lm-linha {min-height:50px;border-bottom:1px solid #e5ebf3;padding:5px 0}
+  #lembretesMensais label {display:flex;align-items:center;gap:10px;color:#263b56;font-size:14px;cursor:pointer;margin:0}
+  #lembretesMensais .lm-ativar {background:#f1f6ff;padding:12px;border-radius:10px;font-weight:650;margin:14px 0 6px}
+  #lembretesMensais input {width:9rem;max-width:100%;margin:0;min-height:44px;font-size:16px;box-sizing:border-box}
+  #lembretesMensais input[type=checkbox] {accent-color:#245bd7;width:19px;height:19px;min-height:0;flex:none;padding:0}
+  #lembretesMensais input[type=number] {width:5rem}
+  #lembretesMensais input:disabled {opacity:.58}
+  #lembretesMensais button {min-height:44px;margin:4px 0 0}
+  #lmPrevia,#destinoMensal {background:#eff6ff;color:#1e4681;border-radius:10px;padding:12px;line-height:1.55;margin:12px 0}
+  #lembretesMensais #lmErro {color:#a32424}
+  #listaMensalidades li[data-aviso="true"] {outline:2px solid #3b82f6;outline-offset:-2px;border-radius:8px}
+  @media(max-width:520px) {
+    #lembretesMensais .lm-linha {padding:12px 0}
+    #lembretesMensais .lm-linha label:first-child {flex-basis:100%;min-height:30px}
+    #lembretesMensais .lm-linha label+label {padding-left:29px}
+    #lembretesMensais button {width:100%}
+  }
   #regraAtraso {max-width:650px;margin:0;display:block;padding:0}
   #regraAtraso p {color:#475569;line-height:1.55;margin:8px 0 15px}
   #regraAtraso .regra-chave {display:flex;gap:10px;align-items:center;font-weight:650;cursor:pointer;margin:18px 0}
@@ -125,6 +246,83 @@
     background:white;border:1px solid #dce4ef;padding:18px;border-radius:14px;
     max-width:830px;min-width:0;margin:0 0 14px;box-sizing:border-box
   }
+  #reajustesMensais .rm-topo {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+  #reajustesMensais .rm-topo h3 {margin:0}
+  #rmVigente:not(:empty) {border-radius:20px;padding:6px 12px;background:#e7f7f1;color:#076146;font-size:13px;font-weight:700}
+  #rmForm {margin:0;padding:0;border:none;background:none;box-shadow:none;display:block;width:100%;max-width:none}
+  #rmPrevia:not(:empty) {padding:10px 12px;border-radius:9px;background:#eff6ff;color:#1b4985}
+  #rmEstado:not(:empty) {margin:10px 0;color:#087354;overflow-wrap:anywhere}
+  #rmEstado[data-erro="true"] {color:#a32218}
+  #rmHistorico {border-top:1px solid #dce4ef;margin-top:12px}
+  #rmHistorico summary {cursor:pointer;padding:13px 0 4px;font-weight:650;color:#224a86}
+  #rmLista .mc-linha,#rmRegistros .mc-linha {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid #e3eaf4}
+  #rmRegistros .mc-linha {font-size:14px}
+  #rmRegistros {max-height:320px;overflow:auto;margin-top:8px}
+  #rmLista .mc-linha button {min-height:42px;max-width:100%;white-space:normal}
+  #rmForm input[readonly] {background:#f2f6fb;color:#374964}
+  @media(max-width:540px){#rmLista .mc-linha>div {flex-basis:100%} #rmLista .mc-linha button {flex:1 1 110px}}
+  #caixaMensal {
+    background:#fff;border:1px solid #dce4f0;border-radius:16px;
+    margin:0 0 22px;padding:clamp(12px,2vw,22px);box-shadow:0 4px 16px #142d5406;
+    color:#182b48;min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;
+    container-type:inline-size
+  }
+  #caixaMensal [hidden],#caixaMensal[hidden],body[data-perfil-menu="JOGADOR"] #caixaMensal {display:none!important}
+  #caixaMensal * {box-sizing:border-box;min-width:0}
+  #caixaMensal .cx-topo,#caixaMensal .cx-rodape,#caixaMensal .cx-titulo,
+  #caixaMensal .cx-filtro,#caixaMensal .cx-botoes,#caixaMensal .cx-item {
+    display:flex;align-items:center;flex-wrap:wrap;gap:10px
+  }
+  #caixaMensal .cx-topo,#caixaMensal .cx-rodape,#caixaMensal .cx-item {justify-content:space-between}
+  #caixaMensal h2 {font-size:18px;font-weight:750;letter-spacing:-.35px;margin:0;padding:0;border:0;color:#112647;line-height:1.35}
+  #cxStatus {display:inline-block;padding:4px 10px;border-radius:30px;font-size:12px;font-weight:700;background:#e1f6ee;color:#00654f}
+  #caixaMensal[data-fechado="true"] #cxStatus {background:#e9eff9;color:#324b75}
+  #caixaMensal label,#caixaMensal p,#caixaMensal small,#cxComposicao {display:block;font-size:13px;color:#506581;line-height:1.5;margin:0}
+  #caixaMensal label {font-weight:600}
+  #caixaMensal button,#caixaMensal input,#caixaMensal textarea {
+    width:auto;max-width:100%;margin:0;min-height:42px;padding:9px 13px;border:1px solid #cfdbeb;
+    background:#fff;color:#183454;box-shadow:none;border-radius:10px;font-size:14px;line-height:1.4
+  }
+  #caixaMensal button {font-weight:650;cursor:pointer;color:#2056a8}
+  #caixaMensal button:hover {background:#eef5ff}
+  #caixaMensal button:disabled {opacity:.55;cursor:default}
+  #caixaMensal :is(button,input,summary,textarea):focus-visible {outline:3px solid #8eb9ff;outline-offset:2px}
+  #caixaMensal .cx-resumo {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+  #caixaMensal .cx-resumo>div {padding:14px;border:1px solid #e2e9f2;border-radius:12px;background:#f8fafd}
+  #caixaMensal .cx-resumo>div:last-child {background:#edf4ff;border-color:#d5e5ff;color:#154b9f}
+  #caixaMensal .cx-resumo span {font-size:13px;color:#506381;font-weight:600}
+  #caixaMensal .cx-resumo strong {display:block;font-size:clamp(17px,2.4cqw,24px);line-height:1.3;font-variant-numeric:tabular-nums;letter-spacing:-.4px;margin-top:5px}
+  #caixaMensal .cx-positivo,#caixaMensal #cxEntradas {color:#047358}
+  #caixaMensal .cx-negativo,#caixaMensal #cxSaidas {color:#b23232}
+  #caixaMensal .cx-rodape>div {flex:1 1 210px}
+  #caixaMensal #cxAviso:not([hidden]),#caixaMensal #cxFalha:not([hidden]) {margin:12px 0;padding:10px 13px;border-radius:9px;background:#f0f5fe;color:#234b88}
+  #caixaMensal #cxAviso[data-erro="true"],#caixaMensal #cxFalha:not([hidden]) {background:#fff4e2;color:#863e13}
+  #cxDetalhes {margin-top:16px;border-top:1px solid #dce4ef;padding-top:14px}
+  #caixaMensal #cxComposicao {font-weight:650;color:#203555;font-size:14px}
+  #cxItens,#cxHistorico {max-height:320px;overflow:auto;margin:12px 0}
+  #caixaMensal .cx-item {padding:11px 3px;border-top:1px solid #e8edf6;line-height:1.45;font-size:14px}
+  #caixaMensal .cx-item>div {flex:1 1 160px}
+  #caixaMensal summary {font-weight:650;color:#23519b;font-size:14px;cursor:pointer;padding:12px 0}
+  #caixaMensal #cxAcoes {border-top:1px solid #e1e8f1;margin-top:8px;padding-top:14px;text-align:right}
+  #caixaMensal #cxIniciar,#caixaMensal #cxConfirmar {background:#2159ce;color:white;border-color:#2159ce}
+  #caixaMensal #cxIniciar:hover,#caixaMensal #cxConfirmar:hover {background:#17449e}
+  #caixaMensal #cxForm {width:100%;max-width:none;text-align:left;background:#f5f8fe;border-radius:12px;padding:16px;margin:0;border:0;box-shadow:none;display:block}
+  #caixaMensal #cxMotivo {font:inherit;font-size:16px;resize:vertical;width:100%;margin-top:5px;display:block}
+  #caixaMensal #cxConsequencia {margin:6px 0 12px}
+  #caixaMensal .cx-botoes {justify-content:flex-end;margin-top:12px}
+  @container (max-width:710px) {
+    #caixaMensal .cx-resumo {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    #caixaMensal .cx-resumo>div {padding:10px}
+    #caixaMensal .cx-filtro {width:100%;gap:6px}
+    #caixaMensal .cx-filtro label {width:100%}
+    #caixaMensal #cxMes {flex:1 1 155px;font-size:16px;padding-inline:8px}
+    #caixaMensal #cxAtualizar {flex:1 1 85px}
+  }
+  @container (max-width:450px) {
+    #caixaMensal #cxConferir,#caixaMensal #cxIniciar,#caixaMensal .cx-botoes button {width:100%}
+    #caixaMensal #cxForm {padding:11px}
+  }
+
   #aba-bloqueio fieldset {border:0;margin:0;padding:0;min-width:0}
   #aba-bloqueio h3 {margin:0 0 10px;color:#152848;font-size:17px}
   .mc-bloco p,.mc-bloco small {display:block;color:#51617a;line-height:1.5;margin:6px 0 10px}
@@ -537,6 +735,61 @@
 #modalSumula th{background:#f1f5f9;color:#334155}
 #modalSumula .suspenso{color:#b91c1c;font-weight:700}
 @media(max-width:900px){#conteudoSumula,#modalSumula header{padding:12px}.rodape-sumula{flex-wrap:wrap}}
+  #esqueciMinhaSenha,
+  #recuperarSenha button {
+    color:#1d51b6; background:transparent; font:inherit; font-weight:650;
+    padding:10px 8px; border:0; border-radius:10px; cursor:pointer;
+    min-height:44px; box-shadow:none; width:auto; margin:0;
+  }
+  #esqueciMinhaSenha[hidden], #recuperarSenha:not([open]), #recuperarSenha [hidden] {display:none!important}
+  #recuperarSenha {
+    position:fixed; inset:0; margin:auto; width:min(440px,calc(100% - 24px));
+    max-height:90vh; max-height:90dvh; padding:0; background:white;
+    border:0; border-radius:18px; overflow:auto; color:#122747; text-align:left;
+    box-shadow:0 20px 70px #081d4733; overscroll-behavior:contain;
+  }
+  #recuperarSenha::backdrop {background:rgba(7,21,45,.6)}
+  #recuperarSenha * {box-sizing:border-box;min-width:0}
+  #rsForm {
+    margin:0; padding:clamp(16px,5vw,26px); background:white;
+    width:100%; max-width:none; display:grid; gap:12px; border:0; box-shadow:none;
+  }
+  #rsForm header, #rsLinks {display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap}
+  #rsForm header {background:transparent; position:static; padding:0; color:#225cd0; letter-spacing:.06em}
+  #recuperarSenha #rsFechar {width:44px; font-size:24px; padding:0; background:#eff4ff}
+  #rsForm h2 {margin:0; font-size:23px; font-weight:750; color:#102748; line-height:1.2}
+  #rsForm p, #rsForm small {margin:0; line-height:1.48; color:#465d7b; font-size:14px}
+  #rsForm fieldset {margin:0; padding:0; border:0; display:grid; gap:8px}
+  #rsForm label {margin:4px 0 0; font-size:14px; color:#18355b; font-weight:650}
+  #rsForm input:not([type=checkbox]) {
+    border:1px solid #bfcee3; background:white; border-radius:10px; padding:12px;
+    height:46px; width:100%; font-size:16px; margin:0; color:#112845;
+  }
+  #rsForm #rsCodigo {letter-spacing:.18em; font-variant-numeric:tabular-nums}
+  #rsForm .rsVer {display:flex; align-items:center; gap:8px; min-height:40px}
+  #rsForm #rsExibir {width:18px; height:18px; margin:0}
+  #recuperarSenha #rsEnviar {background:#2057ca; color:white; width:100%; padding:12px}
+  #recuperarSenha #rsErro {color:#9d2929; background:#fff1f1; padding:10px; border-radius:10px}
+  #rsRetorno:empty {display:none}
+  #recuperarSenha button:disabled {opacity:.6; cursor:default}
+  #recuperarSenha :is(input,button):focus-visible,#esqueciMinhaSenha:focus-visible {outline:3px solid #83a9ec; outline-offset:2px}
+  @media (max-width:420px) {#recuperarSenha #rsLinks button {width:100%}}
+  #telaLogin #esqueciMinhaSenha {
+    display:block;margin:8px auto -8px;color:#a8d4ff;font-size:14px;line-height:1.4;
+    background:transparent;box-shadow:none;transform:none
+  }
+  #telaLogin #esqueciMinhaSenha:hover {color:white;text-decoration:underline}
+  #recuperarSenha #rsForm p,#recuperarSenha #rsForm small {overflow-wrap:anywhere}
+  #recuperarSenha #rsForm label {text-align:left}
+  #recuperarSenha button:not(:disabled):hover {text-decoration:underline}
+  #recuperarSenha #rsEnviar:hover {background:#1648b1;text-decoration:none}
+  #recuperarSenha #rsForm header {height:auto; width:100%;box-shadow:none}
+  #recuperarSenha #rsLinks {font-size:14px}
+  #recuperarSenha #rsCodigo {font-weight:700}
+  @media (max-height:540px) {
+    #telaLogin {height:auto;min-height:100dvh;overflow-y:auto}
+    #recuperarSenha #rsForm {gap:8px;padding:12px 16px}
+  }
 </style>
 
 <link rel="manifest" href="manifest.json">
@@ -800,7 +1053,7 @@
 
     <h2>🔐 Login</h2>
 
-    <input type="text" id="login" name="login" autocomplete="username" autocapitalize="none" placeholder="Usuário">
+    <input type="text" id="login" name="login" autocomplete="username" autocapitalize="none" placeholder="E-mail ou CPF" aria-label="E-mail ou CPF">
     <input type="password" id="senha" name="senha" autocomplete="current-password" placeholder="Senha">
     <div class="aceite-privacidade" style="margin-top:10px;">
   <input type="checkbox" id="aceiteLgpd">
@@ -812,10 +1065,45 @@
     <button onclick="fazerLogin()" id="btnLogin">
       Entrar
     </button>
+    <button id="esqueciMinhaSenha" type="button" aria-haspopup="dialog" aria-controls="recuperarSenha" hidden>Esqueci minha senha</button>
 
   </div>
 
 </div>
+
+<dialog id="recuperarSenha" aria-labelledby="rsTitulo" aria-describedby="rsAjuda">
+  <form id="rsForm" method="post">
+    <header>
+      <strong>SYNGEST</strong>
+      <button type="button" id="rsFechar" aria-label="Fechar recuperação de senha">×</button>
+    </header>
+    <h2 id="rsTitulo">Recuperar senha</h2>
+    <p id="rsAjuda">Informe o e-mail ou CPF que você usa para entrar no SYNGEST.</p>
+    <fieldset id="rsPedido">
+      <label for="rsConta">E-mail ou CPF</label>
+      <input type="text" id="rsConta" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254">
+      <small>O código vai para o e-mail cadastrado. Se você não tem acesso a ele ou só cadastrou o CPF, procure o administrador da sua turma.</small>
+    </fieldset>
+    <fieldset id="rsTroca" disabled hidden>
+      <label for="rsCodigo">Código de 8 dígitos</label>
+      <input id="rsCodigo" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" required>
+      <small>O código vale por 10 minutos. Não compartilhe com ninguém.</small>
+      <label for="rsSenha">Nova senha</label>
+      <input id="rsSenha" type="password" autocomplete="new-password" required minlength="12" maxlength="72">
+      <small>Use pelo menos 12 caracteres.</small>
+      <label for="rsConfirma">Confirmar nova senha</label>
+      <input id="rsConfirma" type="password" autocomplete="new-password" required minlength="12" maxlength="72">
+      <label class="rsVer"><input type="checkbox" id="rsExibir"> Mostrar senhas</label>
+    </fieldset>
+    <p role="alert" id="rsErro" hidden></p>
+    <p role="status" id="rsRetorno"></p>
+    <button id="rsEnviar" type="submit">Enviar código</button>
+    <div id="rsLinks" hidden>
+      <button type="button" id="rsReenviar">Reenviar código</button>
+      <button type="button" id="rsVoltar">Corrigir e-mail ou CPF</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- 🔐 TELA CRIAR SENHA -->
 <div id="telaCriarSenha" class="login-container" style="display:none;">
@@ -927,6 +1215,7 @@
     </div>
 
     <section id="mensalidadesAtleta" aria-label="Mensalidade" hidden>
+      <p id="destinoMensal" role="status" hidden></p>
       <div id="avisoMensalidades" role="status" aria-atomic="true" hidden>
         <span id="iconeMensalidade" aria-hidden="true"></span>
         <div id="textoMensalidade">
@@ -1087,6 +1376,18 @@
     </div>
     <button type="button" id="novoJogoPainel" onclick="clubes.novoJogo()" hidden>+ Novo jogo</button>
   </div>
+
+  <section id="pendenciasPainel" aria-labelledby="tituloPendencias" hidden>
+    <div class="cp-topo">
+      <h2 id="tituloPendencias">Central de pendências</h2>
+      <button type="button" id="atualizarPendencias" aria-label="Atualizar pendências" title="Atualizar pendências">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+        <span>Atualizar</span>
+      </button>
+    </div>
+    <div id="estadoPendencias" role="status"></div>
+    <div id="acoesPendencias"></div>
+  </section>
 
   <!-- INDICADORES DA EQUIPE -->
   <div id="painelEquipe" class="cards painel-indicadores" data-painel="equipe_amadora">
@@ -1378,11 +1679,11 @@
 
 
 <div id="aba-bloqueio" class="aba-config" style="display:none">
-  <form class="mc-bloco" id="formValorTurma" onsubmit="event.preventDefault();salvarMensalidade()">
+  <form class="mc-bloco" id="formValorTurma" onsubmit="event.preventDefault();salvarMensalidade().then(()=>lembretesTurma.prever())">
     <fieldset id="camposValorTurma" disabled>
       <h3>Mensalidade e vencimento</h3>
       <div class="mc-campos">
-        <label>Valor mensal (R$)
+        <label>Valor atual (R$)
           <input type="number" id="valorMensalidade" min="0.01" max="9999999.99" step="0.01" inputmode="decimal" placeholder="Ex. 50,00" required>
         </label>
         <label>Dia do vencimento
@@ -1394,6 +1695,34 @@
       <small>Em meses mais curtos, vale o último dia do mês. O vencimento também se aplica às mensalidades em aberto.</small>
     </fieldset>
   </form>
+
+  <section class="mc-bloco" id="reajustesMensais" aria-labelledby="tituloReajustes">
+    <header class="rm-topo">
+      <h3 id="tituloReajustes">Reajustes da mensalidade</h3>
+      <span id="rmVigente"></span>
+    </header>
+    <p id="rmAjuda">Escolha o primeiro mês do novo valor. Os meses anteriores mantêm o valor da época, mesmo se o pagamento for feito depois.</p>
+    <form id="rmForm" onsubmit="event.preventDefault();reajustesMensais.agendar()">
+      <fieldset id="rmCampos" disabled>
+        <div class="mc-campos">
+          <label>A partir de
+            <input type="month" id="rmInicio" required max="9999-12" placeholder="AAAA-MM" aria-describedby="rmAjuda" oninput="reajustesMensais.prever()">
+          </label>
+          <label>Novo valor (R$)
+            <input type="number" id="rmValor" required min="0.01" max="9999999.99" step="0.01" inputmode="decimal" placeholder="Ex. 60,00" oninput="reajustesMensais.prever()">
+          </label>
+          <button type="submit" id="rmAgendar">Agendar reajuste</button>
+        </div>
+        <small id="rmPrevia" aria-live="polite"></small>
+        <div id="rmLista"></div>
+      </fieldset>
+    </form>
+    <div id="rmEstado" role="status"></div>
+    <details id="rmHistorico">
+      <summary>Histórico de valores</summary>
+      <div id="rmRegistros"></div>
+    </details>
+  </section>
 
   <section class="mc-bloco" aria-labelledby="tituloPausas">
     <h3 id="tituloPausas">Períodos sem cobrança</h3>
@@ -1419,6 +1748,40 @@
     </form>
     <div role="status" id="estadoPausas"></div>
   </section>
+
+  <form class="mc-bloco" id="lembretesMensais" onsubmit="event.preventDefault();lembretesTurma.salvar()">
+    <div class="lm-topo">
+      <h3>Lembretes de mensalidade</h3>
+      <span id="lmEstado" role="status">Carregando…</span>
+    </div>
+    <p>Avise o jogador pela Central de Notificações e nos aparelhos autorizados. Cada aviso é enviado uma vez por mensalidade.</p>
+    <fieldset id="lmCampos" disabled oninput="lembretesTurma.prever()">
+      <label class="lm-ativar"><input type="checkbox" id="lmAtivo">Ativar lembretes automáticos</label>
+      <div id="lmOpcoes" hidden>
+        <div class="lm-linha">
+          <label><input type="checkbox" id="lmAntes">Antes do vencimento</label>
+          <label><input type="number" id="lmAntecedencia" min="1" max="30" required inputmode="numeric" aria-label="Dias antes do vencimento"> dias antes</label>
+        </div>
+        <div class="lm-linha">
+          <label><input type="checkbox" id="lmDia">No dia do vencimento</label>
+        </div>
+        <div class="lm-linha">
+          <label><input type="checkbox" id="lmDepois">Se continuar em aberto</label>
+          <label><input type="number" id="lmAtraso" min="1" max="30" required inputmode="numeric" aria-label="Dias depois do vencimento"> dias depois</label>
+        </div>
+        <div class="lm-linha">
+          <label for="lmHora">Horário de Brasília</label>
+          <input type="time" id="lmHora" required step="60">
+        </div>
+        <small id="lmPrevia" aria-live="polite"></small>
+        <small>Antes de ativar, confira o valor e o vencimento acima e clique em “Salvar mensalidade” se o valor estiver apenas neste navegador.</small>
+      </div>
+      <small>Somente para atletas ativos com mensalidade em aberto. Isentos, meses sem cobrança e comprovantes em análise ficam de fora.</small>
+      <button type="submit" id="lmSalvar">Salvar lembretes</button>
+    </fieldset>
+    <p id="lmErro" role="alert" hidden></p>
+    <button type="button" id="lmRecarregar" hidden onclick="lembretesTurma.carregar()">Recarregar configuração</button>
+  </form>
 
   <form id="regraAtraso" onsubmit="event.preventDefault(); bloqueioMensalidade.salvar()">
     <h3>Bloqueio por atraso</h3>
@@ -1652,6 +2015,51 @@
 <!-- ======================= -->
 
 <div id="financeiro" class="secao">
+<section id="caixaMensal" aria-labelledby="cxTitulo" hidden>
+  <div class="cx-topo">
+    <div class="cx-titulo"><h2 id="cxTitulo">Fechamento mensal</h2><span id="cxStatus" hidden></span></div>
+    <div class="cx-filtro">
+      <label for="cxMes">Mês do caixa</label>
+      <input type="month" id="cxMes" required min="1000-01" placeholder="AAAA-MM">
+      <button type="button" id="cxAtualizar">Atualizar</button>
+    </div>
+  </div>
+  <p id="cxAviso" role="status" hidden></p>
+  <div id="cxCorpo" hidden>
+    <div class="cx-resumo">
+      <div><span>Saldo inicial</span><strong id="cxInicial"></strong></div>
+      <div><span>Entradas</span><strong id="cxEntradas"></strong></div>
+      <div><span>Saídas</span><strong id="cxSaidas"></strong></div>
+      <div><span>Saldo final</span><strong id="cxFinal"></strong></div>
+    </div>
+    <div class="cx-rodape">
+      <div><strong id="cxResultado"></strong><p id="cxNota"></p></div>
+      <button type="button" id="cxConferir" aria-expanded="false" aria-controls="cxDetalhes">Conferir mês</button>
+    </div>
+    <div id="cxDetalhes" hidden>
+      <div id="cxComposicao"></div>
+      <p id="cxRegra"></p>
+      <div id="cxItens" aria-label="Movimentações do mês"></div>
+      <details id="cxAudit"><summary>Histórico do mês</summary><div id="cxHistorico"></div></details>
+      <div id="cxAcoes">
+        <button type="button" id="cxIniciar"></button>
+        <form id="cxForm" hidden>
+          <strong id="cxPergunta"></strong>
+          <p id="cxConsequencia"></p>
+          <label id="cxJustificativa" hidden>Motivo da reabertura
+            <textarea id="cxMotivo" rows="2" maxlength="500" placeholder="Informe o que precisa ser corrigido"></textarea>
+          </label>
+          <div class="cx-botoes">
+            <button type="button" id="cxCancelar">Cancelar</button>
+            <button type="submit" id="cxConfirmar"></button>
+          </div>
+        </form>
+        <p id="cxFalha" role="alert" hidden></p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <div id="financeiroMensalistas">
 <h2>💰 Controle de Mensalidades</h2>
 <div id="centralRecibos" hidden>
@@ -2585,6 +2993,15 @@
 </dialog>
 
 
+<dialog class="janela-time" id="detalhesPendencias" aria-labelledby="tituloDetalhesPendencias">
+  <div class="cp-topo">
+    <h2 id="tituloDetalhesPendencias"></h2>
+    <button type="button" id="fecharPendencias" aria-label="Fechar" autofocus>×</button>
+  </div>
+  <p id="orientacaoPendencias" role="status"></p>
+  <div id="listaPendencias"></div>
+</dialog>
+
 <dialog id="avisosClube" class="janela-time" aria-labelledby="tituloAvisos">
   <header>
     <div><h2 id="tituloAvisos">Notificações</h2><p id="centralNome"></p></div>
@@ -2609,9 +3026,9 @@
 
 <script src="js/utils.js"></script>
 <script src="js/api.js"></script>
-<script src="js/usuarios.js?v=20261227-comprovantes"></script>
+<script src="js/usuarios.js?v=20261227-lembretes"></script>
 <script src="js/jogadores.js"></script>
-<script src="js/financeiro.js?v=20261227-comprovantes"></script>
+<script src="js/financeiro.js?v=20261228-fechamento"></script>
 <script src="js/jogos.js?v=20261227-central"></script>
 <script src="js/relatorios.js?v=20261226-ferias"></script>
 <script src="js/dashboard.js"></script>
@@ -3335,6 +3752,181 @@ const abaCompeticao = (() => {
 
    // mostrarToast("Login Efetuado")
 
+// Recuperação de senha pelo e-mail cadastrado
+;(() => {
+  "use strict"
+  const el = id => document.getElementById(id)
+  const abrir = el("esqueciMinhaSenha"), modal = el("recuperarSenha"), form = el("rsForm")
+  if (!abrir || !modal || !form || typeof modal.showModal !== "function" || typeof API !== "string") return
+  const conta = el("rsConta"), codigo = el("rsCodigo"), senha = el("rsSenha")
+  const confirmar = el("rsConfirma"), mostrar = el("rsExibir"), enviar = el("rsEnviar")
+  const reenviar = el("rsReenviar"), voltar = el("rsVoltar"), erro = el("rsErro")
+  let etapa = "pedido", atual = null, relogio = null, aguardar = 0
+
+  function alerta(msg="") {
+    erro.hidden = !msg
+    erro.textContent = msg
+  }
+  function visibilidade() {
+    senha.type = confirmar.type = mostrar.checked ? "text" : "password"
+  }
+  function limparSegredos() {
+    senha.value = confirmar.value = codigo.value = ""
+    mostrar.checked = false
+    visibilidade()
+  }
+  function botoes() {
+    const ocupado = !!atual
+    const segundos = Math.max(0, Math.ceil((aguardar-Date.now())/1000))
+    reenviar.disabled = ocupado || segundos>0
+    reenviar.textContent = segundos ? "Reenviar em "+segundos+" s" : "Reenviar código"
+    if (!segundos) {clearInterval(relogio); relogio = null}
+    el("rsPedido").disabled = ocupado || etapa!=="pedido"
+    el("rsTroca").disabled = ocupado || etapa!=="troca"
+    voltar.disabled = enviar.disabled = ocupado
+    enviar.textContent = ocupado ? "Aguarde…" : etapa==="inativo" ? "Voltar ao login" :
+      etapa==="falha" ? "Tentar novamente" :
+      etapa==="pedido" ? "Enviar código" : etapa==="troca" ? "Salvar nova senha" : "Voltar ao login"
+  }
+  function tela(nome) {
+    etapa = nome
+    alerta()
+    clearInterval(relogio)
+    relogio = null
+    aguardar = 0
+    limparSegredos()
+    el("rsRetorno").textContent = ""
+    el("rsPedido").hidden = nome!=="pedido"
+    el("rsTroca").hidden = el("rsLinks").hidden = nome!=="troca"
+    el("rsTitulo").textContent = nome==="pedido" ? "Recuperar senha" :
+      nome==="troca" ? "Definir nova senha" : "Senha atualizada"
+    el("rsAjuda").textContent = nome==="pedido" ? "Informe o e-mail ou CPF que você usa para entrar no SYNGEST." :
+      nome==="troca" ? "Se a conta estiver apta, o código chegará ao e-mail cadastrado. Confira também o spam." :
+      "As sessões anteriores foram encerradas. Entre com sua nova senha."
+    if (["consulta","inativo","falha"].includes(nome)) {
+      el("rsTitulo").textContent = "Recuperar senha"
+      el("rsAjuda").textContent = nome==="consulta" ? "Consultando o serviço de recuperação…" :
+        nome==="inativo" ? "A recuperação por e-mail ainda não está disponível. Procure o administrador da sua turma para conferir seu cadastro." :
+        "O serviço de recuperação não respondeu. Confira sua conexão e tente novamente."
+    }
+    if (nome==="troca") {
+      aguardar = Date.now()+60000
+      relogio = setInterval(botoes,1000)
+    }
+    botoes()
+    if (modal.open) {
+      modal.scrollTop = 0
+      const foco = nome==="pedido" ? conta : nome==="troca" ? codigo :
+        nome==="consulta" ? el("rsFechar") : enviar
+      foco.focus()
+    }
+  }
+
+  async function executar(operacao) {
+    if (atual || !modal.open) return
+    const troca = operacao==="redefinir"
+    const consulta = operacao==="status"
+    const body = {identificador:conta.value.trim()}
+    alerta()
+    el("rsRetorno").textContent = ""
+    if (!consulta && !body.identificador) return alerta("Informe o e-mail ou CPF.")
+    if (!consulta && !troca) {
+      const v = body.identificador
+      const cpf = /^[\d.\s-]+$/.test(v) && v.replace(/\D/g,"").length===11
+      if (!cpf && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))
+        return alerta("Confira o e-mail ou informe os 11 dígitos do CPF.")
+    }
+    if (troca) {
+      if (!/^[0-9]{8}$/.test(codigo.value)) return alerta("Informe os 8 dígitos do código.")
+      if (senha.value!==confirmar.value) return alerta("As senhas não conferem.")
+      if (!senha.value.trim() || Array.from(senha.value).length<12)
+        return alerta("Use pelo menos 12 caracteres na senha.")
+      if (new TextEncoder().encode(senha.value).length>72)
+        return alerta("A senha ultrapassa 72 bytes. Use uma senha um pouco mais curta.")
+      Object.assign(body,{codigo:codigo.value,senha:senha.value,confirmacao:confirmar.value})
+    }
+    const envio = new AbortController()
+    const tempo = setTimeout(()=>envio.abort(),15000)
+    atual = envio
+    botoes()
+    try {
+      const r = await fetch(API+"/recuperacao/"+operacao,{
+        ...(consulta ? {method:"GET"} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}),
+        cache:"no-store",credentials:"omit",redirect:"error",signal:envio.signal
+      })
+      const dados = await r.json()
+      if (atual!==envio || !modal.open) return
+      if (consulta) {
+        atual = null
+        return tela(r.ok && typeof dados?.ativo==="boolean" ? (dados.ativo ? "pedido":"inativo") : "falha")
+      }
+      if (r.status!==(troca?200:202) || typeof dados?.mensagem!=="string") {
+        return alerta(dados?.erro || "Não foi possível concluir. Tente novamente.")
+      }
+      atual = null
+      if (troca) {
+        el("login").value = body.identificador
+        el("senha").value = ""
+        conta.value = ""
+        tela("sucesso")
+      } else {
+        const repetido = etapa==="troca"
+        tela("troca")
+        if (repetido) el("rsRetorno").textContent = "Use o código mais recente que receber."
+      }
+    } catch {
+      if (atual===envio && modal.open && consulta) {
+        atual = null
+        return tela("falha")
+      }
+      if (atual===envio && modal.open) alerta(troca ?
+        "Não foi possível confirmar a alteração. Tente entrar com a nova senha antes de pedir outro código." :
+        "Não foi possível solicitar o código. Confira sua conexão e tente novamente.")
+    } finally {
+      clearTimeout(tempo)
+      if (atual===envio) {atual=null; botoes()}
+    }
+  }
+
+  function limpar() {
+    atual?.abort()
+    atual = null
+    conta.value = ""
+    tela("pedido")
+  }
+  function consultar() {
+    tela("consulta")
+    return executar("status")
+  }
+  abrir.onclick = () => {
+    if (modal.open || el("btnLogin").disabled) return
+    limpar()
+    conta.value = el("login").value.trim()
+    modal.showModal()
+    return consultar()
+  }
+  form.onsubmit = ev => {
+    ev.preventDefault()
+    if (atual || etapa==="consulta") return
+    if (etapa==="falha") return consultar()
+    if (etapa==="sucesso" || etapa==="inativo") return modal.close()
+    return executar(etapa==="pedido" ? "solicitar" : "redefinir")
+  }
+  form.addEventListener("keydown",e=>{if (e.key==="Enter") e.stopPropagation()})
+  mostrar.onchange = visibilidade
+  voltar.onclick = () => tela("pedido")
+  reenviar.onclick = () => { if (!reenviar.disabled) return executar("solicitar") }
+  el("rsFechar").onclick = () => modal.close()
+  modal.onclose = () => {
+    if (modal.open) return
+    const concluiu = etapa==="sucesso"
+    limpar()
+    if (concluiu) el("senha").focus()
+  }
+  window.addEventListener("pagehide",()=>{if (modal.open) modal.close(); limpar()})
+  abrir.hidden = false
+})()
+
 // 🔐 LOGIN
 async function fazerLogin(){
 
@@ -4031,6 +4623,9 @@ const clubes = (() => {
       vaga:["Sua vaga foi confirmada","M12 2a10 10 0 1 0 .01 0M7 12l3 3 7-7"],
       avaliacao:["Avalie o jogo","M12 2l3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z"],
       aniversario:["Feliz aniversário!","M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C3 8 6 0 10 4l2 4c9 0 6-8 2-4z"],
+      mensal_antes:["Lembrete de mensalidade","M4 6h16v15H4zM4 11h16M8 3v5m8-5v5M8 16h8"],
+      mensal_dia:["Vencimento da mensalidade","M12 2a10 10 0 1 0 .01 0M12 6v6l4 2"],
+      mensal_depois:["Mensalidade em aberto","M12 2a10 10 0 1 0 .01 0M12 7v6m0 4v.1"],
       aberta:["Mensalidade em aberto","M3 5h18v14H3zM3 10h18M7 15h4"],
       comprovante:["Comprovante para conferir","M3 5h18v14H3zM3 10h18M7 15h4"],
       pix_aprovado:["Pagamento confirmado","M12 2a10 10 0 1 0 .01 0M7 12l3 3 7-7"],
@@ -4070,6 +4665,12 @@ const clubes = (() => {
       let titulo=icones[i.tipo][0]
       let descricao=[d.quando,d.local].filter(Boolean).join(" · ")
       if(i.tipo==="aniversario") descricao=atual.nome+" deseja a você um dia especial e um novo ano de muitas conquistas!"
+      else if(i.tipo.startsWith("mensal_")){
+        titulo=d.dias<0?"Mensalidade em atraso":d.dias===0?"Sua mensalidade vence hoje":
+          d.dias===1?"Sua mensalidade vence amanhã":"Sua mensalidade vence em "+d.dias+" dias"
+        descricao=formatarMoeda(Number(d.valor))+" · Vencimento em "+d.vencimento+
+          (d.pix?". Toque para pagar via Pix.":". Consulte suas mensalidades.")
+      }
       else if(i.tipo==="comprovante") descricao="Mensalidade de "+d.mes+". Confira o recebimento no Financeiro."
       else if(i.tipo==="pix_aprovado") descricao="A turma registrou o pagamento de "+d.mes+"."
       else if(i.tipo==="pix_recusado") descricao=d.mes+" · "+d.motivo
@@ -4189,6 +4790,7 @@ const clubes = (() => {
           if(acessos.administrador() && acessos.mensalista()) await mostrarSecao("financeiro",true)
           return
         }
+        if(i.tipo.startsWith("mensal_")) return await abrirAvisoMensal("#mensalidade/"+s.id+"/"+i.detalhe.referencia)
         if(!i.jogo_id){
           const destino=i.tipo==="aniversario"?"nomeAtleta":"mensalidadesAtleta"
           if(!acessos.jogador()){
@@ -4425,7 +5027,9 @@ function configurarModoGestao(turma){
   configurarFinanceiro(modo,turma)
   abaCompeticao.configurar(modo, turma)
   pixTurma.limpar()
+  lembretesTurma.limpar()
   limparAniversarios()
+  pendenciasPainel.limpar()
   if(!modo){
     acessos.limpar()
     clubes.encerrar()
@@ -4437,6 +5041,29 @@ function configurarModoGestao(turma){
 }
 
 // O toque em uma notificação usa as mesmas permissões da navegação normal.
+async function abrirAvisoMensal(alvo){
+  const p=/^#mensalidade\/([1-9]\d{0,9})\/(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(alvo || "")
+  if(!p || !localStorage.getItem("token")) return
+  const turma=Number(p[1])
+  if(location.hash===alvo) history.replaceState(null,"",location.pathname+location.search)
+  if(Number(acessos.turmaId())!==turma){
+    const disponiveis=JSON.parse(localStorage.getItem("turmasUsuario") || "[]")
+    if(!disponiveis.some(t=>Number(t.turma_id)===turma)) return
+    if(acessos.turmaId()) clubes.trocar()
+    sessionStorage.setItem("syngest.mensalidade",alvo)
+    mostrarToast("Selecione a turma do aviso para consultar a mensalidade.")
+    return
+  }
+  if(!acessos.mensalista() || !acessos.atletaVinculado()) return
+  if(!acessos.jogador()){
+    sessionStorage.setItem("syngest.mensalidade",alvo)
+    return acessos.trocarVisao()
+  }
+  if(!acessos.podeVer("meuPainel")) return
+  await mostrarSecao("meuPainel")
+  if(Number(acessos.turmaId())===turma && acessos.jogador()) await meuPainel.mensalidades.abrirAviso(p[2])
+}
+
 async function abrirAvisoPartida(alvo=location.hash){
   const partes=/^#partida\/(\d+)\/(\d+)(\/historico|\/avaliacao)?$/.exec(alvo || "")
   if(!partes || !localStorage.getItem("token")) return
@@ -4460,6 +5087,13 @@ async function abrirAvisoPartida(alvo=location.hash){
   await clubes.abrirPartida(jogo)
 }
 async function conferirAvisoPartida(){
+  const mensal=sessionStorage.getItem("syngest.mensalidade")
+  sessionStorage.removeItem("syngest.mensalidade")
+  const destino=mensal || location.hash
+  if(destino.startsWith("#mensalidade/") && (!mensal || destino.startsWith("#mensalidade/"+acessos.turmaId()+"/"))){
+    await abrirAvisoMensal(destino).catch(()=>mostrarToast("Confira a mensalidade no seu painel."))
+    return
+  }
   const salvo=sessionStorage.getItem("syngest.partida")
   sessionStorage.removeItem("syngest.partida")
   const alvo=salvo || location.hash
@@ -4471,6 +5105,9 @@ async function conferirAvisoPartida(){
 }
 if(navigator.serviceWorker){
   navigator.serviceWorker.addEventListener("message",e=>{
+    if(e.source===navigator.serviceWorker.controller && typeof e.data?.mensalidade==="string"){
+      abrirAvisoMensal(e.data.mensalidade).catch(()=>mostrarToast("Confira a mensalidade no seu painel."))
+    }
     if(e.source===navigator.serviceWorker.controller && typeof e.data?.partida==="string"){
       abrirAvisoPartida(e.data.partida).catch(()=>mostrarToast("Confira a agenda de jogos."))
     }
@@ -5183,6 +5820,227 @@ function atualizarPainel(){
 }
 
 // A lista do elenco pode estar desatualizada após uma inativação em outro aparelho.
+// Os atalhos usam as telas normais de conferência. Nenhum clique aqui grava pagamentos ou encerra jogos.
+const pendenciasPainel=(()=>{
+  const el=id=>document.getElementById(id)
+  const painel=el("pendenciasPainel"),estado=el("estadoPendencias"),acoes=el("acoesPendencias")
+  const atualizar=el("atualizarPendencias"),janela=el("detalhesPendencias"),lista=el("listaPendencias")
+  const nota=el("orientacaoPendencias")
+  const tipos={
+    recibos:["Comprovante para conferir","Comprovantes para conferir","Conferir","M5 3h14v18l-3-2-4 2-4-2-3 2zM9 7h6M9 12l2 2 4-4"],
+    atrasos:["Mensalidade em atraso","Mensalidades em atraso","Visualizar","M12 2a10 10 0 1 0 .01 0M12 7v6m0 4v.1"],
+    jogos:["Jogo a finalizar","Jogos a finalizar","Revisar","M4 6h16v15H4zM4 11h16M8 3v5m8-5v5M9 16l2 2 4-4"],
+    fila:["Inscrição na fila de espera","Inscrições na fila de espera","Consultar","M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2M9 10a3.5 3.5 0 1 1 .01 0M16 4a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"],
+    hoje:["Aniversariante de hoje","Aniversariantes de hoje","Ver no painel","M3 9h18v4H3zM5 13v8h14v-8M12 9v12M12 9C3 9 5 0 10 5l2 4c10 0 7-9 2-4z"]
+  }
+  let sessao=null
+  const permitido=()=>acessos.administrador() && acessos.podeVer("painel") && (acessos.mensalista() || acessos.equipe())
+  const mesma=s=>s && s.id===acessos.turmaId() && s.token && s.token===localStorage.getItem("token") &&
+    permitido() && s.modo===document.body.dataset.tipoGestao
+  const naTela=(s,id)=>mesma(s) && el(id).classList.contains("ativa")
+  const valida=s=>s===sessao && naTela(s,"painel") && !document.hidden
+  function criar(tag,classe,texto){
+    const n=document.createElement(tag)
+    if(classe) n.className=classe
+    if(texto!==undefined) n.textContent=texto
+    return n
+  }
+  function icone(caminho){
+    const ns="http://www.w3.org/2000/svg"
+    const svg=document.createElementNS(ns,"svg"),linha=document.createElementNS(ns,"path")
+    svg.setAttribute("aria-hidden","true")
+    svg.setAttribute("viewBox","0 0 24 24")
+    linha.setAttribute("d",caminho)
+    svg.append(linha)
+    const box=criar("span","cp-icone")
+    box.append(svg)
+    return box
+  }
+  function mensagem(texto,tipo=""){
+    estado.textContent=texto
+    estado.dataset.estado=tipo
+  }
+  function limpar(){
+    sessao=null
+    if(janela.open) janela.close()
+    painel.hidden=true
+    atualizar.disabled=false
+    lista.replaceChildren()
+    acoes.replaceChildren()
+    mensagem("")
+    nota.textContent=""
+  }
+  function acao(s,tipo,n,abrir){
+    if(!n) return
+    const [singular,plural,rotulo,desenho]=tipos[tipo]
+    const botao=criar("button","cp-acao")
+    botao.type="button"
+    botao.dataset.tipo=tipo
+    botao.append(icone(desenho),criar("strong","cp-numero",String(n)),
+      criar("span","cp-nome",n===1?singular:plural),criar("span","cp-link",rotulo))
+    botao.onclick=()=>executar(s,abrir)
+    acoes.append(botao)
+  }
+  async function executar(s,abrir){
+    if(!valida(s) || s.ocupado) return
+    s.ocupado=true
+    try {await abrir()}
+    catch {
+      if(mesma(s)) mostrarToast("Não foi possível abrir esta pendência. Atualize a lista.","error")
+    } finally {s.ocupado=false}
+  }
+  function focar(no){
+    if(!no) return
+    if(!no.hasAttribute("tabindex") && no.tagName!=="BUTTON" && no.tagName!=="SELECT") no.tabIndex=-1
+    no.focus({preventScroll:true})
+    no.scrollIntoView({block:"center"})
+  }
+  function abrirLista(titulo,texto){
+    el("tituloDetalhesPendencias").textContent=titulo
+    nota.textContent=texto
+    lista.replaceChildren()
+    lista.scrollTop=0
+    janela.showModal()
+  }
+  function linha(s,titulo,sub,acao,abrir){
+    const btn=criar("button","cp-item"),dados=criar("span","cp-dados")
+    btn.type="button"
+    dados.append(criar("strong","",titulo),criar("small","",sub))
+    btn.append(dados,criar("span","cp-link",acao))
+    btn.onclick=()=>executar(s,async()=>{
+      if(!janela.open) return
+      janela.close()
+      await abrir()
+    })
+    lista.append(btn)
+  }
+
+  async function financeiro(s,cobranca){
+    if(!acessos.mensalista() || !acessos.podeVer("financeiro")) return
+    await mostrarSecao("financeiro",!cobranca)
+    if(!naTela(s,"financeiro")) return
+    if(!cobranca){focar(el("abaRecibos"));return}
+    // O administrador pode ter recebido uma baixa ou um comprovante enquanto consultava a lista.
+    const atual=await apiGet(s.rota+"?atrasos=1")
+    if(!naTela(s,"financeiro")) return
+    const [ano,mes]=cobranca.referencia.split("-")
+    const seletor=el("jogadorPagamento")
+    seletor.value=""
+    if(Number(atual.turma_id)!==Number(s.id) ||
+      !atual.itens.some(a=>a.id===cobranca.id && a.referencia===cobranca.referencia)){
+      mostrarToast("Esta mensalidade já saiu da lista de atrasos. Confira os lançamentos.")
+      return
+    }
+    el("anoPagamento").value=ano
+    el("mesPagamento").value=cobrancas.meses[Number(mes)-1]
+    listarPagantes()
+    renderPagamentos()
+    if(el("anoPagamento").value!==ano || el("mesPagamento").value!==cobrancas.meses[Number(mes)-1])
+      return mostrarToast("Confira o período da mensalidade antes de lançar.")
+    seletor.value=String(cobranca.id)
+    if(seletor.value!==String(cobranca.id)) return mostrarToast("Atualize os dados do jogador antes de lançar.")
+    focar(seletor)
+  }
+
+  async function atrasos(s){
+    abrirLista("Mensalidades em atraso","Consultando os meses em aberto…")
+    const consulta=++s.consulta
+    try {
+      const dados=await apiGet(s.rota+"?atrasos=1")
+      if(!valida(s) || !janela.open || s.consulta!==consulta) return
+      if(Number(dados.turma_id)!==Number(s.id) || !Array.isArray(dados.itens)) throw Error()
+      const itens=dados.itens
+      nota.textContent=itens.length?"Selecione o jogador para abrir o mês correspondente no Financeiro.":"Nenhuma mensalidade em atraso."
+      let anterior=""
+      for(const a of itens){
+        if(anterior!==a.referencia){
+          anterior=a.referencia
+          const [ano,mes]=a.referencia.split("-")
+          lista.append(criar("h3","",cobrancas.meses[Number(mes)-1]+" de "+ano))
+        }
+        linha(s,a.nome,"Vencimento em "+a.vencimento,"Financeiro",()=>financeiro(s,a))
+      }
+    }catch{
+      if(valida(s) && janela.open && s.consulta===consulta)
+        nota.textContent="Não foi possível consultar os atrasos. Feche e tente novamente."
+    }
+  }
+
+  async function partidas(s,jogos,fila){
+    if(!acessos.podeVer("jogos")) return
+    async function abrir(j){
+      await clubes.abrirPartida(j.id)
+      if(!naTela(s,"jogos")) return
+      const detalhe=el("detalhe-jogo-"+j.id)
+      if(!detalhe) return
+      const alvo=detalhe.querySelector(fila?".espera-jogo":"[data-conferir-jogo]")
+      if(alvo) focar(alvo)
+      else mostrarToast("A situação do jogo mudou. Confira a partida.")
+    }
+    if(jogos.length===1) return abrir(jogos[0])
+    abrirLista(fila?"Fila de espera":"Jogos a finalizar",
+      fila?"Selecione a partida para consultar a ordem da fila.":"Abra a partida para revisar o jogo. Se ele não aconteceu, use Cancelar partida.")
+    for(const j of jogos){
+      const legenda=[j.local,fila?(j.espera===1?"1 inscrição":j.espera+" inscrições"):null].filter(Boolean).join(" · ")
+      linha(s,j.data+(j.hora?" às "+j.hora:""),legenda||"Local não informado",fila?"Ver fila":"Abrir jogo",()=>abrir(j))
+    }
+  }
+  async function aniversarios(s){
+    await mostrarAniversarios()
+    if(!valida(s)) return
+    const hoje=el("listaAniversarios").querySelector(".card-aniversario.hoje")
+    focar(hoje || el("listaAniversarios"))
+    if(!hoje) carregar()
+  }
+
+  function desenhar(s,d){
+    const mensais=acessos.mensalista()
+    const contagem=n=>Number.isSafeInteger(n) && n>=0
+    if(Number(d?.turma_id)!==Number(s.id) || d.tipo_gestao!==s.modo || !Array.isArray(d.jogos) ||
+      !contagem(d.aniversarios) || (mensais && (!contagem(d.financeiro?.atrasos) || !contagem(d.financeiro?.comprovantes))))
+      throw Error()
+    const revisar=d.jogos.filter(j=>j.ocorreu)
+    const filas=d.jogos.filter(j=>!j.ocorreu && j.espera>0)
+    if(mensais){
+      acao(s,"recibos",d.financeiro.comprovantes,()=>financeiro(s))
+      acao(s,"atrasos",d.financeiro.atrasos,()=>atrasos(s))
+    }
+    acao(s,"jogos",revisar.length,()=>partidas(s,revisar,false))
+    if(mensais) acao(s,"fila",filas.reduce((n,j)=>n+j.espera,0),()=>partidas(s,filas,true))
+    acao(s,"hoje",d.aniversarios,()=>aniversarios(s))
+    if(!acoes.childElementCount) mensagem("Tudo em dia. Nenhuma pendência no momento.","vazio")
+    else mensagem("")
+  }
+  async function carregar(){
+    limpar()
+    if(document.hidden || !permitido() || !el("painel").classList.contains("ativa")) return
+    const id=acessos.turmaId()
+    const s=sessao={id,token:localStorage.getItem("token"),modo:document.body.dataset.tipoGestao,
+      rota:"/dashboard/"+id+"/pendencias",consulta:0}
+    if(!valida(s)) return
+    painel.hidden=false
+    atualizar.disabled=true
+    mensagem("Consultando pendências…")
+    try {
+      const dados=await apiGet(s.rota)
+      if(valida(s)) desenhar(s,dados)
+    } catch {
+      if(valida(s)){
+        acoes.replaceChildren()
+        mensagem("Não foi possível consultar as pendências. Toque em Atualizar para tentar novamente.","erro")
+      }
+    } finally {if(valida(s)) atualizar.disabled=false}
+  }
+  atualizar.onclick=carregar
+  el("fecharPendencias").onclick=()=>janela.close()
+  janela.onclose=()=>{
+    if(janela.open) return
+    if(sessao) sessao.consulta++
+    lista.replaceChildren()
+  }
+  return {limpar,carregar}
+})()
+
 let consultaAniversarios=0
 function limparAniversarios(){
   consultaAniversarios++
@@ -5248,6 +6106,7 @@ function renderizarAniversarios(lista,ativos){
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden) limparAniversarios()
   else mostrarAniversarios()
+  pendenciasPainel.carregar()
 })
 
 function toggleGrupo(id, el){
@@ -5435,6 +6294,102 @@ function abrirConfiguracoes(){
 
 
 // Configuração administrativa. A prévia nunca envia a senha nem altera o financeiro.
+const lembretesTurma=(()=>{
+  const el=id=>document.getElementById("lm"+id)
+  const rota=s=>"/turmas/"+s.turma+"/lembretes-mensalidade"
+  let atual=null
+  const permitido=()=>acessos.administrador() && acessos.mensalista() && acessos.podeVer("configuracoes")
+  const valida=s=>s && s===atual && permitido() && s.turma===acessos.turmaId() && s.token===localStorage.getItem("token")
+  function erro(msg=""){
+    el("Erro").textContent=msg
+    el("Erro").hidden=el("Recarregar").hidden=!msg
+  }
+  function limpar(){
+    atual=null
+    el("Campos").disabled=el("Opcoes").hidden=true
+    el("Estado").textContent="Carregando…"
+    el("Estado").dataset.ativo="false"
+    el("Ativo").checked=false
+    el("Previa").textContent=""
+    el("Salvar").textContent="Salvar lembretes"
+    erro()
+  }
+  function valores(){
+    const dias=(campo,marcado)=>!el(marcado).checked?null:el(campo).valueAsNumber
+    return {ativo:el("Ativo").checked,dias_antes:dias("Antecedencia","Antes"),no_dia:el("Dia").checked,
+      dias_depois:dias("Atraso","Depois"),horario:el("Hora").value,versao:atual.regra.versao}
+  }
+  function prever(){
+    if(!valida(atual) || !atual.regra) return
+    const r=valores()
+    el("Opcoes").hidden=el("Hora").disabled=!r.ativo
+    el("Antecedencia").disabled=!r.ativo || r.dias_antes===null
+    el("Atraso").disabled=!r.ativo || r.dias_depois===null
+    if(!r.ativo) return
+    const resumo=el("Previa")
+    const etapas=[r.dias_antes===null?null:-r.dias_antes,r.no_dia?0:null,r.dias_depois].filter(x=>x!==null)
+    if(!etapas.length){resumo.textContent="Escolha pelo menos um momento para avisar.";return}
+    if(!r.horario || [r.dias_antes,r.dias_depois].some(n=>n!==null && (!Number.isInteger(n) || n<1 || n>30))){
+      resumo.textContent="Informe o horário e os prazos de 1 a 30 dias."
+      return
+    }
+    const [ano,mes]=cobrancas.hoje().split("-").map(Number)
+    const vencimento=Math.min(feriasTurma.dia() || atual.regra.dia_vencimento,new Date(Date.UTC(ano,mes,0)).getUTCDate())
+    const datas=etapas.map(delta=>new Date(Date.UTC(ano,mes-1,vencimento+delta)).toISOString().slice(0,10))
+    const exibir=data=>data.slice(5).split("-").reverse().join("/")
+    resumo.textContent="Exemplo para o vencimento de "+exibir(new Date(Date.UTC(ano,mes-1,vencimento)).toISOString())+
+      " · "+datas.map(exibir).join(" • ")+" às "+r.horario+". Os avisos começam no próximo horário programado, exceto em meses sem cobrança."
+  }
+  function preencher(s,d){
+    if(!d || !Number.isInteger(d.versao)) throw Error("Configuração indisponível.")
+    s.regra=d
+    el("Estado").textContent=d.ativo?"Ativados":"Desativados"
+    el("Estado").dataset.ativo=String(d.ativo)
+    el("Ativo").checked=d.ativo
+    el("Antes").checked=d.dias_antes!==null
+    el("Antecedencia").value=d.dias_antes??3
+    el("Dia").checked=d.no_dia
+    el("Depois").checked=d.dias_depois!==null
+    el("Atraso").value=d.dias_depois??3
+    el("Hora").value=d.horario
+    el("Campos").disabled=false
+    prever()
+  }
+  async function carregar(){
+    limpar()
+    if(!permitido()) return
+    const s=atual={turma:acessos.turmaId(),token:localStorage.getItem("token")}
+    try {
+      const d=await apiGet(rota(s))
+      if(valida(s)) preencher(s,d)
+    } catch {
+      if(valida(s)){el("Estado").textContent="Indisponível";erro("Não foi possível carregar os lembretes desta turma.")}
+    }
+  }
+  async function salvar(){
+    const s=atual
+    if(!valida(s) || !s.regra || el("Campos").disabled) return
+    const r=valores()
+    if(r.ativo && !r.no_dia && !r.dias_antes && !r.dias_depois) return erro("Escolha pelo menos um momento para avisar.")
+    if(!r.ativo) Object.assign(r,{dias_antes:s.regra.dias_antes,no_dia:s.regra.no_dia,dias_depois:s.regra.dias_depois,horario:s.regra.horario})
+    erro()
+    el("Campos").disabled=true
+    el("Salvar").textContent="Salvando…"
+    try {
+      const novo=await apiPut(rota(s),r)
+      if(!valida(s)) return
+      preencher(s,novo)
+      mostrarToast(novo.ativo?"Lembretes salvos para a turma.":"Lembretes desativados.")
+      clubes.atualizarCentral()
+    } catch(e){
+      if(valida(s)) erro(e.erro || e.message || "Não foi possível salvar. Confira a configuração.")
+    } finally {
+      if(valida(s)){el("Salvar").textContent="Salvar lembretes";el("Campos").disabled=false}
+    }
+  }
+  return {limpar,carregar,salvar,prever}
+})()
+
 const pixTurma=(()=>{
   const el=s=>document.getElementById("pix"+s)
   const campos={tipo:"Tipo",chave:"Chave",beneficiario:"Nome",cidade:"Cidade",instituicao:"Banco"}
@@ -5624,7 +6579,10 @@ function abrirAbaConfig(aba){
   })
   if(aba==="adversarios") clubes.listar()
   if(aba==="locais") locaisJogo.carregar()
-  if(aba==="bloqueio") bloqueioMensalidade.carregar()
+  if(aba==="bloqueio"){
+    bloqueioMensalidade.carregar()
+    lembretesTurma.carregar()
+  } else lembretesTurma.limpar()
 
   let abas = document.querySelectorAll(".aba-config")
 
@@ -5831,8 +6789,11 @@ function mostrarPagina(pagina){
 
 async function mostrarSecao(id,abrirConfirmacoes=false){
   if (!acessos.podeVer(id)) return
-  if(id!=="financeiro") confirmacoesMensais.limpar()
-  if(id!=="configuracoes") pixTurma.limpar()
+  if(id!=="financeiro"){
+    confirmacoesMensais.limpar()
+    controleCaixa.limpar()
+  }
+  if(id!=="configuracoes"){pixTurma.limpar();lembretesTurma.limpar()}
   if(id === "competicao" && !abaCompeticao.permitida()) return
   if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
   if(id === "painel"){
@@ -5840,6 +6801,7 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
     if(!modo) return
     if(modo === "equipe_amadora") atualizarPainel()
   }else{
+    pendenciasPainel.limpar()
     limparAniversarios()
   }
 
@@ -5859,10 +6821,13 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
   el.classList.add("ativa")
   el.style.display = "block"
   navegacaoMobile.selecionar(id)
-  if(id==="painel") mostrarAniversarios()
+  if(id==="painel"){
+    mostrarAniversarios()
+    pendenciasPainel.carregar()
+  }
 
   if(id === "financeiro"){
-    await Promise.all([atualizarFinanceiro(),confirmacoesMensais.iniciar(abrirConfirmacoes===true)])
+    await Promise.all([atualizarFinanceiro(),confirmacoesMensais.iniciar(abrirConfirmacoes===true),controleCaixa.iniciar()])
   }
 
   if(id === "jogos"){

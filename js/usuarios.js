@@ -319,14 +319,14 @@ const meuPainel = (() => {
     }
 
     // Não envie jogos a versões antigas que tratavam todo push como aniversário.
-    async function compativel(reg){
+    async function compativel(reg,versao="syngest-avisos-v2"){
       if(!reg.active || typeof MessageChannel==="undefined") return false
       return new Promise(resolve=>{
         const canal=new MessageChannel()
         const fim=ok=>{clearTimeout(timer);canal.port1.close();resolve(ok)}
         const timer=setTimeout(()=>fim(false),1800)
-        canal.port1.onmessage=e=>fim(e.data==="syngest-avisos-v2")
-        try {reg.active.postMessage("syngest-avisos-v2",[canal.port2])}
+        canal.port1.onmessage=e=>fim(e.data===versao)
+        try {reg.active.postMessage(versao,[canal.port2])}
         catch {fim(false)}
       })
     }
@@ -353,7 +353,8 @@ const meuPainel = (() => {
         const res=await fetch(url,{headers,cache:"no-store"})
         if(!res.ok || !valida()) return
         const config=await res.json()
-        const jogos=await compativel(reg)
+        const mensalidades=await compativel(reg,"syngest-avisos-v3")
+        const jogos=mensalidades || await compativel(reg)
         if(!valida() || (!config.tem_data && !jogos)) return
         if(!existente){
           if(!reg.pushManager.permissionState) return
@@ -367,7 +368,7 @@ const meuPainel = (() => {
         if(existente && !jogos) return
         const salvo=await fetch(url,{
           method:"PUT",headers:{...headers,"Content-Type":"application/json"},
-          body:JSON.stringify({endpoint:(existente || nova).endpoint,publica:config.publica,jogos})
+          body:JSON.stringify({endpoint:(existente || nova).endpoint,publica:config.publica,jogos,mensalidades})
         })
         if(!salvo.ok || !valida()) return
         localStorage.setItem(vinculo,conta)
@@ -563,6 +564,7 @@ const meuPainel = (() => {
       dados = null
       pix.atualizar(false)
       clearTimeout(proximaConsulta)
+      el("destinoMensal").hidden=true
       el("consultaMensalidades").open = false
       el("consultaMensalidades").hidden = true
       el("bloqueioAtleta").hidden=true
@@ -610,6 +612,7 @@ const meuPainel = (() => {
       lista.replaceChildren()
       for (const l of linhas) {
         const item = criar("li")
+        item.dataset.referencia=cobrancas.chave(l.mes,a)
         const mes = criar("div")
         mes.append(criar("strong",l.mes))
         if (l.data) mes.append(criar("small","Pago em "+l.data.slice(0,10).split("-").reverse().join("/")))
@@ -721,7 +724,32 @@ const meuPainel = (() => {
       }
     }
 
-    return {limpar,carregar,exibir,bloqueado:()=>!!dados?.bloqueio_mensalidade}
+    async function abrirAviso(ref){
+      if(!ativo() || !acessos.mensalista() || el("dadosAtleta").hidden) return
+      const turma=acessos.turmaId()
+      if(!dados) await carregar(true)
+      if(turma!==acessos.turmaId() || !dados || !ativo()) return
+      const painel=el("mensalidadesAtleta")
+      let destino=painel
+      if(ref!==dados.referencia){
+        const nota=el("destinoMensal")
+        nota.textContent="Este aviso é de "+ref.split("-").reverse().join("/")+". O Pix do painel é exclusivo do mês atual."
+        nota.hidden=false
+        if(ref<dados.referencia){
+          const a=ref.slice(0,4)
+          if(Array.from(ano().options).some(op=>op.value===a)){
+            ano().value=a
+            exibir()
+            el("consultaMensalidades").open=true
+            const linha=el("listaMensalidades").querySelector('[data-referencia="'+ref+'"]')
+            if(linha){linha.dataset.aviso="true";destino=linha}
+          }
+        }
+      }
+      destino.scrollIntoView({block:"center"})
+    }
+
+    return {limpar,carregar,exibir,abrirAviso,bloqueado:()=>!!dados?.bloqueio_mensalidade}
   })()
 
   const competicoes = (() => {

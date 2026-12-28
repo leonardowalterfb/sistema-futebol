@@ -3,7 +3,7 @@ self.addEventListener("activate",evento=>evento.waitUntil(self.clients.claim()))
 
 // Apenas este worker entende o sinal compartilhado com as partidas.
 self.addEventListener("message",evento=>{
-  if(evento.data==="syngest-avisos-v2") evento.ports[0]?.postMessage("syngest-avisos-v2")
+  if(["syngest-avisos-v2","syngest-avisos-v3"].includes(evento.data)) evento.ports[0]?.postMessage(evento.data)
 })
 
 async function buscarAvisos(){
@@ -13,7 +13,7 @@ async function buscarAvisos(){
   if(!chave || !inscricao) return null
   const api=["localhost","127.0.0.1"].includes(self.location.hostname)
     ? "http://localhost:3000" : "https://sistema-futebol-1.onrender.com"
-  const corpo=JSON.stringify({endpoint:inscricao.endpoint,assinatura:await chave.text()})
+  const corpo=JSON.stringify({endpoint:inscricao.endpoint,assinatura:await chave.text(),mensalidades:true})
   const consultar=rota=>fetch(api+rota,{
     method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
     headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(8000),body:corpo
@@ -42,6 +42,18 @@ async function mostrarAvisos(){
     await mostrar("Feliz aniversário! 🎉",{
       body:remetente+(nomes.length===1?" te deseja ":" te desejam ")+"muita saúde, bons jogos e um ano cheio de conquistas!",
       tag:"syngest-aniversario-"+dia
+    })
+  }
+  for(const m of dados.mensalidades||[]){
+    if(!Number.isInteger(m.turma_id) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.referencia)) continue
+    const valor=Number(m.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})
+    const quando=m.dias<0?"venceu em "+m.vencimento:m.dias===0?"vence hoje":
+      m.dias===1?"vence amanhã":"vence em "+m.dias+" dias"
+    const acao=m.pix?"Toque para pagar via Pix.":"Toque para consultar no app."
+    await mostrar(m.turma+" · Mensalidade de "+m.referencia.split("-").reverse().join("/"),{
+      body:"Sua mensalidade de "+valor+" "+quando+". "+acao,
+      tag:"syngest-mensalidade-"+m.turma_id+"-"+m.referencia,renotify:true,
+      data:{turma:m.turma_id,mensalidade:m.referencia}
     })
   }
   const titulos={novo:"Novo jogo",lembrete:"Confirme sua presença",alteracao:"Jogo atualizado",
@@ -74,13 +86,15 @@ self.addEventListener("notificationclick",evento=>{
   evento.notification.close()
   evento.waitUntil((async()=>{
     const dados=evento.notification.data
-    const alvo=Number.isInteger(dados?.turma) && Number.isInteger(dados?.jogo)
+    const mensal=Number.isInteger(dados?.turma) && /^\d{4}-(0[1-9]|1[0-2])$/.test(dados?.mensalidade)
+    const alvo=mensal ? "#mensalidade/"+dados.turma+"/"+dados.mensalidade :
+      Number.isInteger(dados?.turma) && Number.isInteger(dados?.jogo)
       ? "#partida/"+dados.turma+"/"+dados.jogo+(dados.cancelado?"/historico":dados.avaliacao?"/avaliacao":"") : ""
     const janelas=await self.clients.matchAll({type:"window",includeUncontrolled:true})
     const app=janelas.find(j=>["/","/index.html"].includes(new URL(j.url).pathname))
     if(app){
       await app.focus()
-      if(alvo) app.postMessage({partida:alvo})
+      if(alvo) app.postMessage(mensal?{mensalidade:alvo}:{partida:alvo})
       return
     }
     return self.clients.openWindow(self.registration.scope+alvo)

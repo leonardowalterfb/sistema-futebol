@@ -67,13 +67,238 @@ function verificarToken(req, res, next){
 )
 
     req.usuario = decoded
-
-    next()
+    return recuperacao.validarSessao(req,res,next)
 
   } catch (err){
     return res.status(401).json({ erro: "Token inválido" })
   }
 }
+
+// Recuperação de senha da conta. O perfil em cada turma permanece independente.
+// Ativação no servidor: SYNGEST_RECUPERACAO=1, SYNGEST_SEGREDO_RECUPERACAO
+// (segredo próprio de 32 bytes ou mais), RESEND_API_KEY e SYNGEST_EMAIL_DE.
+const recuperacao = (() => {
+  const q = {
+    conta: `SELECT id,lower(btrim(email)) AS email,senha,primeiro_acesso,versao_sessao
+            FROM public.usuarios
+            WHERE ($1::text IS NOT NULL AND lower(btrim(email))=$1)
+            OR ($2::text IS NOT NULL AND regexp_replace(cpf,'[^0-9]','','g')=$2)
+            ORDER BY id LIMIT 2 FOR UPDATE`,
+    unico: `SELECT count(*)=1 AS ok FROM public.usuarios WHERE lower(btrim(email))=$1`,
+    limite: `INSERT INTO syngest_recuperacao.limites AS l (chave,inicio,usos)
+             VALUES ($1,clock_timestamp(),1)
+             ON CONFLICT (chave) DO UPDATE SET
+               usos=CASE WHEN l.inicio<=now()-interval '1 hour' THEN 1 ELSE l.usos+1 END,
+               inicio=CASE WHEN l.inicio<=now()-interval '1 hour' THEN now() ELSE l.inicio END
+             WHERE l.usos<$2 OR l.inicio<=now()-interval '1 hour'
+             RETURNING usos`,
+    disponivel: `SELECT 1 FROM syngest_recuperacao.codigos
+                 WHERE usuario_id=$1 AND enviavel_apos>clock_timestamp()`,
+    gravar: `INSERT INTO syngest_recuperacao.codigos
+               (usuario_id,prova,enviavel_apos,expira_em)
+             VALUES ($1,$2,clock_timestamp()+interval '60 seconds',clock_timestamp()+interval '10 minutes')
+             ON CONFLICT (usuario_id) DO UPDATE SET prova=excluded.prova,tentativas=0,
+               enviavel_apos=excluded.enviavel_apos,expira_em=excluded.expira_em`,
+    tentativa: `UPDATE syngest_recuperacao.codigos SET tentativas=tentativas+1
+                WHERE usuario_id=$1 AND tentativas<5 AND expira_em>clock_timestamp()
+                RETURNING prova`,
+    consumir: `DELETE FROM syngest_recuperacao.codigos WHERE usuario_id=$1
+               AND prova=$2 AND expira_em>clock_timestamp() RETURNING usuario_id`,
+    trocar: `UPDATE public.usuarios SET senha=$2,versao_sessao=versao_sessao+1
+             WHERE id=$1 AND versao_sessao=$3 AND primeiro_acesso IS NOT TRUE RETURNING id`,
+    sessao: `SELECT 1 FROM public.usuarios WHERE id=$1 AND versao_sessao=$2`,
+    limparCodigos: `DELETE FROM syngest_recuperacao.codigos WHERE expira_em<=now()`,
+    limparLimites: `DELETE FROM syngest_recuperacao.limites WHERE inicio<=now()-interval '2 hours'`
+  }
+
+  async function transacao(pool, operacao) {
+    const db = await pool.connect()
+    let falhou = false
+    try {
+      await db.query("BEGIN")
+      const resultado = await operacao(db)
+      await db.query("COMMIT")
+      return resultado
+    } catch (err) {
+      try { await db.query("ROLLBACK") } catch { falhou = true }
+      throw err
+    } finally {
+      db.release(falhou)
+    }
+  }
+
+  async function conta(db, identificador) {
+    const r = await db.query(q.conta,[identificador.email,identificador.cpf])
+    if (r.rowCount !== 1) return null
+    const u = r.rows[0]
+    if (u.primeiro_acesso || !u.senha || !u.email || u.email.length > 254 ||
+        !/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(u.email)) return null
+    const {rows:[unico]} = await db.query(q.unico,[u.email])
+    return unico.ok ? u : null
+  }
+
+  function criarRemetente(env, requisicao = globalThis.fetch) {
+    const chave = env.RESEND_API_KEY?.trim()
+    const de = env.SYNGEST_EMAIL_DE?.trim()
+    if (!chave || !de || typeof requisicao !== "function") return null
+    return async function enviar({ destino, codigo }) {
+      const subject = codigo ? "Seu código de recuperação do SYNGEST" : "Sua senha do SYNGEST foi alterada"
+      const text = codigo
+        ? "Use o código " + codigo + " na tela de recuperação do SYNGEST.\n\n" +
+          "Ele vale por 10 minutos e só pode ser usado uma vez. Não compartilhe este código.\n" +
+          "Se você não solicitou a troca, ignore este e-mail. Sua senha continua a mesma."
+        : "A senha da sua conta SYNGEST foi alterada e as sessões anteriores foram encerradas.\n" +
+          "Se não foi você, procure o responsável pelo sistema imediatamente."
+      const r = await requisicao("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + chave, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: de, to: [destino], subject, text }),
+        signal: AbortSignal.timeout(8000),
+        redirect: "error"
+      })
+      if (!r.ok) throw Error("Falha ao enviar o aviso")
+    }
+  }
+
+  function normalizar(valor) {
+    if (typeof valor !== "string" || valor.length > 254) return null
+    const v = valor.trim()
+    if (/^[\d.\s-]+$/.test(v)) {
+      const cpf = v.replace(/\D/g,"")
+      return cpf.length===11 ? {cpf,email:null} : null
+    }
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
+      ? {cpf:null,email:v.toLowerCase()} : null
+  }
+
+  function senhaValida(senha, confirmacao) {
+    return typeof senha==="string" && senha===confirmacao && senha.trim().length>0 &&
+      Array.from(senha).length>=12 && Buffer.byteLength(senha,"utf8")<=72 &&
+      !senha.includes("\0")
+  }
+
+  function preparar({pool, bcrypt, env=process.env, enviar=criarRemetente(env)}) {
+    const chave = env.SYNGEST_SEGREDO_RECUPERACAO
+    // Configuração incompleta desativa somente a recuperação de senha.
+    const solicitado = env.SYNGEST_RECUPERACAO==="1"
+    const ligado = !!(solicitado && typeof enviar==="function" && chave?.trim() &&
+      Buffer.byteLength(chave.trim())>=32 && chave!==env.JWT_SECRET)
+    if (solicitado && !ligado) console.error("Recuperação desativada. Confira o remetente e o segredo no servidor.")
+
+    const mac = (...campos) => crypto.createHmac("sha256",chave)
+      .update(JSON.stringify(campos)).digest("hex")
+    const prova = (u,codigo) => mac("senha",u.id,u.versao_sessao,u.email,u.senha,codigo)
+    const limite = async (db,grupo,valor,max) =>
+      (await db.query(q.limite,[mac("limite",grupo,valor),max])).rowCount===1
+    const aviso = etapa => console.error("SYNGEST falha na recuperação",etapa)
+    // A limitação por conta complementa a de IP quando vários aparelhos usam o mesmo proxy.
+    const falha = res => res.status(503).json({erro:"Recuperação temporariamente indisponível. Tente mais tarde."})
+    const invalido = res => res.status(400).json({erro:"Código inválido ou vencido. Confira os dados ou solicite outro código."})
+    const responder = res => res.status(202).json({
+      mensagem:"Se a conta tiver um e-mail cadastrado e puder recuperar a senha, enviaremos um código. Confira também o spam."
+    })
+
+    async function emitir(id) {
+      const dados = await transacao(pool,async db => {
+        const u = await conta(db,id)
+        if (!u || (await db.query(q.disponivel,[u.id])).rowCount) return null
+        if (!await limite(db,"conta",u.id,3)) return null
+        const codigo = String(crypto.randomInt(0,100000000)).padStart(8,"0")
+        await db.query(q.gravar,[u.id,prova(u,codigo)])
+        return {destino:u.email,codigo}
+      })
+      if (dados) await enviar(dados)
+    }
+
+    async function solicitar(req,res) {
+      res.set("Cache-Control","no-store")
+      if (!ligado) return falha(res)
+      try {
+        const pode = await limite(pool,"pedir",req.ip,30)
+        const id = normalizar(req.body?.identificador)
+        responder(res)
+        // A resposta pública sai antes da busca da conta e do contato com o remetente.
+        if (pode && id) await emitir(id)
+      } catch {
+        aviso("pedido")
+        if (!res.headersSent) return falha(res)
+      }
+    }
+
+    async function redefinir(req,res) {
+      res.set("Cache-Control","no-store")
+      if (!ligado) return falha(res)
+      const {identificador,codigo,senha,confirmacao} = req.body || {}
+      const id = normalizar(identificador)
+      if (typeof senha!=="string" || senha.length>72 || !senhaValida(senha,confirmacao)) {
+        return res.status(400).json({erro:"Confirme a mesma senha nos dois campos. Use ao menos 12 caracteres e no máximo 72 bytes."})
+      }
+      if (!id || typeof codigo!=="string" || !/^[0-9]{8}$/.test(codigo)) return invalido(res)
+      try {
+        if (!await limite(pool,"confirmar",req.ip,60)) {
+          return res.status(429).json({erro:"Muitas tentativas. Aguarde e tente novamente."})
+        }
+        const destino = await transacao(pool, async db => {
+          const u = await conta(db,id)
+          if (!u) return null
+          const {rows:[r]} = await db.query(q.tentativa,[u.id])
+          const esperado = Buffer.from(prova(u,codigo),"hex")
+          const recebido = Buffer.from(r?.prova || "0".repeat(64),"hex")
+          // O retorno normal confirma a contagem de erros, inclusive o quinto.
+          if (recebido.length!==esperado.length || !crypto.timingSafeEqual(esperado,recebido) || !r) return null
+          const hash = await bcrypt.hash(senha,12)
+          if (!(await db.query(q.consumir,[u.id,r.prova])).rowCount) return null
+          const alteracao = await db.query(q.trocar,[u.id,hash,u.versao_sessao])
+          if (alteracao.rowCount!==1) throw Error("Alteração concorrente")
+          return u.email
+        })
+        if (!destino) return invalido(res)
+        res.status(200).json({mensagem:"Senha atualizada. Entre novamente com a nova senha."})
+        try { await enviar({destino}) } catch { aviso("aviso de alteração") }
+      } catch {
+        aviso("redefinição")
+        if (!res.headersSent) return falha(res)
+      }
+    }
+
+    async function validarSessao(req,res,next) {
+      const id = req.usuario?.id
+      const versao = req.usuario?.vs ?? 0
+      const expirada = () => res.status(401).json({erro:"Sessão expirada. Entre novamente."})
+      if (!Number.isSafeInteger(id) || !Number.isSafeInteger(versao) || versao<0) return expirada()
+      try {
+        if (!(await pool.query(q.sessao,[id,versao])).rowCount) return expirada()
+      } catch {
+        return res.status(503).json({erro:"Não foi possível validar a sessão. Tente novamente."})
+      }
+      return next()
+    }
+
+    function instalar(app) {
+      app.get("/recuperacao/status",(_req,res)=>{
+        res.set("Cache-Control","no-store").json({ativo:ligado})
+      })
+      app.post("/recuperacao/solicitar",solicitar)
+      app.post("/recuperacao/redefinir",redefinir)
+      if (!ligado) return
+      const limpar = async () => {
+        try {
+          await pool.query(q.limparCodigos)
+          await pool.query(q.limparLimites)
+        } catch { aviso("limpeza") }
+      }
+      const timer = setInterval(limpar,15*60*1000)
+      timer.unref()
+      void limpar()
+      return () => clearInterval(timer)
+    }
+    return {instalar,validarSessao,solicitar,redefinir}
+  }
+
+  const fluxo = preparar({pool,bcrypt})
+  fluxo.instalar(app)
+  return fluxo
+})()
 
 // O perfil pertence ao vínculo. A mesma conta pode ter papéis distintos.
 async function consultarVinculo(db, usuario, turma) {
@@ -848,7 +1073,7 @@ const calendarioTurmaSQL = `COALESCE((SELECT json_agg(json_build_object(
   'id',f.id,'referencia',to_char(f.referencia,'YYYY-MM'),'motivo',f.motivo)
   ORDER BY f.referencia DESC) FROM meses_sem_cobranca f WHERE f.turma_id=t.id),'[]'::json)`
 
-async function alterarCobranca(req,res,operacao) {
+async function alterarCobranca(req,res,operacao,recalcular=true) {
   const turma=req.params.turmaId
   let db
   try {
@@ -857,7 +1082,7 @@ async function alterarCobranca(req,res,operacao) {
     const acesso=await db.query("SELECT id FROM turmas WHERE id=$1 AND tipo_gestao='mensalistas' FOR UPDATE",[turma])
     exigirSumula(acesso.rowCount,"Esta turma não trabalha com mensalidades.",403)
     const retorno=await operacao(db,turma)
-    await reverFilas(db,turma)
+    if(recalcular) await reverFilas(db,turma)
     await db.query("COMMIT")
     res.status(req.method==="POST" ? 201 : 200).json(retorno)
   } catch(err) {
@@ -930,7 +1155,8 @@ async function mensalidadeDoAtleta(req,comPix=false,db=pool){
            ${pendenciaInscricaoSQL("j")} AS bloqueio_mensalidade,
            t.dia_vencimento, ${calendarioTurmaSQL} AS meses_sem_cobranca,
            (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje,
-           t.valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
+           ${precosSQL(true)} AS valores_mensalidade,
+           ${valorDoMesSQL()} AS valor_mensalidade, to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
            COALESCE((SELECT json_agg(jsonb_build_object('mes',p.mes,'valor',p.valor,'data',p.data::date::text)
                      || CASE WHEN p.ano_referencia<>EXTRACT(YEAR FROM p.data)
                           THEN jsonb_build_object('ano',p.ano_referencia) ELSE '{}'::jsonb END
@@ -964,20 +1190,90 @@ app.get("/meu-painel/:turmaId/mensalidades", verificarToken, verificarAcessoTurm
   }
 })
 
-app.put("/turmas/:turmaId/mensalidade", ...acessoAdminTurma, async(req,res)=>{
-  const valor = req.body?.valor
-  if (typeof valor!=="number" || !/^\d{1,7}(\.\d{1,2})?$/.test(String(valor)) || valor<=0)
+// Valores por mês. A última decisão para uma data prevalece, sem reescrever o histórico.
+const mesCobrancaSQL="date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date"
+function valorDoMesSQL(referencia=mesCobrancaSQL){
+  return `COALESCE((SELECT vm.valor FROM syngest_financeiro.valores_mensais vm
+    WHERE vm.turma_id=t.id AND (vm.inicio IS NULL OR vm.inicio<=${referencia})
+    ORDER BY vm.inicio DESC NULLS LAST LIMIT 1),t.valor_mensalidade)`
+}
+function precosSQL(atleta=false){
+  return `COALESCE((SELECT jsonb_agg(jsonb_build_object('inicio',to_char(vm.inicio,'YYYY-MM'),'valor',vm.valor)
+      ORDER BY vm.inicio DESC NULLS LAST) FROM syngest_financeiro.valores_mensais vm
+      WHERE vm.turma_id=t.id ${atleta?`AND (vm.inicio IS NULL OR vm.inicio<=${mesCobrancaSQL})`:""}),'[]'::jsonb)`
+}
+const dadosValoresSQL=`${valorDoMesSQL()} AS valor_vigente, ${precosSQL()} AS valores_mensalidade,
+  to_char(${mesCobrancaSQL},'YYYY-MM') AS mes_vigente,
+  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',h.id::text,'inicio',to_char(h.inicio,'YYYY-MM'),
+     'valor',h.valor,'acao',h.acao,'administrador',h.administrador,'criado_em',h.criado_em) ORDER BY h.id DESC)
+     FROM syngest_financeiro.historico_mensalidades h WHERE h.turma_id=t.id),'[]'::jsonb) AS historico_valores`
+
+function configurarValores(t){
+  const {valor_vigente,...dados}=t
+  dados.valor_mensalidade=valor_vigente
+  dados.versao_valores=[t.mes_vigente,t.historico_valores[0]?.id || "0",valor_vigente,t.dia_vencimento].join("/")
+  return dados
+}
+async function lerValores(db,id){
+  const {rows:[t]}=await db.query(`SELECT t.id,t.dia_vencimento,${dadosValoresSQL} FROM turmas t WHERE t.id=$1`,[id])
+  return configurarValores(t)
+}
+
+async function salvarValorMensal(req,res){
+  const {valor,dia_vencimento:dia,inicio,versao,cancelar=false}=req.body || {}
+  const futuro=inicio!==undefined
+  if(typeof cancelar!=="boolean" || (cancelar && (!futuro || valor!==undefined)) ||
+    (futuro && (typeof inicio!=="string" || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(inicio) || dia!==undefined)))
+    return res.status(400).json({erro:"Confira a data e a operação do reajuste."})
+  if(!cancelar && (typeof valor!=="number" || !/^\d{1,7}(\.\d{1,2})?$/.test(String(valor)) || valor<=0))
     return res.status(400).json({erro:"Informe um valor positivo com até duas casas decimais."})
-  const dia=req.body.dia_vencimento
   if(dia!==undefined && (!Number.isInteger(dia) || dia<1 || dia>31))
     return res.status(400).json({erro:"O dia de vencimento deve estar entre 1 e 31."})
   return alterarCobranca(req,res,async(db,turma)=>{
-    const {rows:[salva]}=await db.query(`UPDATE turmas SET valor_mensalidade=$1,
-      dia_vencimento=COALESCE($2::smallint,dia_vencimento)
-      WHERE id=$3 RETURNING valor_mensalidade,dia_vencimento`,[valor,dia,turma])
-    return salva
-  })
-})
+    // A turma já está travada. Releia a versão e o perfil após uma eventual espera.
+    const {rows:[autor]}=await db.query(`SELECT u.id,COALESCE(NULLIF(btrim(u.nome),''),'Administrador '||u.id) AS nome
+      FROM usuarios_turmas ut JOIN usuarios u ON u.id=ut.usuario_id
+      WHERE ut.turma_id=$1 AND ut.usuario_id=$2 AND ut.perfil='ADMIN' FOR SHARE OF ut,u`,[turma,req.usuario.id])
+    exigirSumula(autor,"Apenas administradores desta turma podem alterar a mensalidade.",403)
+    const antes=await lerValores(db,turma)
+    const atual=Number(antes.valor_mensalidade)
+    const base=antes.historico_valores.length===0
+    const mes=inicio ?? antes.mes_vigente
+    // Clientes antigos só podem cadastrar o primeiro valor ou ajustar o vencimento.
+    const legado=versao===undefined && !futuro && (!atual || valor===atual)
+    exigirSumula(legado || versao===antes.versao_valores,"A configuração mudou. Reabra a aba Mensalidades para conferir.",409)
+    if(futuro){
+      exigirSumula(atual>0,"Salve a mensalidade atual antes de agendar um reajuste.")
+      exigirSumula(inicio>antes.mes_vigente,"Escolha um mês posterior ao mês atual.")
+    }
+    const agendado=antes.valores_mensalidade.find(r=>r.inicio===mes)
+    if(cancelar) exigirSumula(agendado,"Não existe reajuste agendado para esse mês.",409)
+    if(futuro && !cancelar) exigirSumula(agendado?.valor!==valor,"Esse valor já está agendado para o mês.",409)
+
+    async function registrar(acao,ref,preco){
+      await db.query(`INSERT INTO syngest_financeiro.historico_mensalidades
+        (turma_id,inicio,valor,acao,usuario_id,administrador) VALUES ($1,$2,$3,$4,$5,$6)`,
+        [turma,ref ? ref+"-01" : null,preco,acao,acao==="base"?null:autor.id,acao==="base"?null:autor.nome])
+    }
+    if(futuro || atual!==valor){
+      if(!futuro && atual>0){
+        const pendente=await db.query(`SELECT 1 FROM syngest_financeiro.confirmacoes
+          WHERE turma_id=$1 AND referencia=$2 AND situacao='pendente' LIMIT 1`,[turma,mes+"-01"])
+        exigirSumula(!pendente.rowCount,"Confira os comprovantes deste mês antes de alterar o valor ou agende para outro mês.",409)
+      }
+      // Sem histórico anterior, preservar o valor já salvo até a primeira mudança.
+      if(base && atual>0) await registrar("base",null,atual)
+      if(!atual) await registrar("inicial",null,valor)
+      else await registrar(cancelar?"cancelamento":"reajuste",mes,cancelar?agendado.valor:valor)
+    }
+    if(!futuro) await db.query(`UPDATE turmas SET valor_mensalidade=$1,
+      dia_vencimento=COALESCE($2::smallint,dia_vencimento) WHERE id=$3`,[valor,dia,turma])
+    return lerValores(db,turma)
+  },!futuro && dia!==undefined)
+}
+app.put("/turmas/:turmaId/mensalidade", ...acessoAdminTurma, salvarValorMensal)
+app.put("/turmas/:turmaId/reajustes-mensalidade", ...acessoAdminTurma, salvarValorMensal)
+
 
 // Pix da turma. A configuração e a prévia não registram recebimentos.
 function instalarPixTurma(){
@@ -1174,7 +1470,7 @@ function instalarPixTurma(){
 
 
   async function acesso(db,turma,usuario,gravar=false){
-    const {rows:[conta]}=await db.query(`SELECT t.valor_mensalidade,t.nome AS turma,u.nome,
+    const {rows:[conta]}=await db.query(`SELECT ${valorDoMesSQL()} AS valor_mensalidade,t.nome AS turma,u.nome,
         ${gravar?"u.senha,u.primeiro_acesso":"NULL AS sem_senha"}
       FROM turmas t JOIN usuarios_turmas ut ON ut.turma_id=t.id
       JOIN usuarios u ON u.id=ut.usuario_id
@@ -1311,6 +1607,7 @@ function validarConfirmacao(ok,mensagem,status=409){
   if(!ok) throw Object.assign(new Error(mensagem),{statusConfirmacao:status})
 }
 function falhaConfirmacao(res,e){
+  if(erroMesFechado(res,e)) return
   if(e.statusConfirmacao) return res.status(e.statusConfirmacao).json({erro:e.message})
   if(e.code==="23505") return res.status(409).json({erro:"Já existe uma solicitação ou baixa para este mês. Atualize o painel."})
   console.error("Falha na conferência de mensalidades",e.code)
@@ -1333,7 +1630,7 @@ async function transacaoMensalidade(operacao){
 // O mesmo bloqueio serializa envio, baixa manual e aprovação para este atleta.
 async function cobrarAtleta(db,turma,atleta){
   const {rows:[j]}=await db.query(`
-    SELECT j.nome,j.mensalista_isento,t.valor_mensalidade,
+    SELECT j.nome,j.mensalista_isento,
       to_char(GREATEST(j.data_cadastro::date,j.cobranca_desde),'YYYY-MM') AS inicio,
       (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje
     FROM jogadores j JOIN turmas t ON t.id=j.turma_id
@@ -1353,8 +1650,11 @@ async function lancarMensalidade(db,{jogador_id,mes,turma_id,valor,ano_referenci
   validarConfirmacao(!j.mensalista_isento && j.inicio && referencia>=j.inicio,"Não há cobrança para este jogador no mês escolhido.")
   const pausa=await db.query("SELECT 1 FROM meses_sem_cobranca WHERE turma_id=$1 AND referencia=$2::date",[turma_id,referencia+"-01"])
   validarConfirmacao(!pausa.rowCount,"Não há cobrança de mensalidade para a turma neste mês.")
-  validarConfirmacao(Number(j.valor_mensalidade)>0,"Salve a mensalidade nas configurações da turma.")
-  validarConfirmacao(valor===Number(j.valor_mensalidade),"A mensalidade mudou. Confira o valor antes de registrar a baixa.")
+  // Consultar após obter a trava inclui mudanças feitas enquanto o lançamento aguardava.
+  const {rows:[preco]}=await db.query(`SELECT ${valorDoMesSQL("$2::date")} AS valor
+    FROM turmas t WHERE t.id=$1`,[turma_id,referencia+"-01"])
+  validarConfirmacao(Number(preco.valor)>0,"Salve a mensalidade nas configurações da turma.")
+  validarConfirmacao(valor===Number(preco.valor),"O valor deste mês mudou. Atualize o Financeiro antes de registrar a baixa.")
   const existe=await db.query(`SELECT 1 FROM pagamentos WHERE turma_id=$1 AND jogador_id=$2
     AND mes=$3 AND COALESCE(ano_referencia,EXTRACT(YEAR FROM data)::int)=$4`,[turma_id,jogador_id,mes,ano])
   validarConfirmacao(!existe.rowCount,"Esse jogador já pagou a mensalidade de "+mes+" de "+ano+".")
@@ -1527,12 +1827,121 @@ app.delete("/pagamentos/:id", verificarToken, async (req, res) => {
     res.json({ ok: true })
 
   } catch (err) {
+    if(erroMesFechado(res,err)) return
     console.error("ERRO AO EXCLUIR PAGAMENTO:", err)
     res.status(500).json({
       erro: err.message
     })
   }
 })
+
+// Caixa da turma por data efetiva. A competência da mensalidade continua independente.
+const rotaCaixa="/turmas/:turmaId/fechamento"
+const hojeCaixaSQL="(now() AT TIME ZONE 'America/Sao_Paulo')::date"
+
+function erroMesFechado(res,e){
+  if(e?.code!=="P7501") return false
+  res.status(409).json({erro:"O mês da movimentação está fechado. Reabra o mês em Financeiro para fazer essa alteração."})
+  return true
+}
+
+async function resumoCaixa(db,turma,referencia){
+  validarConfirmacao(referencia==null || (typeof referencia==="string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(referencia)),
+    "Selecione um mês e um ano válidos.",400)
+  const {rows:[r]}=await db.query(`
+    WITH periodo AS (
+      SELECT t.id,t.tipo_gestao,date_trunc('month',${hojeCaixaSQL})::date AS atual,
+        COALESCE($2::date,date_trunc('month',${hojeCaixaSQL})::date) AS inicio
+      FROM turmas t WHERE t.id=$1
+    ), mov AS (
+      SELECT 'mensalidade' AS tipo,p.id,p.data,p.valor,
+        concat_ws(' · ',COALESCE(NULLIF(p.jogador_nome,''),'Mensalidade'),p.mes||' '||
+          COALESCE(p.ano_referencia,EXTRACT(year FROM p.data)::int)) AS descricao
+      FROM pagamentos p JOIN periodo t ON p.turma_id=t.id AND t.tipo_gestao='mensalistas'
+      UNION ALL
+      SELECT 'entrada',r.id,r.data,r.valor,r.descricao FROM receitas r JOIN periodo t ON r.turma_id=t.id
+      UNION ALL
+      SELECT 'saida',d.id,d.data,d.valor,d.descricao FROM despesas d JOIN periodo t ON d.turma_id=t.id
+    ), totais AS (
+      SELECT COALESCE(SUM(CASE WHEN tipo='saida' THEN -valor ELSE valor END) FILTER(WHERE data<inicio),0) AS saldo_inicial,
+        COALESCE(SUM(valor) FILTER(WHERE data>=inicio AND tipo='mensalidade'),0) AS mensalidades,
+        COALESCE(SUM(valor) FILTER(WHERE data>=inicio AND tipo='entrada'),0) AS receitas,
+        COALESCE(SUM(valor) FILTER(WHERE data>=inicio AND tipo='saida'),0) AS despesas,
+        count(*) FILTER(WHERE data>=inicio)::int AS quantidade,
+        count(*) FILTER(WHERE data IS NULL OR valor IS NULL OR valor<>round(valor,2))::int AS inconsistencias,
+        COALESCE(jsonb_agg(jsonb_build_object('tipo',tipo,'id',m.id,'data',to_char(data,'DD/MM/YYYY'),
+          'descricao',descricao,'valor',valor::text) ORDER BY data DESC,tipo,m.id DESC)
+          FILTER(WHERE data>=inicio),'[]'::jsonb) AS itens
+      FROM mov m CROSS JOIN periodo WHERE data IS NULL OR data<inicio+interval '1 month'
+    )
+    SELECT t.id AS turma_id,t.tipo_gestao,to_char(t.inicio,'YYYY-MM') AS referencia,
+      to_char(t.atual,'YYYY-MM') AS atual,a.*,a.mensalidades+a.receitas AS entradas,
+      a.saldo_inicial+a.mensalidades+a.receitas-a.despesas AS saldo_final,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',h.id::text,'acao',h.acao,
+        'administrador',h.administrador,'quando',to_char(h.criado_em AT TIME ZONE 'America/Sao_Paulo','DD/MM/YYYY "às" HH24:MI'),
+        'motivo',h.motivo,'saldo_inicial',h.saldo_inicial::text,'entradas',(h.mensalidades+h.receitas)::text,
+        'saldo_final',h.saldo_final::text,'mensalidades',h.mensalidades::text,'receitas',h.receitas::text,
+        'despesas',h.despesas::text,'quantidade',h.quantidade) ORDER BY h.id DESC)
+        FROM syngest_financeiro.fechamentos h WHERE h.turma_id=t.id AND h.referencia=t.inicio),'[]'::jsonb) AS historico,
+      COALESCE((SELECT jsonb_agg(to_char(f.referencia,'YYYY-MM') ORDER BY f.referencia DESC)
+        FROM syngest_financeiro.meses_fechados f WHERE f.turma_id=t.id),'[]'::jsonb) AS fechados
+    FROM periodo t CROSS JOIN totais a`,[turma,referencia ? referencia+"-01":null])
+  validarConfirmacao(r,"Turma indisponível.",404)
+  validarConfirmacao(r.referencia<=r.atual,"Escolha o mês atual ou um mês anterior.",400)
+  const ultimo=r.historico[0]
+  r.fechado=ultimo?.acao==="fechar"
+  // A confirmação corresponde exatamente ao mês e aos lançamentos conferidos na prévia.
+  r.versao=crypto.createHash("sha256").update(JSON.stringify([r.turma_id,r.referencia,
+    ultimo?.id,r.saldo_inicial,r.itens,r.inconsistencias])).digest("hex")
+  if(r.fechado){
+    r.saldo_recalculado=r.saldo_inicial
+    for(const campo of ["saldo_inicial","mensalidades","receitas","despesas","entradas","saldo_final","quantidade"]){
+      r[campo]=ultimo[campo]
+    }
+  }
+  return r
+}
+function erroCaixa(res,e){
+  if(e.statusConfirmacao) return res.status(e.statusConfirmacao).json({erro:e.message})
+  console.error("Falha ao conferir o fechamento",e.code)
+  res.status(500).json({erro:"Não foi possível conferir o caixa. Atualize a consulta antes de tentar novamente."})
+}
+app.get(rotaCaixa,...acessoAdminTurma,async(req,res)=>{
+  try{ res.json(await resumoCaixa(pool,req.params.turmaId,req.query.mes)) }
+  catch(e){erroCaixa(res,e)}
+})
+app.post(rotaCaixa,...acessoAdminTurma,async(req,res)=>{
+  const turma=req.params.turmaId
+  const {referencia,acao,versao,motivo}=req.body || {}
+  try{
+    const reabrir=acao==="reabrir"
+    validarConfirmacao((reabrir || acao==="fechar") && typeof referencia==="string" && typeof versao==="string",
+      "Consulte o mês antes de confirmar a operação.",400)
+    validarConfirmacao(!reabrir || (typeof motivo==="string" && motivo.trim() && motivo.trim().length<=500),
+      "Informe o motivo da reabertura em até 500 caracteres.",400)
+    const resultado=await transacaoMensalidade(async db=>{
+      // O banco trava a mesma turma ao gravar, excluir ou alterar uma movimentação.
+      // Consultar os totais depois de obter a trava evita fechar uma prévia desatualizada.
+      const {rows:[autor]}=await db.query(`SELECT u.id,COALESCE(NULLIF(btrim(u.nome),''),'Administrador '||u.id) AS nome
+        FROM turmas t JOIN usuarios_turmas v ON v.turma_id=t.id JOIN usuarios u ON u.id=v.usuario_id
+        WHERE t.id=$1 AND v.id=$2 AND u.id=$3 AND v.perfil='ADMIN' FOR UPDATE OF t FOR SHARE OF v,u`,
+        [turma,req.usuarioTurma.id,req.usuario.id])
+      validarConfirmacao(autor,"Apenas administradores da turma podem confirmar.",403)
+      const r=await resumoCaixa(db,turma,referencia)
+      validarConfirmacao(r.fechado===reabrir && r.versao===versao,
+        "O caixa mudou desde a consulta. Atualize e confira os lançamentos antes de confirmar.",409)
+      validarConfirmacao(reabrir || r.inconsistencias===0,"Revise os lançamentos sem data ou com valor inválido antes de fechar.",409)
+      await db.query(`INSERT INTO syngest_financeiro.fechamentos
+        (turma_id,referencia,acao,usuario_id,administrador,motivo,saldo_inicial,mensalidades,receitas,despesas,saldo_final,quantidade)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [turma,referencia+"-01",acao,autor.id,autor.nome,reabrir?motivo.trim():null,
+         r.saldo_inicial,r.mensalidades,r.receitas,r.despesas,r.saldo_final,r.quantidade])
+      return resumoCaixa(db,turma,referencia)
+    })
+    res.json(resultado)
+  }catch(e){erroCaixa(res,e)}
+})
+
 
 // ================= DESPESAS =================
 app.get("/despesas/:turmaId", ...acessoAdminTurma, async (req, res) => {
@@ -1560,15 +1969,24 @@ if(!pode){
   return res.status(403).json({ erro: "Sem permissão" })
 }
 
+    // Novas saídas sem data usam o mesmo relógio das entradas. Clientes antigos enviam ISO em UTC.
+    const dia=typeof data==="string" && data.includes("T") && Number.isFinite(Date.parse(data))
+      ? new Date(data).toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"}) : data
+    if(dia!=null && (typeof dia!=="string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(dia) ||
+        !Number.isFinite(Date.parse(dia)) || new Date(dia).toISOString().slice(0,10)!==dia))
+      return res.status(400).json({erro:"Informe uma data válida para a saída."})
+    if(!/^-?\d{1,15}(\.\d{1,2})?$/.test(String(valor)) || !["number","string"].includes(typeof valor))
+      return res.status(400).json({erro:"Informe um valor com até duas casas decimais."})
     await pool.query(
       `INSERT INTO despesas (descricao, valor, data, turma_id)
-       VALUES ($1,$2,$3,$4)`,
-      [descricao, valor, data, turma_id]
+       VALUES ($1,$2,COALESCE($3::date,${hojeCaixaSQL}),$4)`,
+      [descricao, valor, dia, turma_id]
     )
 
     res.json({ ok: true })
 
   } catch (err) {
+    if(erroMesFechado(res,err)) return
     console.error("ERRO DESPESA:", err)
     res.status(500).json({ erro: err.message })
   }
@@ -1607,6 +2025,7 @@ if(!pode){
     res.json({ ok: true })
 
   } catch (err) {
+    if(erroMesFechado(res,err)) return
     console.error("ERRO DELETE DESPESA:", err)
     res.status(500).json({ erro: err.message })
   }
@@ -1820,7 +2239,8 @@ app.post("/login", async (req, res) => {
     const token = jwt.sign(
   {
     id: user.id,
-    is_master: user.is_master
+    is_master: user.is_master,
+    vs: user.versao_sessao ?? 0
   },
   process.env.JWT_SECRET,
   { expiresIn: "7d" }
@@ -1899,13 +2319,14 @@ app.post("/criar-senha", async (req, res) => {
 
     const hash = await bcrypt.hash(senha, 10)
 
-    await pool.query(
+    const criada = await pool.query(
       `UPDATE usuarios
        SET senha = $1,
            primeiro_acesso = false
-       WHERE id = $2`,
+       WHERE id = $2 AND primeiro_acesso IS TRUE`,
       [hash, usuarioId]
     )
+    if (criada.rowCount!==1) return res.status(403).json({erro:"Esta conta já possui senha."})
 
     res.json({
       ok: true
@@ -3446,11 +3867,11 @@ app.get("/turmas/:turmaId", ...acessoAdminTurma, async (req, res) => {
     const id = req.params.turmaId
 
     const result = await pool.query(
-      `SELECT t.*, ${calendarioTurmaSQL} AS meses_sem_cobranca FROM turmas t WHERE t.id = $1`,
+      `SELECT t.*, ${dadosValoresSQL}, ${calendarioTurmaSQL} AS meses_sem_cobranca FROM turmas t WHERE t.id = $1`,
       [id]
     )
 
-    res.json(result.rows[0])
+    res.json(configurarValores(result.rows[0]))
 
   } catch (err) {
     console.error("ERRO TURMA:", err)
@@ -3490,14 +3911,17 @@ app.post("/receitas", verificarToken, async (req, res) => {
   try{
     if (!await administraTurma(req.usuario.id,turma_id)) return res.status(403).json({erro:"Sem acesso ao financeiro desta turma."})
 
+    if(!/^-?\d{1,15}(\.\d{1,2})?$/.test(String(valor)) || !["number","string"].includes(typeof valor))
+      return res.status(400).json({erro:"Informe um valor com até duas casas decimais."})
     await pool.query(
-      "INSERT INTO receitas (descricao, valor, turma_id) VALUES ($1,$2,$3)",
+      `INSERT INTO receitas (descricao, valor, turma_id, data) VALUES ($1,$2,$3,${hojeCaixaSQL})`,
       [descricao, valor, turma_id]
     )
 
     res.json({ ok: true })
 
   }catch(err){
+    if(erroMesFechado(res,err)) return
     res.status(500).json({ erro: "Erro ao salvar receita" })
   }
 })
@@ -3532,11 +3956,77 @@ app.delete("/receitas/:id", verificarToken, async (req, res) => {
     await pool.query("DELETE FROM receitas WHERE id=$1 AND turma_id=$2",[id,alvo.rows[0].turma_id])
     res.json({ ok: true })
   }catch(err){
+    if(erroMesFechado(res,err)) return
     res.status(500).json({ erro: "Erro ao excluir receita" })
   }
 })
 
 // ================= DASHBOARD =================
+// Painel administrativo. Uma única leitura, sem gerar jogos, avisos ou cobranças.
+const instantePainel="CURRENT_TIMESTAMP"
+const basePendencias=`WITH turma AS (
+  SELECT t.id,t.tipo_gestao,t.dia_vencimento,(${instantePainel} AT TIME ZONE 'America/Sao_Paulo')::date AS hoje
+  FROM turmas t JOIN usuarios_turmas u ON u.turma_id=t.id
+  WHERE t.id=$1 AND u.id=$2 AND u.usuario_id=$3 AND u.perfil='ADMIN'
+    AND t.tipo_gestao IN ('mensalistas','equipe_amadora')
+), atrasos AS (
+  SELECT a.id,a.nome,m.referencia::date AS mes,v.vence
+  FROM turma t JOIN jogadores a ON a.turma_id=t.id
+  CROSS JOIN LATERAL generate_series(
+    date_trunc('month',GREATEST(a.data_cadastro::date,a.cobranca_desde)::timestamp),
+    date_trunc('month',t.hoje::timestamp),interval '1 month'
+  ) m(referencia)
+  CROSS JOIN LATERAL (SELECT LEAST(m.referencia::date+(t.dia_vencimento-1),
+    (m.referencia+interval '1 month')::date-1) AS vence) v
+  WHERE t.tipo_gestao='mensalistas' AND a.status='ativo' AND a.mensalista_isento IS NOT TRUE
+    AND a.data_cadastro IS NOT NULL AND v.vence<=t.hoje
+    AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f WHERE f.turma_id=t.id AND f.referencia=m.referencia::date)
+    AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.turma_id=t.id AND p.jogador_id=a.id
+      AND p.mes=($4::text[])[extract(month FROM m.referencia)::int]
+      AND COALESCE(p.ano_referencia,extract(year FROM p.data)::int)=extract(year FROM m.referencia)::int)
+    AND NOT EXISTS (SELECT 1 FROM syngest_financeiro.confirmacoes c
+      WHERE c.turma_id=t.id AND c.jogador_id=a.id AND c.referencia=m.referencia::date AND c.situacao='pendente')
+)`
+
+const resumoPendencias=`${basePendencias}, agenda AS (
+  SELECT j.id,j.local,j.data,j.hora,${inicioPartida}<=${instantePainel} AS ocorreu,
+    CASE WHEN t.tipo_gestao='mensalistas' AND j.limite_vagas IS NOT NULL AND ${inicioPartida}>${instantePainel}
+      THEN (SELECT count(*)::int FROM presencas p WHERE p.jogo_id=j.id AND p.fila_desde IS NOT NULL)
+      ELSE 0 END AS espera
+  FROM turma t JOIN jogos j ON j.turma_id=t.id WHERE j.status='AGENDADO'
+)
+SELECT t.id AS turma_id,t.tipo_gestao,to_char(t.hoje,'YYYY-MM-DD') AS hoje,
+  (SELECT count(*)::int FROM jogadores a WHERE a.turma_id=t.id AND a.status='ativo'
+    AND ${aniversarioEm("a.nascimento","t.hoje")}) AS aniversarios,
+  COALESCE((SELECT json_agg(json_build_object('id',j.id,'local',j.local,'data',to_char(j.data,'DD/MM/YYYY'),
+    'hora',to_char(j.hora::time,'HH24:MI'),'ocorreu',j.ocorreu,'espera',j.espera) ORDER BY j.data,j.hora,j.id)
+    FROM agenda j WHERE j.ocorreu OR j.espera>0),'[]'::json) AS jogos,
+  CASE WHEN t.tipo_gestao='mensalistas' THEN json_build_object(
+    'comprovantes',(SELECT count(*) FROM syngest_financeiro.confirmacoes c
+      JOIN jogadores a ON a.id=c.jogador_id AND a.turma_id=t.id WHERE c.turma_id=t.id AND c.situacao='pendente'),
+    'atrasos',(SELECT count(*) FROM atrasos)) END AS financeiro
+FROM turma t`
+
+// Nomes e competências são consultados somente ao abrir a lista de atrasos.
+const detalhesAtrasos=`${basePendencias}
+  SELECT t.id AS turma_id,COALESCE((SELECT json_agg(json_build_object('id',a.id,'nome',a.nome,
+    'referencia',to_char(a.mes,'YYYY-MM'),'vencimento',to_char(a.vence,'DD/MM/YYYY'))
+    ORDER BY a.mes DESC,a.nome,a.id) FROM atrasos a),'[]'::json) AS itens
+  FROM turma t WHERE t.tipo_gestao='mensalistas'`
+
+app.get("/dashboard/:turmaId/pendencias",...acessoAdminTurma,async(req,res)=>{
+  try {
+    const {rows:[dados]}=await pool.query(req.query.atrasos==="1"?detalhesAtrasos:resumoPendencias,
+      [req.params.turmaId,req.usuarioTurma.id,req.usuario.id,mesesCobranca])
+    if(!dados) return res.status(403).json({erro:"Esta consulta não está disponível para o seu perfil nesta turma."})
+    if(!dados.financeiro) delete dados.financeiro
+    res.json(dados)
+  } catch(e) {
+    console.error("Falha ao consultar pendências do painel",e.code)
+    res.status(503).json({erro:"Não foi possível carregar a Central de Pendências."})
+  }
+})
+
 app.get("/dashboard/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const { turmaId } = req.params
@@ -4750,6 +5240,83 @@ const avisosConfirmacao=`avisos AS (
   )
 )`
 
+// Lembretes por turma. Sem configuração, o envio fica desligado.
+const rotaLembretes="/turmas/:turmaId/lembretes-mensalidade"
+const relogioMensal="(now() AT TIME ZONE 'America/Sao_Paulo')"
+async function configLembretes(db,req,travar=false){
+  const turma=Number(req.params.turmaId)
+  const {rows:[t]}=await db.query(`SELECT ${valorDoMesSQL()} AS valor_mensalidade,t.dia_vencimento
+    FROM turmas t JOIN usuarios_turmas u ON u.turma_id=t.id
+    WHERE t.id=$1 AND t.tipo_gestao='mensalistas' AND u.id=$2 AND u.usuario_id=$3 AND u.perfil='ADMIN'
+    ${travar?"FOR UPDATE OF t,u":""}`,[turma,req.usuarioTurma.id,req.usuario.id])
+  validarConfirmacao(t,"Apenas administradores de turmas de mensalistas podem configurar os lembretes.",403)
+  const {rows:[regra]}=await db.query(`SELECT ativo,dias_antes,no_dia,dias_depois,
+    to_char(horario,'HH24:MI') AS horario,versao FROM syngest_financeiro.lembretes WHERE turma_id=$1`,[turma])
+  return {...t,...(regra || {ativo:false,dias_antes:3,no_dia:true,dias_depois:3,horario:"09:00",versao:0})}
+}
+function falhaLembretes(res,e){
+  if(e.statusConfirmacao) return res.status(e.statusConfirmacao).json({erro:e.message})
+  console.error("Erro na configuração de lembretes",e.code)
+  res.status(503).json({erro:"Não foi possível consultar ou salvar os lembretes. Recarregue a configuração."})
+}
+app.get(rotaLembretes,...acessoAdminTurma,async(req,res)=>{
+  try {res.set("Cache-Control","no-store").json(await configLembretes(pool,req))}
+  catch(e){falhaLembretes(res,e)}
+})
+app.put(rotaLembretes,...acessoAdminTurma,async(req,res)=>{
+  const {ativo,dias_antes,no_dia,dias_depois,horario,versao}=req.body||{}
+  const dias=x=>x===null || (Number.isInteger(x) && x>=1 && x<=30)
+  if(typeof ativo!=="boolean" || typeof no_dia!=="boolean" || !dias(dias_antes) || !dias(dias_depois) ||
+    !Number.isInteger(versao) || versao<0 || typeof horario!=="string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(horario))
+    return res.status(400).json({erro:"Confira o horário e os prazos de 1 a 30 dias."})
+  if(ativo && !dias_antes && !no_dia && !dias_depois)
+    return res.status(400).json({erro:"Escolha pelo menos um momento para avisar."})
+  try {
+    const salva=await transacaoMensalidade(async db=>{
+      const atual=await configLembretes(db,req,true)
+      validarConfirmacao(versao===atual.versao,"Outra pessoa alterou os lembretes. Recarregue antes de salvar.")
+      validarConfirmacao(!ativo || Number(atual.valor_mensalidade)>0,"Salve o valor da mensalidade antes de ativar os lembretes.")
+      await db.query(`INSERT INTO syngest_financeiro.lembretes AS l
+        (turma_id,ativo,dias_antes,no_dia,dias_depois,horario)
+        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (turma_id) DO UPDATE SET
+        ativo=EXCLUDED.ativo,dias_antes=EXCLUDED.dias_antes,no_dia=EXCLUDED.no_dia,
+        dias_depois=EXCLUDED.dias_depois,horario=EXCLUDED.horario,versao=l.versao+1,alterado_em=clock_timestamp()`,
+        [req.params.turmaId,ativo,dias_antes,no_dia,dias_depois,horario])
+      return configLembretes(db,req)
+    })
+    res.json(salva)
+  }catch(e){falhaLembretes(res,e)}
+})
+
+// O mês da mensalidade pode ser diferente do mês do aviso. Revalidar também
+// antes de sinalizar, entregar ao aparelho ou mostrar a pendência na Central.
+const venceMensal=`LEAST(n.referencia+(t.dia_vencimento-1),(n.referencia+interval '1 month')::date-1)`
+const emAbertoMensal=param=>`t.tipo_gestao='mensalistas' AND ${valorDoMesSQL("n.referencia")}>0 AND l.ativo
+  AND u.perfil IN ('ADMIN','JOGADOR') AND j.status='ativo' AND j.mensalista_isento IS NOT TRUE
+  AND j.data_cadastro IS NOT NULL AND GREATEST(j.data_cadastro::date,j.cobranca_desde)<n.referencia+interval '1 month'
+  AND n.vence=${venceMensal}
+  AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f WHERE f.turma_id=t.id
+    AND f.referencia IN (n.referencia,date_trunc('month',${relogioMensal})::date))
+  AND NOT EXISTS (SELECT 1 FROM syngest_financeiro.confirmacoes c WHERE c.turma_id=t.id AND c.jogador_id=j.id
+    AND c.referencia=n.referencia AND c.situacao='pendente')
+  AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.turma_id=t.id AND p.jogador_id=j.id
+    AND p.mes=(${param}::text[])[extract(month FROM n.referencia)::int]
+    AND COALESCE(p.ano_referencia,extract(year FROM p.data)::int)=extract(year FROM n.referencia)::int)`
+const origemMensal=`syngest_financeiro.avisos_mensais n
+  JOIN usuarios_turmas u ON u.id=n.vinculo_id AND u.usuario_id=n.usuario_id AND u.turma_id=n.turma_id AND u.jogador_id=n.jogador_id
+  JOIN turmas t ON t.id=u.turma_id JOIN syngest_financeiro.lembretes l ON l.turma_id=t.id
+  JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=t.id`
+const detalheMensal=`to_char(n.referencia,'YYYY-MM') AS referencia,to_char(n.vence,'DD/MM/YYYY') AS vencimento,
+  n.vence-${relogioMensal}::date AS dias,${valorDoMesSQL("n.referencia")} AS valor,
+  (n.referencia=date_trunc('month',${relogioMensal})::date AND EXISTS
+    (SELECT 1 FROM pix_turmas px WHERE px.turma_id=t.id AND px.ativo)) AS pix`
+const caixaMensal=`mensais AS (
+  SELECT DISTINCT ON (n.referencia) n.id,n.etapa,n.criado_em,n.lido_em,${detalheMensal}
+  FROM ${origemMensal} WHERE ${donoCentral} AND ${emAbertoMensal("$4")}
+    AND n.previsto>=${relogioMensal}-interval '30 days' AND n.previsto<=${relogioMensal}
+  ORDER BY n.referencia,n.previsto DESC,n.id DESC
+)`
+
 const pendenciasCentral=`WITH pessoa AS (
   SELECT u.id,u.usuario_id,u.turma_id,a.id AS jogador_id,a.nascimento,
          a.data_cadastro,a.mensalista_isento,a.cobranca_desde,t.tipo_gestao,t.dia_vencimento,
@@ -4762,6 +5329,7 @@ const pendenciasCentral=`WITH pessoa AS (
   FROM pessoa CROSS JOIN LATERAL (SELECT date_trunc('month',hoje)::date AS mes) ref
   WHERE tipo_gestao='mensalistas' AND mensalista_isento IS NOT TRUE AND data_cadastro IS NOT NULL
     AND GREATEST(data_cadastro::date,cobranca_desde)<mes+interval '1 month'
+    AND NOT EXISTS (SELECT 1 FROM syngest_financeiro.lembretes l WHERE l.turma_id=pessoa.turma_id AND l.ativo)
     AND NOT EXISTS (SELECT 1 FROM meses_sem_cobranca f WHERE f.turma_id=pessoa.turma_id AND f.referencia=mes)
     AND NOT EXISTS (SELECT 1 FROM syngest_financeiro.confirmacoes c WHERE c.turma_id=pessoa.turma_id
       AND c.jogador_id=pessoa.jogador_id AND c.referencia=mes AND c.situacao='pendente')
@@ -4783,7 +5351,7 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
       INSERT INTO syngest_push.central(vinculo_id,usuario_id,turma_id,jogador_id,tipo,referencia)
       SELECT id,usuario_id,turma_id,jogador_id,tipo,referencia FROM pessoais
       ON CONFLICT DO NOTHING`,args)
-    const {rows}=await pool.query(`${pendenciasCentral}, ${avisosConfirmacao}
+    const {rows}=await pool.query(`${pendenciasCentral}, ${avisosConfirmacao}, ${caixaMensal}
       SELECT n.id::text,n.tipo,n.jogo_id,n.detalhe,n.criado_em,n.lido_em IS NOT NULL AS lida,
         to_char(n.referencia,'DD/MM/YYYY') AS referencia,j.status,
         CASE WHEN n.tipo='avaliacao' THEN EXISTS (SELECT 1 FROM avaliacoes_jogos av
@@ -4804,6 +5372,10 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
       UNION ALL
       SELECT a.id,a.tipo,NULL,a.detalhe,a.criado_em,l.lido_em IS NOT NULL,NULL,NULL,false
       FROM avisos a LEFT JOIN syngest_financeiro.leituras l USING(confirmacao_id,vinculo_id,etapa)
+      UNION ALL
+      SELECT 'm'||m.id,'mensal_'||m.etapa,NULL,
+        jsonb_build_object('referencia',m.referencia,'vencimento',m.vencimento,'dias',m.dias,'valor',m.valor,'pix',m.pix),
+        m.criado_em,m.lido_em IS NOT NULL,m.vencimento,NULL,false FROM mensais m
       ORDER BY criado_em DESC,id DESC`,args)
     res.json(rows)
   } catch(e) {
@@ -4816,7 +5388,7 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
 app.put(rotaCentral+"/lidas",verificarToken,verificarAcessoTurma,async(req,res)=>{
   const ids=req.body?.ids
   if(!Array.isArray(ids) || !ids.length || ids.length>500 ||
-    ids.some(id=>typeof id!=="string" || (!/^[cr][1-9]\d{0,9}$/.test(id) && (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n))))
+    ids.some(id=>typeof id!=="string" || (!/^[cr][1-9]\d{0,9}$/.test(id) && (!/^m?[1-9]\d{0,18}$/.test(id) || BigInt(id.replace(/^m/,""))>9223372036854775807n))))
     return res.status(400).json({erro:"Seleção inválida."})
   try {
     const comuns=ids.filter(id=>/^\d/.test(id))
@@ -4824,12 +5396,18 @@ app.put(rotaCentral+"/lidas",verificarToken,verificarAcessoTurma,async(req,res)=
       INSERT INTO syngest_financeiro.leituras(confirmacao_id,vinculo_id,etapa)
       SELECT confirmacao_id,vinculo_id,etapa FROM avisos WHERE id=ANY($5::text[])
       ON CONFLICT DO NOTHING
+    ), lidos_mensais AS (
+      UPDATE syngest_financeiro.avisos_mensais n SET lido_em=COALESCE(n.lido_em,now())
+      FROM usuarios_turmas u JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=u.turma_id AND j.status='ativo'
+      WHERE ${donoCentral} AND n.vinculo_id=u.id AND n.usuario_id=u.usuario_id AND n.turma_id=u.turma_id
+        AND n.jogador_id=u.jogador_id AND ('m'||n.id)=ANY($5::text[])
+      RETURNING 'm'||n.id AS id
     ), outros AS (
       UPDATE syngest_push.central n SET lido_em=COALESCE(n.lido_em,now())
       FROM usuarios_turmas u LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
       WHERE ${donoCentral} AND ${mesmoDestinatario} AND n.id=ANY($4::bigint[])
       RETURNING n.id::text
-    ) SELECT id FROM outros UNION ALL SELECT id FROM avisos WHERE id=ANY($5::text[])`,
+    ) SELECT id FROM outros UNION ALL SELECT id FROM lidos_mensais UNION ALL SELECT id FROM avisos WHERE id=ANY($5::text[])`,
       [...parametrosCentral(req),comuns,ids])
     res.json({ids:rows.map(x=>x.id)})
   } catch(e) {
@@ -4916,13 +5494,15 @@ const aniversariosPush = (() => {
     try {
       const fila=await temFila(pool)
       const aceitaJogos=fila && req.body?.jogos===true && process.env.PUSH_JOGOS!=="off"
-      if(!req.temNascimento && !aceitaJogos) return res.status(409).json({erro:"Não há avisos disponíveis para esse aparelho."})
+      const aceitaMensalidades=fila && req.body?.mensalidades===true
+      if(!req.temNascimento && !aceitaJogos && !aceitaMensalidades) return res.status(409).json({erro:"Não há avisos disponíveis para esse aparelho."})
       const par = await chave()
       if (req.body.publica!==par.publica) return res.status(409).json({erro:"Atualize o aplicativo e tente novamente."})
-      const r = fila ? await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint,jogos_ativos)
-        VALUES($1,$2,$3,$4) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now(),jogos_ativos=EXCLUDED.jogos_ativos
+      const r = fila ? await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint,jogos_ativos,mensalidades_ativas)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now(),
+          jogos_ativos=EXCLUDED.jogos_ativos,mensalidades_ativas=EXCLUDED.mensalidades_ativas
         WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
-        [req.usuario.id,ambiente,url.href,aceitaJogos]) : await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint)
+        [req.usuario.id,ambiente,url.href,aceitaJogos,aceitaMensalidades]) : await pool.query(`INSERT INTO syngest_push.aparelhos AS a(usuario_id,ambiente,endpoint)
         VALUES($1,$2,$3) ON CONFLICT(endpoint) DO UPDATE SET atualizado_em=now()
         WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
         [req.usuario.id,ambiente,url.href])
@@ -5041,6 +5621,84 @@ const aniversariosPush = (() => {
     } catch (e) { console.error("Falha na rotina de aniversários",e.code) }
     finally { emAndamento = false }
   }
+
+  const mensalidades = (() => {
+    // Partir da data de hoje e desfazer o deslocamento contempla viradas de mês e de ano.
+    const gerar=`WITH agenda AS (
+      SELECT l.turma_id,x.etapa,${relogioMensal}::date-x.deslocamento AS vence,
+        ${relogioMensal}::date+l.horario AS previsto
+      FROM syngest_financeiro.lembretes l
+      CROSS JOIN LATERAL (VALUES ('antes',-l.dias_antes),('dia',CASE WHEN l.no_dia THEN 0 END),
+        ('depois',l.dias_depois)) x(etapa,deslocamento)
+      WHERE l.ativo AND x.deslocamento IS NOT NULL AND l.horario<=${relogioMensal}::time
+        AND l.alterado_em AT TIME ZONE 'America/Sao_Paulo'<=${relogioMensal}::date+l.horario
+    )
+    INSERT INTO syngest_financeiro.avisos_mensais(vinculo_id,usuario_id,turma_id,jogador_id,referencia,vence,etapa,previsto)
+    SELECT u.id,u.usuario_id,t.id,j.id,n.referencia,n.vence,n.etapa,n.previsto
+    FROM (SELECT *,date_trunc('month',vence)::date AS referencia FROM agenda) n
+    JOIN turmas t ON t.id=n.turma_id JOIN syngest_financeiro.lembretes l ON l.turma_id=t.id
+    JOIN usuarios_turmas u ON u.turma_id=t.id JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=t.id
+    WHERE ${emAbertoMensal("$1")} ON CONFLICT DO NOTHING`
+    const aparelhos=`${origemMensal}
+      JOIN syngest_push.aparelhos d ON d.usuario_id=u.usuario_id AND d.mensalidades_ativas`
+    const enfileirado=`${aparelhos} JOIN syngest_push.entregas_mensais e ON e.aviso_id=n.id AND e.aparelho_id=d.id`
+    const valido=`n.previsto>=${relogioMensal}::date AND n.previsto<=${relogioMensal}
+      AND n.previsto>=l.alterado_em AT TIME ZONE 'America/Sao_Paulo' AND n.lido_em IS NULL
+      AND ${emAbertoMensal("$2")}`
+    async function retirar(){
+      const {rows}=await pool.query(`WITH alvo AS (
+        SELECT n.id,d.id AS aparelho,d.endpoint FROM ${enfileirado}
+        WHERE d.ambiente=$1 AND e.sinal_em IS NULL AND e.lido_em IS NULL AND e.tentativas<6
+          AND e.tentar_apos<=now() AND ${valido}
+        ORDER BY e.tentar_apos,n.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED
+      ) UPDATE syngest_push.entregas_mensais e SET tentativas=e.tentativas+1,
+          tentar_apos=now()+make_interval(secs=>LEAST(900,60*(1<<e.tentativas)))
+        FROM alvo a WHERE e.aviso_id=a.id AND e.aparelho_id=a.aparelho
+        RETURNING a.*,GREATEST(1,LEAST(3600,floor(extract(epoch FROM
+          ((${relogioMensal}::date+1)::timestamp-${relogioMensal})))))::int AS ttl`,[ambiente,mesesCobranca])
+      return rows[0]
+    }
+    async function consumir(id){
+      if(process.env.PUSH_MENSALIDADES==="off") return []
+      const {rows}=await pool.query(`WITH atuais AS (
+        SELECT n.id,t.id AS turma_id,t.nome AS turma,${detalheMensal} FROM ${enfileirado}
+        WHERE d.id=$1 AND d.ambiente=$3 AND e.tentativas>0 AND e.lido_em IS NULL AND ${valido}
+      ) UPDATE syngest_push.entregas_mensais e SET lido_em=now() FROM atuais a
+        WHERE e.aparelho_id=$1 AND e.aviso_id=a.id AND e.lido_em IS NULL RETURNING a.*`,[id,mesesCobranca,ambiente])
+      return rows
+    }
+    async function enviar(a){
+      const url=destino(a.endpoint)
+      if(!url) return
+      const r=await sinal(url,a.ttl,"syngest-mensalidades")
+      if(r.ok) await pool.query("UPDATE syngest_push.entregas_mensais SET sinal_em=now() WHERE aviso_id=$1 AND aparelho_id=$2",[a.id,a.aparelho])
+      else if([404,410].includes(r.status))
+        await pool.query("DELETE FROM syngest_push.aparelhos WHERE id=$1 AND ambiente=$2",[a.aparelho,ambiente])
+      else console.warn("Provedor recusou o lembrete",r.status)
+    }
+    let rodando=false,limpeza=0
+    async function processar(){
+      if(rodando) return
+      rodando=true
+      try {
+        if(Date.now()>=limpeza){
+          await pool.query(`DELETE FROM syngest_financeiro.avisos_mensais WHERE previsto<${relogioMensal}-interval '60 days'`)
+          limpeza=Date.now()+86400000
+        }
+        await pool.query(gerar,[mesesCobranca])
+        if(process.env.PUSH_MENSALIDADES==="off") return
+        await pool.query(`INSERT INTO syngest_push.entregas_mensais(aviso_id,aparelho_id)
+          SELECT n.id,d.id FROM ${aparelhos} WHERE d.ambiente=$1 AND ${valido} ON CONFLICT DO NOTHING`,[ambiente,mesesCobranca])
+        for(let i=0;i<100;i++){
+          const a=await retirar()
+          if(!a) break
+          try {await enviar(a)} catch(e){console.warn("Nova tentativa de lembrete agendada",e.code||e.name)}
+        }
+      } catch(e){console.error("Falha na fila de mensalidades",e.code)}
+      finally{rodando=false}
+    }
+    return {processar,consumir}
+  })()
 
   // A fila guarda referências, nunca o endereço do aparelho nem o texto da mensagem.
   // Os vínculos e a presença são conferidos na gravação, no envio e na leitura.
@@ -5236,7 +5894,7 @@ const aniversariosPush = (() => {
       if(!url || typeof assinatura!=="string" || !/^[\w-]{43}$/.test(assinatura)) return res.status(403).end()
       try {
         if(!await temFila(pool)) return res.status(404).end()
-        const {rows:[d]}=await pool.query(`SELECT id,usuario_id,jogos_ativos FROM syngest_push.aparelhos
+        const {rows:[d]}=await pool.query(`SELECT id,usuario_id,jogos_ativos,mensalidades_ativas FROM syngest_push.aparelhos
           WHERE ambiente=$1 AND endpoint=$2`,[ambiente,url.href])
         if(!d || !crypto.timingSafeEqual(Buffer.from(assinatura),Buffer.from(assinaturaTurmas(d.usuario_id))))
           return res.status(403).end()
@@ -5261,7 +5919,13 @@ const aniversariosPush = (() => {
             WHERE n.id=x.id AND n.lido_em IS NULL RETURNING x.*`,[d.id])
           partidas=r.rows
         }
-        res.json({turmas,partidas})
+        const dados={turmas,partidas}
+        if(d.mensalidades_ativas && req.body?.mensalidades===true)
+          dados.mensalidades=await mensalidades.consumir(d.id).catch(e=>{
+            console.error("Falha ao consultar lembretes",e.code)
+            return []
+          })
+        res.json(dados)
       } catch(e){ console.error("Falha ao consultar avisos",e.code);res.status(503).end() }
     })
     return {registrar,processar}
@@ -5272,6 +5936,8 @@ const aniversariosPush = (() => {
     setInterval(executar,15*60*1000).unref()
     jogos.processar()
     setInterval(jogos.processar,30000).unref()
+    mensalidades.processar()
+    setInterval(mensalidades.processar,60000).unref()
   }
   return {iniciar,horario,jogos}
 })()
