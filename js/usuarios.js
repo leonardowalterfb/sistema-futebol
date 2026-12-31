@@ -39,6 +39,8 @@ const acessos = (() => {
     atual = edicao = null
     el("trocarVisao").hidden = true
     meuPainel.limpar()
+    agendaPessoal.limpar()
+    medalhasAtleta.limpar()
     if (el("dialogAcesso").open) el("dialogAcesso").close()
     el("formAcesso").reset()
     el("listaUsuarios").replaceChildren()
@@ -62,7 +64,8 @@ const acessos = (() => {
   }
 
   function podeVer(secao) {
-    if (secao==="meuPainel") return pertence(atual) && jogador()
+    if (secao==="minhasConquistas") return pertence(atual) && jogador() && !!atual.jogador_id
+    if (secao==="meuPainel" || secao==="minhaAgenda") return pertence(atual) && jogador()
     return pertence(atual) && (administrador() || ["jogadores","jogos","ranking","historico"].includes(secao))
   }
 
@@ -72,6 +75,45 @@ const acessos = (() => {
     b.className="bt-claro"
     b.onclick=acao
     return b
+  }
+
+  const situacoes={ativo:"Conta ativada",pendente:"Convite pendente",expirado:"Convite expirado",
+    enviando:"Enviando convite",falhou:"Falha no envio",inicial:"Primeiro acesso"}
+  const dataAcesso=iso=>new Date(iso).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})
+  function conviteDaConta(u,contato,acoes,s,v){
+    if(!u.situacao) return
+    const expira=Date.parse(u.convite_ate)
+    const estado=u.situacao==="pendente" && expira<=Date.now()?"expirado":u.situacao
+    const etiqueta=criar("span",situacoes[estado])
+    etiqueta.className="bv-situacao bv-"+estado
+    const info=criar("small")
+    info.className="bv-quando"
+    info.appendChild(etiqueta)
+    contato.appendChild(info)
+    if(estado==="ativo") contato.appendChild(criar("small",u.ultimo_acesso_em?
+      "Último acesso aqui em "+dataAcesso(u.ultimo_acesso_em):"Sem acesso registrado nesta turma"))
+    if(estado==="pendente") contato.appendChild(criar("small","Até "+dataAcesso(u.convite_ate)))
+    if(estado==="ativo" || estado==="enviando") return
+    if(!u.email){contato.appendChild(criar("small","Conta sem e-mail"));return}
+    const rotulo=estado==="inicial"?"Enviar convite":"Reenviar convite"
+    const enviar=botao(rotulo,async()=>{
+      if(enviar.disabled || !pertence(s) || v!==consulta || !administrador()) return
+      enviar.disabled=true
+      enviar.textContent="Enviando…"
+      try{
+        const r=await apiPost("/usuarios/"+s.turma_id+"/"+u.usuario_turma_id+"/convite",{})
+        if(!pertence(s) || v!==consulta) return
+        mostrarToast(r.mensagem)
+        await listar()
+      }catch(e){
+        if(pertence(s) && v===consulta) mostrarToast(e.erro || "Não foi possível reenviar o convite.","error")
+      }finally{
+        enviar.disabled=false
+        enviar.textContent=rotulo
+      }
+    })
+    enviar.title="Envia um link pessoal válido por 48 horas e substitui o convite anterior desta turma."
+    acoes.appendChild(enviar)
   }
 
   async function listar() {
@@ -93,12 +135,14 @@ const acessos = (() => {
         etiqueta.className=u.perfil==="ADMIN" ? "perfil-admin" : "perfil-atleta"
         perfil.appendChild(etiqueta)
         const opcoes=criar("td")
+        const contato=criar("td",u.email || u.cpf || "—")
+        conviteDaConta(u,contato,opcoes,s,v)
         if(Number(u.usuario_turma_id)===Number(s.usuario_turma_id)) {
           nome.appendChild(criar("small","Seu acesso"))
           opcoes.append(botao(u.jogador_id ? "Meu atleta" : "Vincular meu atleta",()=>abrir(u)))
         }
         else opcoes.append(botao("Editar perfil",()=>abrir(u)),botao("Remover",()=>abrir(u,true)))
-        tr.append(nome,criar("td",u.email || u.cpf || "—"),perfil,opcoes)
+        tr.append(nome,contato,perfil,opcoes)
         el("listaUsuarios").appendChild(tr)
       }
       el("estadoUsuarios").textContent=lista.length ? "" : "Nenhum usuário nesta turma."
@@ -155,6 +199,7 @@ const acessos = (() => {
       if (jogador && usuario) aviso+=" O CPF ou e-mail do atleta deve coincidir com o da conta."
       if (!jogador && usuario?.jogador_id) aviso+=" O atleta será desvinculado da conta. Seu cadastro e histórico serão preservados."
     }
+    if(!usuario) aviso+=" Se a conta tiver e-mail, enviaremos um convite pessoal válido por 48 horas. O acesso a esta turma será liberado após o aceite."
     el("avisoAcesso").textContent=aviso
   }
 
@@ -229,9 +274,10 @@ const acessos = (() => {
     bloquear(true)
     el("erroAcesso").textContent=""
     try {
+      let retorno
       if(ed.remover) await apiDelete(url)
       else if(ed.usuario) await apiPut(url,dados)
-      else await apiPost(url,dados)
+      else retorno=await apiPost(url,dados)
       if(edicao!==ed || !pertence(ed.turma)) return
       bloquear(false)
       fechar()
@@ -250,7 +296,7 @@ const acessos = (() => {
         if (lista.turma.jogador_id && lista.turma.tipo_gestao==="mensalistas") await verificarAvaliacoesPendentes()
       } else {
         mostrarToast(ed.remover?"Acesso removido desta turma.":ed.usuario?"Perfil atualizado nesta turma.":
-          dados.modo==="criar"?"Conta criada.":"Conta vinculada à turma.")
+          (dados.modo==="criar"?"Conta criada. ":"Conta vinculada à turma. ")+(retorno?.convite || ""))
       }
       await listar()
     } catch(erro) {
@@ -260,6 +306,314 @@ const acessos = (() => {
     }
   }
   return {limpar,sincronizar,administrador,jogador,equipe,mensalista,turmaId,atletaVinculado:()=>!!atual?.jogador_id,turmaNome:()=>atual?.turma_nome,trocarVisao,botaoVisao,podeVer,nomePerfil,abrir,listar}
+})()
+
+// Coleção pessoal da turma selecionada. As oito metas usam apenas o histórico apurado.
+const medalhasAtleta=(()=>{
+  const el=id=>document.getElementById("mc"+id)
+  const ativa=()=>document.getElementById("minhasConquistas").classList.contains("ativa") &&
+    acessos.podeVer("minhasConquistas")
+  const grupos=[
+    ["Partidas disputadas",[
+      ["Estreante","Jogue sua primeira partida.","presencas",1,"1"],
+      ["Veterano","Participe de 50 jogos.","presencas",50,"50"],
+      ["Centenário","Participe de 100 jogos.","presencas",100,"100"]
+    ]],
+    ["Presenças seguidas",[
+      ["Presença VIP","Jogue 5 partidas seguidas.","sequencia",5,"5"],
+      ["Fominha","Jogue 10 partidas seguidas.","sequencia",10,"10"]
+    ]],
+    ["Escolha da turma",[
+      ["Craque","Seja eleito craque de uma partida.","titulos",1,"★"],
+      ["Lenda","Seja eleito craque da partida 10 vezes.","titulos",10,"10×"],
+      ["Rei do Mês","Conquiste o título de craque do mês.","meses",1,"♛"]
+    ]]
+  ]
+  const criar=(tag,classe,texto)=>{
+    const n=document.createElement(tag)
+    if(classe) n.className=classe
+    if(texto!=null) n.textContent=texto
+    return n
+  }
+  let versao=0
+  function limpar(){
+    versao++
+    el("Dados").hidden=true
+    el("Atualizar").disabled=false
+    el("Lista").replaceChildren()
+    for(const id of ["Turma","Estado","Total","Chamada","Proxima","Faltam","Jogos","Atual","Recorde"]) el(id).textContent=""
+    el("Anel").style.removeProperty("--progresso")
+  }
+  function andamento([nome,regra,campo,meta,selo],d){
+    const ganhou=(campo==="sequencia"?d.recorde:d[campo])>=meta
+    const pontos=ganhou?meta:d[campo]
+    return {nome,regra,campo,meta,selo,ganhou,pontos}
+  }
+  function cartao({nome,regra,meta,selo,ganhou,pontos}){
+    const box=criar("article","mc-medalha"+(ganhou?" mc-ganhou":""))
+    const medalha=criar("span","mc-distintivo",selo)
+    medalha.setAttribute("aria-hidden","true")
+    const info=criar("div")
+    info.append(criar("h3",null,nome),criar("p",null,regra))
+    const rodape=criar("div","mc-rodape")
+    const rotulo=criar("div","mc-rotulo")
+    rotulo.append(criar("span",null,ganhou?"Conquistada":pontos?"Em progresso":"A conquistar"),
+      criar("span",null,pontos+" / "+meta))
+    const barra=criar("progress")
+    barra.setAttribute("aria-label",nome)
+    barra.max=meta
+    barra.value=pontos
+    rodape.append(rotulo,barra)
+    box.append(medalha,info,rodape)
+    return box
+  }
+  function exibir(d){
+    if(!["presencas","sequencia","recorde","titulos","meses"].every(k=>Number.isSafeInteger(d?.[k]) && d[k]>=0)
+      || d.sequencia>d.recorde || d.recorde>d.presencas) throw Error()
+    const todas=[]
+    for(const [grupo,metas] of grupos){
+      const grade=criar("div","mc-grade")
+      for(const meta of metas){
+        const item=andamento(meta,d)
+        todas.push(item)
+        grade.append(cartao(item))
+      }
+      el("Lista").append(criar("h2","mc-grupo",grupo),grade)
+    }
+    const obtidas=todas.filter(m=>m.ganhou).length
+    el("Total").textContent=obtidas+" / "+todas.length
+    el("Anel").style.setProperty("--progresso",100*obtidas/todas.length+"%")
+    el("Jogos").textContent=d.presencas
+    el("Atual").textContent=d.sequencia
+    el("Recorde").textContent=d.recorde
+    const proxima=todas.filter(m=>!m.ganhou).sort((a,b)=>b.pontos/b.meta-a.pontos/a.meta || a.meta-b.meta)[0]
+    el("Chamada").textContent=proxima?"Próxima conquista":"Todas as medalhas"
+    el("Proxima").textContent=proxima?.nome || "Coleção completa!"
+    el("Faltam").textContent=proxima?.regra || "Você conquistou as oito medalhas desta turma."
+    if(proxima?.pontos){
+      const n=proxima.meta-proxima.pontos
+      el("Faltam").textContent=proxima.campo==="titulos"?
+        "Seja eleito craque da partida mais "+n+(n===1?" vez.":" vezes."):
+        (n===1?"Falta 1 partida":"Faltam "+n+" partidas")+(proxima.campo==="sequencia"?" sem faltar.":".")
+    }
+    el("Estado").textContent=""
+    el("Dados").hidden=false
+  }
+  async function carregar(){
+    limpar()
+    const turma=acessos.turmaId(),token=localStorage.getItem("token"),v=versao
+    if(!turma || !token || !ativa()) return
+    const atual=()=>v===versao && turma===acessos.turmaId() && token===localStorage.getItem("token") && ativa()
+    el("Turma").textContent=[acessos.turmaNome(),"Todas as temporadas"].filter(Boolean).join(" · ")
+    el("Atualizar").disabled=true
+    el("Estado").textContent="Consultando suas conquistas…"
+    try{
+      const dados=await apiGet("/meu-painel/"+turma+"/conquistas")
+      if(atual()) exibir(dados)
+    }catch(e){
+      if(atual()) el("Estado").textContent=e?.erro || "Não foi possível carregar suas conquistas. Toque em Atualizar para tentar novamente."
+    }finally{
+      if(atual()) el("Atualizar").disabled=false
+    }
+  }
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden && ativa()) carregar()
+  })
+  window.addEventListener("storage",e=>{
+    if(!e.key || e.key==="token" || e.key==="turmaSelecionada") limpar()
+  })
+  return {carregar,limpar}
+})()
+
+// Agenda de todas as turmas onde esta conta joga. A consulta não troca a turma selecionada.
+const agendaPessoal = (() => {
+  const el = id => document.getElementById(id)
+  const ativa = () => el("minhaAgenda").classList.contains("ativa") && acessos.podeVer("minhaAgenda")
+  const respostas = {PENDENTE:"A confirmar",CONFIRMADO:"Confirmado",ESPERA:"Na fila",RECUSADO:"Não vou"}
+  const dia = new Intl.DateTimeFormat("pt-BR",{dateStyle:"full",timeZone:"America/Sao_Paulo"})
+  let jogos=[], versao=0, relogio=0, timer, sessao
+  const agora=()=>Date.now()+relogio
+  function criar(tag,texto,classe) {
+    const no=document.createElement(tag)
+    if(texto) no.textContent=texto
+    if(classe) no.className=classe
+    return no
+  }
+
+  // Datas UTC calculadas a partir do instante do servidor, mesmo em celulares de outro fuso.
+  const utc=ms=>new Date(ms).toISOString().replace(/[-:]/g,"").slice(0,15)+"Z"
+  function evento(j,titulo,detalhe) {
+    const inicio=Date.parse(j.inicio)
+    return {
+      titulo,detalhe,local:[j.local,j.local_endereco].filter(Boolean).join(" · "),
+      inicio:utc(inicio),fim:utc(inicio+3600000)
+    }
+  }
+  function arquivo(j,e) {
+    const texto=s=>String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"")
+      .replace(/[\\;,]/g,"\\$&").replace(/\r\n?|\n/g,"\\n")
+    // iCalendar limita cada linha a 75 bytes, incluindo o espaço de continuação.
+    const utf8=new TextEncoder()
+    function dobrar(linha) {
+      let bytes=0,saida=""
+      for(const c of linha){
+        const n=utf8.encode(c).length
+        if(bytes+n>75){saida+="\r\n ";bytes=1}
+        saida+=c
+        bytes+=n
+      }
+      return saida
+    }
+    const linhas=[
+      "BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//SYNGEST//Minha agenda//PT-BR","CALSCALE:GREGORIAN",
+      "BEGIN:VEVENT","UID:jogo-"+j.turma_id+"-"+j.id+"@syngest.tec.br","DTSTAMP:"+utc(agora()),
+      "DTSTART:"+e.inicio,"DTEND:"+e.fim,"SUMMARY:"+texto(e.titulo),"DESCRIPTION:"+texto(e.detalhe),
+      "LOCATION:"+texto(e.local),"END:VEVENT","END:VCALENDAR",""
+    ]
+    return linhas.map(dobrar).join("\r\n")
+  }
+  function baixar(j,e) {
+    try {
+      const blob=new Blob([arquivo(j,e)],{type:"text/calendar;charset=utf-8"})
+      const link=criar("a")
+      link.href=URL.createObjectURL(blob)
+      link.download="syngest-"+j.data+"-"+j.id+".ics"
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+    } catch {
+      mostrarToast("Não foi possível baixar o arquivo. Tente pelo Google Agenda.","error")
+    }
+  }
+  function partida(j) {
+    const c=j.competicao
+    const rival=j.adversario_nome || c?.adversario
+    const rodada=/^\d+$/.test(c?.rodada) ? c.rodada+"ª rodada" : c?.rodada
+    const detalhe=c ? [c.nome,c.temporada,rodada].filter(Boolean).join(" · ")
+      : j.tipo_jogo?.toLowerCase()==="desafio" || rival ? "Desafio" : "Rachão"
+    const titulo=rival ? j.turma+" x "+rival : j.turma
+    const card=criar("article")
+    const hora=criar("time",j.hora || "A definir")
+    hora.dateTime=j.inicio
+    const info=criar("div")
+    const linha=criar("div",null,"ag-linha")
+    const fila=j.resposta==="ESPERA" && j.posicao_fila
+    const situacao=criar("span",fila ? j.posicao_fila+"º na fila" : respostas[j.resposta] || "A confirmar","ag-situacao")
+    situacao.dataset.resposta=j.resposta
+    linha.append(criar("h3",titulo),situacao)
+    info.append(linha,criar("p",detalhe),criar("p",j.local || "Local a definir","ag-local"))
+    locaisJogo.exibir(info,j)
+    if(j.hora){
+      const e=evento(j,rival ? titulo : detalhe+" · "+titulo,detalhe+" · Confira o jogo no SYNGEST.")
+      const acoes=criar("div",null,"ag-acoes")
+      const google=criar("a","Google Agenda ↗","ag-google")
+      google.href="https://calendar.google.com/calendar/render?"+new URLSearchParams({
+        action:"TEMPLATE",text:e.titulo,dates:e.inicio+"/"+e.fim,location:e.local,details:e.detalhe
+      })
+      google.rel="noopener noreferrer"
+      google.target="_blank"
+      const ics=criar("button","Baixar .ics")
+      ics.type="button"
+      ics.onclick=()=>baixar(j,e)
+      google.setAttribute("aria-label","Adicionar "+titulo+" ao Google Agenda")
+      ics.setAttribute("aria-label","Baixar .ics de "+titulo)
+      acoes.append(google,ics)
+      info.append(acoes)
+    }
+    card.append(hora,info)
+    return card
+  }
+
+  function filtrar() {
+    if(!ativa() || sessao!==localStorage.getItem("token")) return limpar()
+    clearTimeout(timer)
+    const instante=agora()
+    jogos=jogos.filter(j=>Date.parse(j.inicio)>instante)
+    if(jogos.length){
+      // Retira o jogo quando ele começa, sem consultar o servidor a cada minuto.
+      timer=setTimeout(filtrar,Math.min(2147483647,Date.parse(jogos[0].inicio)-instante+100))
+    }
+    const seletor=el("turmaMinhaAgenda")
+    const turma=seletor.value
+    const turmas=new Map(jogos.map(j=>[String(j.turma_id),j.turma]))
+    const opcoes=[...turmas].sort((a,b)=>a[1].localeCompare(b[1],"pt-BR"))
+    seletor.replaceChildren(new Option("Todas as turmas",""),...opcoes.map(([id,nome])=>new Option(nome,id)))
+    seletor.value=turmas.has(turma) ? turma : ""
+    const resposta=el("presencaMinhaAgenda").value
+    const visiveis=jogos.filter(j=>(!seletor.value || String(j.turma_id)===seletor.value) &&
+      (!resposta || j.resposta===resposta))
+    el("filtrosMinhaAgenda").hidden=!jogos.length
+    el("limparMinhaAgenda").hidden=!seletor.value && !resposta
+    el("notaMinhaAgenda").hidden=!visiveis.some(j=>j.hora)
+    const n=visiveis.length
+    el("estadoMinhaAgenda").textContent=!jogos.length ? "Você ainda não tem jogos agendados." :
+      !n ? "Nenhum jogo com esses filtros." : n===1 ? "1 jogo" : n+" jogos"
+    const lista=document.createDocumentFragment()
+    let anterior
+    for(const j of visiveis){
+      if(anterior!==j.data){
+        const data=dia.format(new Date(j.inicio))
+        lista.append(criar("h2",data[0].toUpperCase()+data.slice(1)))
+        anterior=j.data
+      }
+      lista.append(partida(j))
+    }
+    el("listaMinhaAgenda").replaceChildren(lista)
+  }
+  function redefinir() {
+    el("turmaMinhaAgenda").value=""
+    el("presencaMinhaAgenda").value=""
+    filtrar()
+  }
+  function limpar() {
+    versao++
+    clearTimeout(timer)
+    sessao=null
+    jogos=[]
+    el("turmaMinhaAgenda").replaceChildren(new Option("Todas as turmas",""))
+    el("presencaMinhaAgenda").value=""
+    el("listaMinhaAgenda").replaceChildren()
+    el("estadoMinhaAgenda").textContent=""
+    el("atualizarMinhaAgenda").disabled=false
+    el("filtrosMinhaAgenda").hidden=el("notaMinhaAgenda").hidden=true
+  }
+  async function carregar() {
+    if(!ativa()) return
+    const token=localStorage.getItem("token"), turma=acessos.turmaId()
+    if(!token || token!==sessao) limpar()
+    if(!token) return
+    const v=++versao
+    sessao=token
+    const atual=()=>v===versao && ativa() && turma===acessos.turmaId() && token===localStorage.getItem("token")
+    el("atualizarMinhaAgenda").disabled=true
+    el("estadoMinhaAgenda").textContent="Atualizando agenda…"
+    try {
+      const dados=await apiGet("/minha-agenda")
+      if(!atual()) return
+      if(!Array.isArray(dados?.jogos) || !Number.isFinite(dados.agora)) throw Error()
+      jogos=dados.jogos
+      relogio=dados.agora-Date.now()
+      filtrar()
+    } catch {
+      if(!atual()) return
+      limpar()
+      el("estadoMinhaAgenda").textContent="Não foi possível carregar a agenda. Toque em Atualizar para tentar de novo."
+    } finally {
+      if(v===versao) {
+        if(atual()) el("atualizarMinhaAgenda").disabled=false
+        else limpar()
+      }
+    }
+  }
+  function atualizar() {
+    if(ativa() && !document.hidden) return carregar()
+  }
+  document.addEventListener("visibilitychange",atualizar)
+  window.addEventListener("storage",e=>{
+    if(!e.key || e.key==="token" || e.key==="turmaSelecionada") limpar()
+  })
+  return {carregar,atualizar,limpar,filtrar,redefinir}
 })()
 
 // Painel do atleta vinculado à turma atual. O servidor valida o acesso.
@@ -368,11 +722,20 @@ const meuPainel = (() => {
         if(existente && !jogos) return
         const salvo=await fetch(url,{
           method:"PUT",headers:{...headers,"Content-Type":"application/json"},
-          body:JSON.stringify({endpoint:(existente || nova).endpoint,publica:config.publica,jogos,mensalidades})
+          body:JSON.stringify({endpoint:(existente || nova).endpoint,publica:config.publica,jogos,mensalidades,respostaRapida:jogos})
         })
         if(!salvo.ok || !valida()) return
         localStorage.setItem(vinculo,conta)
         nova=null
+        // A resposta rápida expira com a sessão. A saída já limpa este cache.
+        const dados=await salvo.json()
+        if(!valida()) return
+        const cache=await caches.open("syngest-aniversario-v1")
+        const caminho="/notificacoes/permissao-presenca"
+        if(!valida()) return
+        if(!dados.autorizacao) return await cache.delete(caminho)
+        await cache.put(caminho,new Response(JSON.stringify({autorizacao:dados.autorizacao,expira:dados.expira})))
+        if(!valida()) await cache.delete(caminho)
       } catch {
         // Falhas de rede ou de suporte ao push não interrompem o painel.
       } finally {
@@ -967,8 +1330,192 @@ const meuPainel = (() => {
     return {limpar,carregar,mudar:passo=>carregar(Math.max(1,pagina+passo),true)}
   })()
 
+  const editorPerfil = (() => {
+    const campo = chave => el(chave+"MeuPerfil")
+    const janela=campo("dialog"), form=campo("form"), arquivo=campo("arquivo")
+    const chaves=["telefone","nascimento","posicao"]
+    let sessao=null
+
+    function atual(s) {
+      return s && s===sessao && janela.open && s.token===localStorage.getItem("token") &&
+        s.turma===acessos.turmaId() && ativo() && acessos.podeVer("meuPainel")
+    }
+
+    function fechar(recarregar=true) {
+      const pendente=recarregar && atual(sessao) && sessao.atualizar
+      sessao=null
+      if (janela.open) janela.close()
+      form.reset()
+      campo("posicao").querySelector("[data-anterior]")?.remove()
+      campo("campos").hidden=true
+      for (const k of ["turma","nome","avatar","estado","erro"]) campo(k).replaceChildren()
+      if (pendente) carregar()
+    }
+
+    function erro(texto) {
+      campo("erro").textContent=texto
+      if (texto) campo("erro").scrollIntoView({block:"nearest"})
+    }
+
+    function mudancas(s) {
+      const d={}
+      for (const k of chaves) {
+        const valor=campo(k).value.trim()
+        if (valor!==s.inicial[k]) d[k]=valor || null
+      }
+      if (s.foto!==undefined) d.foto=s.foto
+      return d
+    }
+
+    function controles() {
+      const s=sessao
+      const ocupado=!!s?.salvando
+      campo("campos").disabled=ocupado
+      campo("cancelar").disabled=campo("fechar").disabled=ocupado
+      campo("salvar").disabled=ocupado || !s?.dados || !!s.lendo || !Object.keys(mudancas(s)).length
+      campo("salvar").textContent=ocupado ? "Salvando…" : "Salvar alterações"
+    }
+
+    function previa(s) {
+      const a=s.dados
+      const foto=s.foto===undefined ? a.foto_url : s.foto
+      const avatar=campo("avatar")
+      avatar.textContent=(a.nome?.trim() || "Atleta").split(/\s+/).slice(0,2).map(n=>n[0]).join("").toUpperCase()
+      if (foto) {
+        const img=new Image()
+        img.alt=""
+        img.onerror=()=>img.remove()
+        img.src=foto
+        avatar.appendChild(img)
+      }
+      campo("escolher").hidden=!a.pode_enviar_foto
+      campo("escolher").textContent=foto || (s.foto===undefined && a.tem_foto) ? "Trocar foto" : "Adicionar foto"
+      campo("remover").hidden=!a.pode_enviar_foto || !a.tem_foto || s.foto!==undefined
+      campo("desfazer").hidden=s.foto===undefined
+      campo("dica").textContent=s.foto===null ? "A foto será removida ao salvar."
+        : s.foto ? "Nova foto. Salve para confirmar."
+        : !a.pode_enviar_foto ? "Alteração de foto indisponível."
+        : a.tem_foto && !foto ? "Prévia indisponível. Sua foto continua salva." : "JPG, PNG ou WebP de até 5 MB."
+      controles()
+    }
+
+    function definirFoto(valor) {
+      const s=sessao
+      if (!atual(s) || !s.dados || s.salvando) return
+      s.lendo=null
+      s.foto=valor
+      erro("")
+      previa(s)
+    }
+
+    arquivo.onchange=()=>{
+      const s=sessao, foto=arquivo.files?.[0]
+      arquivo.value=""
+      if (!foto || !atual(s) || !s.dados?.pode_enviar_foto || s.salvando) return
+      s.lendo=null
+      controles()
+      if (!["image/jpeg","image/png","image/webp"].includes(foto.type) || !foto.size || foto.size>5*1024*1024)
+        return erro("Escolha uma imagem JPG, PNG ou WebP de até 5 MB.")
+      erro("")
+      const leitor=new FileReader()
+      s.lendo=leitor
+      controles()
+      leitor.onload=()=>{ if (atual(s) && s.lendo===leitor) definirFoto(leitor.result) }
+      leitor.onerror=leitor.onabort=()=>{
+        if (!atual(s) || s.lendo!==leitor) return
+        s.lendo=null
+        controles()
+        erro("Não foi possível ler essa foto. Escolha outra imagem.")
+      }
+      leitor.readAsDataURL(foto)
+    }
+
+    async function abrir() {
+      if (!ativo() || !acessos.podeVer("meuPainel") || !acessos.atletaVinculado() || el("dadosAtleta").hidden) return
+      if (janela.open) return
+      const turma=acessos.turmaId()
+      const s=sessao={turma,token:localStorage.getItem("token"),rota:"/meu-painel/"+turma+"/perfil",inicial:{}}
+      campo("turma").textContent=acessos.turmaNome()
+      campo("estado").textContent="Carregando seu perfil…"
+      campo("repetir").hidden=true
+      campo("salvar").hidden=false
+      controles()
+      janela.showModal()
+      try {
+        const a=await apiGet(s.rota)
+        if (!atual(s)) return
+        s.dados=a
+        campo("nome").textContent=[a.nome,a.numero_camisa!=null ? "Camisa "+a.numero_camisa : ""].filter(Boolean).join(" · ")
+        campo("nascimento").max=a.hoje
+        const lista=campo("posicao")
+        if (a.posicao && !Array.from(lista.options).some(o=>o.value===a.posicao)) {
+          const anterior=new Option(a.posicao,a.posicao)
+          anterior.dataset.anterior="1"
+          lista.add(anterior)
+        }
+        for (const k of chaves) {
+          campo(k).value=a[k] || ""
+          s.inicial[k]=campo(k).value.trim()
+        }
+        campo("estado").textContent=""
+        campo("campos").hidden=false
+        previa(s)
+      } catch (e) {
+        if (!atual(s)) return
+        campo("estado").textContent=""
+        campo("repetir").hidden=false
+        campo("salvar").hidden=true
+        erro(e?.erro || "Não foi possível carregar seu perfil.")
+      }
+    }
+
+    form.onsubmit=async evento=>{
+      evento.preventDefault()
+      const s=sessao
+      if (!atual(s) || !s.dados || s.salvando || s.lendo) return
+      const d=mudancas(s)
+      if (!Object.keys(d).length) return
+      s.salvando=true
+      controles()
+      erro("")
+      try {
+        const salvo=await apiPut(s.rota,{...d,versao:s.dados.versao})
+        if (!atual(s)) return
+        perfil(salvo,salvo.aniversario_hoje===true)
+        fechar()
+        mostrarToast("Perfil atualizado com sucesso.")
+      } catch (e) {
+        if (!atual(s)) return
+        s.salvando=false
+        controles()
+        erro(e?.erro || (!(e instanceof TypeError) && e?.message) || "Não foi possível salvar. Tente novamente.")
+      }
+    }
+
+    form.oninput=form.onchange=()=>{ if (atual(sessao)) controles() }
+    campo("escolher").onclick=()=>arquivo.click()
+    campo("remover").onclick=()=>definirFoto(null)
+    campo("desfazer").onclick=()=>definirFoto(undefined)
+    campo("repetir").onclick=()=>{fechar(false);abrir()}
+    campo("cancelar").onclick=campo("fechar").onclick=()=>{if (!sessao?.salvando) fechar()}
+    janela.oncancel=e=>{e.preventDefault();if (!sessao?.salvando) fechar()}
+    el("abrirMeuPerfil").onclick=abrir
+    window.addEventListener("storage",e=>{
+      if (sessao && (!e.key || ["token","turmaSelecionada"].includes(e.key)) && !atual(sessao)) fechar(false)
+    })
+    return {
+      limpar:()=>fechar(false),
+      adiarAtualizacao(){
+        if (!atual(sessao)) return false
+        sessao.atualizar=true
+        return true
+      }
+    }
+  })()
+
   function limpar() {
     versao++
+    editorPerfil.limpar()
     participacoes.limpar()
     competicoes.limpar()
     mensalidades.limpar()
@@ -998,6 +1545,8 @@ const meuPainel = (() => {
   }
 
   function perfil(a,aniversarioHoje) {
+    el("votosAtleta").hidden=true
+    el("votosAtleta").textContent=""
     const nome = a.nome?.trim() || "Atleta"
     const foto = el("fotoAtleta")
     foto.textContent = nome.split(/\s+/).slice(0,2).map(n=>n[0]).join("").toUpperCase()
@@ -1089,7 +1638,7 @@ const meuPainel = (() => {
   }
 
   async function carregar() {
-    if (!ativo() || enviando) return
+    if (!ativo() || enviando || editorPerfil.adiarAtualizacao()) return
     limpar()
     const v = versao, inicio = Date.now()
     aviso("Carregando seu painel…")

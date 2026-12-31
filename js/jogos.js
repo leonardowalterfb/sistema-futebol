@@ -1,7 +1,5 @@
 let historicoJogos = []
 let jogosAgendados = []
-let ranking = {}
-let mostrarTodosRanking = false
 
 const sumulas = (() => {
   const el = id => document.getElementById(id)
@@ -3059,107 +3057,164 @@ function mostrarHistorico(cancelados=[]){
 
 //RANKING//
 
-async function carregarRanking(){
-
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    console.warn("Nenhuma turma selecionada")
-    return
+// Ranking de presença. A tela recebe somente os totais autorizados da turma.
+const rankingPresencaUI = (() => {
+  const el = id => document.getElementById(id)
+  const node = (tag,classe,texto) => {
+    const n = document.createElement(tag)
+    if (classe) n.className = "rp-"+classe
+    if (texto!=null) n.textContent = texto
+    return n
+  }
+  const quantidade = (n,um,varios) => n+" "+(n===1?um:varios)
+  const pontos = n => quantidade(n,"presença","presenças")
+  const taxa = a => a.total ? Math.round(a.presencas*100/a.total)+"%" : "—"
+  const periodoTexto = chave => {
+    if (chave==="geral") return "Geral"
+    if (chave.length===4) return chave
+    const [ano,mes] = chave.split("-")
+    return ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto",
+      "Setembro","Outubro","Novembro","Dezembro"][Number(mes)-1]+" de "+ano
   }
 
-  let turmaId = Number(turmaSelecionada.turma_id)
-
-  // 🔥 GARANTE QUE HISTÓRICO ESTÁ CARREGADO
-  if(historicoJogos.length === 0){
-    await carregarHistorico()
+  function limpar() {
+    el("cpPainelPresenca").hidden = true
+    for (const id of ["rpEscolha","rpMinha","rpPodio","rankingPresenca"]) el(id).replaceChildren()
+    el("rpMais").hidden = true
+    el("rpMais").onclick = null
+    el("rpCriterio").textContent = ""
+    el("rpLista").hidden = true
+    el("rpResumo").textContent = ""
   }
 
-  let dados = await apiGet(`/ranking/${turmaId}`)
-
-  console.log("DADOS RANKING:", dados)
-
-  ranking = {}
-
-  for(let i = 0; i < dados.length; i++){
-    ranking[dados[i].nome] = dados[i].presencas
+  function filtros(dados,trocar,foco) {
+    const {periodo,atual,meses} = dados
+    const tipo = periodo==="geral" ? "Geral" : periodo.length===4 ? "Ano" : "Mes"
+    const ref = periodo==="geral" ? atual : periodo
+    const opcoes = [...new Set([atual,...meses])].sort().reverse()
+    const ano = ref.slice(0,4)
+    const mes = ref.length===7 ? ref : opcoes.find(m=>m.startsWith(ano+"-")) || atual
+    for (const [chave,valor] of Object.entries({Geral:"geral",Ano:ano,Mes:mes})) {
+      const btn = el("rp"+chave)
+      btn.setAttribute("aria-pressed",String(tipo===chave))
+      btn.onclick = ()=>{ if (periodo!==valor) return trocar(valor,btn.id) }
+    }
+    const select = el("rpEscolha")
+    select.hidden = tipo==="Geral"
+    if (!select.hidden) {
+      select.setAttribute("aria-label",tipo==="Mes"?"Escolher mês":"Escolher ano")
+      const valores = new Set(opcoes.map(m=>tipo==="Mes"?m:m.slice(0,4)))
+      for (const v of valores) {
+        const item = node("option",null,periodoTexto(v))
+        item.value = v
+        select.append(item)
+      }
+      select.value = periodo
+      select.onchange = ()=>trocar(select.value,select.id)
+    }
+    if (foco) el(foco).focus({preventScroll:true})
   }
 
-  mostrarRanking()
-}
-
-function mostrarRanking(){
-
-  let lista = document.getElementById("rankingPresenca")
-
-  if(!lista) return
-
-  lista.innerHTML = ""
-
-  // 🔥 USA O RANKING GLOBAL (DO BACKEND)
-  let rankingArray = []
-
-  for(let nome in ranking){
-    rankingArray.push({
-      nome: nome,
-      presencas: ranking[nome]
-    })
+  function recado(a,ordem) {
+    if (!a.posicao) return "Sua primeira presença no período já coloca você no ranking."
+    if (a.posicao===1) return ordem[1]?.posicao===1 ?
+      "Você divide a liderança. Continue em campo!" : "Você está na liderança. Mantenha o ritmo!"
+    const acima = ordem[a.posicao-2]
+    const falta = acima.presencas-a.presencas
+    return (falta===1?"Falta 1 presença":"Faltam "+pontos(falta))+" para empatar com o "+acima.posicao+"º lugar."
   }
 
-  rankingArray.sort((a,b) => b.presencas - a.presencas)
-
- // let limite = mostrarTodosRanking ? rankingArray.length : 3
- let limite = mostrarTodosRanking
-  ? rankingArray.length
-  : Math.min(8, rankingArray.length)
-
-  for(let i=0; i < limite; i++){
-
-    let posicao = i + 1
-
-    let medalha = ""
-    if(posicao === 1) medalha = "🥇"
-    else if(posicao === 2) medalha = "🥈"
-    else if(posicao === 3) medalha = "🥉"
-
-lista.innerHTML += `
-  <li class="ranking-item">
-
-    <div class="ranking-header" onclick="toggleRanking(${i})">
-
-      <div class="ranking-left">
-        <span class="ranking-pos">${medalha} ${posicao}º</span>
-        <span class="ranking-nome">${rankingArray[i].nome}</span>
-      </div>
-      
-      <div class="ranking-right">
-        <span class="ranking-pontos">${rankingArray[i].presencas} jogos</span>
-      </div>
-
-
-    </div>
-
-    <!-- 🔥 ESCONDIDO POR PADRÃO -->
-    <div class="ranking-body" id="ranking-${i}">
-      ${gerarGraficoJogador(rankingArray[i].nome)}
-    </div>
-
-  </li>
-`
+  function minhaPosicao({atletas,semPosicao}) {
+    const box = el("rpMinha")
+    const a = atletas.find(x=>x.meu) || (semPosicao && {...semPosicao,presencas:0,sequencia:0})
+    box.hidden = !a
+    if (!a) return
+    const principal = node("div","destaque")
+    principal.append(node("span",null,"Minha posição"),node("strong",null,a.posicao?a.posicao+"º lugar":"Sem posição"),
+      node("p",null,recado(a,atletas)))
+    box.append(principal)
+    for (const [rotulo,valor] of [["Jogos disputados",a.presencas+" de "+a.total],["Presença",taxa(a)],
+      ["Sequência atual",quantidade(a.sequencia,"jogo","jogos")]]) {
+      const info = node("div","metrica")
+      info.append(node("strong",null,valor),node("span",null,rotulo))
+      box.append(info)
+    }
   }
-if(rankingArray.length > 3){
 
-  lista.innerHTML += `
-    <div style="text-align:center; margin-top:10px;">
-      <button onclick="toggleRankingLista()" style="padding:8px 16px; border:none; border-radius:8px; cursor:pointer;">
-        ${mostrarTodosRanking ? "🔼 Ocultar" : "🔽 Ver mais"}
-      </button>
-    </div>
-  `
-}
-}
+  function podium(atletas) {
+    const area = el("rpPodio")
+    area.hidden = !atletas.length
+    for (const a of atletas.slice(0,3)) {
+      const card = node("li","lider")
+      card.setAttribute("data-posicao",a.posicao)
+      const avatar = node("span","avatar",a.nome.trim().split(/\s+/).slice(0,2).map(n=>n.charAt(0)).join("").toUpperCase())
+      avatar.setAttribute("aria-hidden","true")
+      if (a.foto_url) {
+        const img = node("img")
+        img.alt = ""
+        img.referrerPolicy = "no-referrer"
+        img.onerror = ()=>img.remove()
+        img.src = a.foto_url
+        avatar.append(img)
+      }
+      const pessoa = node("div","pessoa")
+      pessoa.append(node("strong",null,a.nome+(a.meu?" (você)":"")),node("span",null,pontos(a.presencas)))
+      card.append(avatar,pessoa,node("b","selo",a.posicao+"º"))
+      area.append(card)
+    }
+  }
+
+  function linha(a) {
+    const item = node("li",a.meu?"eu":"item")
+    const detalhe = node("details")
+    const titulo = node("summary")
+    titulo.append(node("span","pos",a.posicao+"º"),node("strong",null,a.nome+(a.meu?" (você)":"")),
+      node("span","jogos",a.presencas+" de "+a.total),node("span","taxa",taxa(a)))
+    const corpo = node("div","detalhe")
+    corpo.append(node("strong",null,"Sequência atual de "+quantidade(a.sequencia,"jogo","jogos")))
+    for (const m of [...a.meses].reverse()) {
+      const faixa = node("div","mes")
+      const barra = node("progress")
+      barra.max = m.total
+      barra.value = m.presencas
+      barra.setAttribute("aria-label","Presença em "+periodoTexto(m.mes))
+      faixa.append(node("span",null,periodoTexto(m.mes)),barra,node("span",null,m.presencas+" de "+m.total+" · "+taxa(m)))
+      corpo.append(faixa)
+    }
+    detalhe.append(titulo,corpo)
+    item.append(detalhe)
+    return item
+  }
+
+  function mostrar(dados,trocar,foco) {
+    const {atletas,jogos,periodo} = dados
+    const lista = el("rankingPresenca")
+    const mais = el("rpMais")
+    const resumo = el("rpResumo")
+    el("cpPainelPresenca").hidden = false
+    filtros(dados,trocar,foco)
+    resumo.textContent = periodoTexto(periodo)+" · "+(jogos ? quantidade(jogos,"jogo finalizado","jogos finalizados")+
+      (atletas.length?" · "+quantidade(atletas.length,"atleta com presença","atletas com presença"):" · Nenhuma presença registrada.")
+      :"Nenhum jogo finalizado neste período.")
+    minhaPosicao(dados)
+    podium(atletas)
+    if (!atletas.length) return
+    el("rpLista").hidden = false
+    const empate = atletas.some((a,i)=>a.posicao!==i+1)
+    el("rpCriterio").textContent = "Apenas jogos finalizados com presença ou falta registrada para cada atleta entram no cálculo."+
+      (empate?" Empates dividem a posição. A ordem entre empatados é alfabética.":"")
+    let expandido = false
+    function renderizar() {
+      lista.replaceChildren(...(expandido ? atletas : atletas.slice(0,8)).map(linha))
+      mais.hidden = atletas.length<=8
+      mais.setAttribute("aria-expanded",String(expandido))
+      mais.textContent = expandido ? "Ocultar" : "Ver mais ("+(atletas.length-8)+")"
+    }
+    mais.onclick = ()=>{expandido=!expandido;renderizar()}
+    renderizar()
+  }
+  return {limpar,mostrar}
+})()
 
 async function removerRanking(nome){
 
@@ -3179,7 +3234,7 @@ async function removerRanking(nome){
   await apiDelete(`/ranking/${encodeURIComponent(nome)}`)
 
   // 🔥 ATUALIZA DO BANCO
-  await carregarRanking()
+  await craquesUI.carregar("ranking")
 }
 
 async function excluirHistorico(id){
@@ -3201,75 +3256,6 @@ async function excluirHistorico(id){
 
   // 🔥 ATUALIZA TELA
   await carregarHistorico()
-}
-
-function toggleRanking(index){
-
-  let el = document.getElementById("ranking-" + index)
-
-  if(el.style.display === "none" || el.style.display === ""){
-    el.style.display = "block"
-  } else {
-    el.style.display = "none"
-  }
-}
-
-function gerarGraficoJogador(nome){
-
-  let meses = {}
-
-  for(let jogo of historicoJogos){
-
-    let data = new Date(jogo.data)
-    let mes = data.toLocaleString("pt-BR", { month: "short" })
-
-    let presentes = jogo.presentes || []
-
-    if(typeof presentes === "string"){
-      try{
-        presentes = JSON.parse(presentes)
-      }catch{
-        presentes = []
-      }
-    }
-
-    if(!meses[mes]){
-      meses[mes] = { total: 0, presencas: 0 }
-    }
-
-    meses[mes].total++
-
-    if(presentes.includes(nome)){
-      meses[mes].presencas++
-    }
-  }
-
-  let html = ""
-
-  for(let mes in meses){
-
-    let total = meses[mes].total
-    let pres = meses[mes].presencas
-
-    let percentual = total > 0 ? Math.round((pres / total) * 100) : 0
-
-html += `
-  <div style="margin-bottom:10px;">
-    
-    <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-      <small>${mes}</small>
-      <strong>${percentual}%</strong>
-    </div>
-
-    <div class="barra">
-      <div class="progresso" style="width:${percentual}%"></div>
-    </div>
-
-  </div>
-`
-  }
-
-  return html
 }
 
 async function mostrarSecao(secao){
@@ -3307,7 +3293,7 @@ async function mostrarSecao(secao){
   }
 
   if(secao === "ranking"){
-    await carregarRanking()
+    await craquesUI.carregar("ranking")
   }
 
   if(secao === "historico"){
@@ -3325,11 +3311,6 @@ function toggleJogo(index){
   } else {
     el.style.display = "none"
   }
-}
-
-function toggleRankingLista(){
-  mostrarTodosRanking = !mostrarTodosRanking
-  mostrarRanking()
 }
 
 function toggleCadastroJogo(){

@@ -159,20 +159,28 @@ function toggleCadastroJogador(){
 // Mostrar Lista de Jogadores na Tabela: //
 
 async function carregarJogadores(){
+  const turmaSelecionada = JSON.parse(localStorage.getItem("turmaSelecionada"))
+  if(!turmaSelecionada) return
 
-  let turmaSelecionada = JSON.parse(
-  localStorage.getItem("turmaSelecionada")
-)
+  const turmaId = Number(turmaSelecionada.turma_id)
+  const origem = document.querySelector(".secao.ativa")
+  const jogador = acessos.jogador()
+  const sessao = capturarSessaoApi()
+  const atual = () => sessao.atual() && jogador===acessos.jogador() &&
+    (!origem || origem.classList.contains("ativa")) &&
+    turmaFinanceiraAtual(turmaId) && Number(acessos.turmaId())===turmaId
+  let listaAtual
+  try {
+    listaAtual = await apiGet("/jogadores/"+turmaId+(jogador ? "?visao=jogador" : ""),{
+      valida:atual, silencioso:origem?.id==="jogadores"
+    })
+  } catch (erro) {
+    if(!atual()) return
+    throw erro
+  }
+  if(!atual()) return
+  if(!Array.isArray(listaAtual)) throw new Error("Não foi possível consultar o elenco.")
 
-if(!turmaSelecionada){
-  console.warn("Nenhuma turma selecionada")
-  return
-}
-
-let turmaId = Number(turmaSelecionada.turma_id)
-
-  const listaAtual = await apiGet("/jogadores/"+turmaId+(acessos.jogador() ? "?visao=jogador" : ""))
-  if (!turmaFinanceiraAtual(turmaId) || Number(acessos.turmaId())!==turmaId) return
   jogadores = listaAtual
   if (acessos.administrador() && acessos.mensalista()) {
     invalidarAdimplencia()

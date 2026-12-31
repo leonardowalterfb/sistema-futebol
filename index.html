@@ -4,11 +4,199 @@
 <head>
 <title>SYNGEST | Gestão esportiva</title>
 <meta charset="UTF-8">
+<script>
+// A chave pessoal fica apenas nesta página, fora da URL, do QR Code e do armazenamento local.
+const boasVindas=(()=>{
+  const hashInicial=location.hash
+  const instalar=hashInicial==="#instalar"
+  const convite=hashInicial.startsWith("#convite=")
+  let codigo=convite?hashInicial.slice(9):""
+  if(convite) history.replaceState(null,"",location.pathname+location.search)
+  const el=id=>document.getElementById(id)
+  let promptPwa=null,instalado=false
+  const standalone=()=>instalado || navigator.standalone===true ||
+    window.matchMedia?.("(display-mode: standalone)").matches
+  function atualizarInstalacao(){
+    if(!instalar || !el("bvInstalar")) return
+    const noApp=standalone()
+    el("bvInstalar").hidden=noApp || !promptPwa
+    if(noApp){
+      el("bvTitulo").textContent="SYNGEST instalado"
+      el("bvTexto").textContent="Abra o SYNGEST na tela inicial para acessar sua turma."
+      el("bvPwa").hidden=true
+    }
+  }
+  if(instalar){
+    window.addEventListener("beforeinstallprompt",evento=>{
+      evento.preventDefault()
+      promptPwa=evento
+      atualizarInstalacao()
+    })
+    window.addEventListener("appinstalled",()=>{
+      instalado=true
+      promptPwa=null
+      atualizarInstalacao()
+    })
+  }
+  window.addEventListener("hashchange",()=>{
+    if(location.hash==="#instalar" || location.hash.startsWith("#convite=")) location.reload()
+  })
+
+  async function chamar(rota,dados){
+    const controller=new AbortController()
+    const tempo=setTimeout(()=>controller.abort(),20000)
+    try{
+      const r=await fetch(API+"/convites/"+rota,{
+        method:dados?"POST":"GET",cache:"no-store",credentials:"omit",redirect:"error",
+        ...(dados?{headers:{"Content-Type":"application/json"},body:JSON.stringify(dados)}:{}),
+        signal:controller.signal
+      })
+      const resposta=await r.json()
+      if(!r.ok) throw {status:r.status,erro:resposta.erro}
+      return resposta
+    }finally {clearTimeout(tempo)}
+  }
+
+  async function instalacao(){
+    const ios=/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)
+    const android=/Android/i.test(navigator.userAgent)
+    const desktop=!ios&&!android
+    el("bvTipo").textContent="APLICATIVO"
+    el("bvTitulo").textContent="Instale o SYNGEST"
+    el("bvTexto").textContent=desktop?"Aponte a câmera do celular para o QR Code e abra o link.":
+      "Tenha os jogos e os avisos da turma na tela inicial do celular."
+    el("bvComputador").hidden=!desktop
+    el("bvIos").open=ios
+    el("bvAndroid").open=android
+    el("bvPwa").hidden=false
+    el("bvInstalar").onclick=async()=>{
+      const pedido=promptPwa
+      if(!pedido) return
+      promptPwa=null
+      atualizarInstalacao()
+      try{
+        await pedido.prompt()
+        const decisao=await pedido.userChoice
+        if(decisao?.outcome==="dismissed") el("bvTexto").textContent="Quando quiser, instale pelo menu do navegador."
+      } catch {el("bvErro").textContent="Use as instruções para o seu navegador abaixo."}
+    }
+    atualizarInstalacao()
+    if(!desktop || standalone()) return
+    try{
+      const {matriz}=await chamar("instalacao")
+      desenharQrPix(el("bvQR"),matriz)
+      el("bvQR").hidden=false
+    }catch{
+      el("bvTexto").textContent="Para instalar, abra o link do e-mail diretamente no celular."
+      el("bvAlternativa").textContent="O QR Code está temporariamente indisponível."
+    }
+  }
+
+  async function consultar(){
+    el("bvRepetir").hidden=true
+    el("bvErro").textContent=""
+    el("bvTexto").textContent="Aguarde um instante."
+    try{
+      const dados=await chamar("consultar",{codigo})
+      const novo=dados.primeiro
+      const perfil=dados.perfil==="ADMIN"?"administrador":"jogador"
+      el("bvTitulo").textContent=dados.turma
+      el("bvTexto").textContent="Você recebeu um convite de "+perfil+". "+
+        (novo?"Crie uma senha para entrar na sua turma.":"Confirme sua senha atual do SYNGEST para entrar. Suas outras turmas serão mantidas.")+
+        (localStorage.getItem("token")?" Ao continuar, este aparelho usará a conta convidada.":"")
+      el("bvForm").hidden=false
+      el("bvRotulo").textContent=novo?"Crie sua senha":"Senha atual do SYNGEST"
+      el("bvSenha").autocomplete=novo?"new-password":"current-password"
+      el("bvConfirmar").required=novo
+      el("bvConfirmar").disabled=!novo
+      el("bvNova").hidden=!novo
+      el("bvRecuperar").hidden=novo
+      el("bvRecuperar").onclick=()=>el("esqueciMinhaSenha").click()
+      el("bvAceitar").textContent=novo?"Ativar minha conta":"Aceitar convite"
+      el("bvForm").onsubmit=e=>{e.preventDefault();return aceitar(novo)}
+    }catch(e){
+      el("bvTitulo").textContent=e.status===410?"Convite indisponível":"Não foi possível abrir o convite"
+      el("bvTexto").textContent=e.erro || "Confira sua conexão e tente novamente."
+      el("bvRepetir").hidden=e.status===410
+      el("bvRepetir").onclick=consultar
+    }
+  }
+
+  async function aceitar(primeiro){
+    const enviar=el("bvAceitar")
+    if(enviar.disabled) return
+    const erro=el("bvErro"),senha=el("bvSenha").value,confirmacao=el("bvConfirmar").value
+    const aceite=el("bvAceito").checked
+    erro.textContent=""
+    if(primeiro && senha!==confirmacao){erro.textContent="As senhas não coincidem.";return}
+    if(primeiro && (Array.from(senha).length<12 || new TextEncoder().encode(senha).length>72)){
+      erro.textContent="Use pelo menos 12 caracteres e até 72 bytes.";return
+    }
+    if(!aceite || !senha){erro.textContent="Informe sua senha e aceite os termos.";return}
+    const texto=enviar.textContent
+    enviar.disabled=el("bvSair").disabled=el("bvRecuperar").disabled=true
+    enviar.textContent="Entrando…"
+    try{
+      const r=await chamar("aceitar",{codigo,primeiro,senha,confirmacao:primeiro?confirmacao:undefined,aceite})
+      codigo=""
+      el("bvForm").reset()
+      el("bvForm").hidden=true
+      const turma=r.turmas.find(t=>t.turma_id===r.turmaId)
+      if(!turma) throw Error()
+      if(localStorage.getItem("token")) logout()
+      sessionStorage.removeItem("visaoAtleta")
+      localStorage.removeItem("usuarioTemp")
+      localStorage.setItem("usuarioLogado",JSON.stringify(r.usuario))
+      localStorage.setItem("turmasUsuario",JSON.stringify(r.turmas))
+      localStorage.setItem("turmaSelecionada",JSON.stringify(turma))
+      localStorage.setItem("token",r.token)
+      location.reload()
+    }catch(e){
+      erro.textContent=e.erro || "Confira sua conexão. Se o convite já foi aceito, entre pela tela de login."
+      if(!codigo || e.status===410 || e.status===409){
+        el("bvForm").hidden=true
+        el("bvTexto").textContent="Use sua conta para entrar ou abra o convite mais recente."
+      }
+    }finally{
+      enviar.textContent=texto
+      enviar.disabled=el("bvSair").disabled=false
+      el("bvRecuperar").disabled=primeiro
+    }
+  }
+
+  function iniciar(){
+    if(!instalar && !convite) return false
+    el("telaLogin").style.display="none"
+    el("sistema").style.display="none"
+    el("boasVindas").hidden=false
+    el("bvSair").textContent=localStorage.getItem("token")?"Voltar ao SYNGEST":"Ir para o login"
+    el("bvSair").onclick=()=>{
+      history.replaceState(null,"",location.pathname+location.search)
+      location.reload()
+    }
+    if(instalar) void instalacao()
+    else void consultar()
+    return true
+  }
+  return {iniciar}
+})()
+</script>
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=20261223-locais">
+<link rel="stylesheet" href="style.css?v=20261230-painel2">
 <style>
 
 
+  #cargaInicial:not([hidden]) {
+    display:grid;place-items:center;min-height:100dvh;text-align:center;background:#f4f7fc;padding:24px;color:#426082
+  }
+  #cargaInicial strong {color:#153c84;font-size:23px;letter-spacing:.035em}
+  #cargaInicial p {margin:8px 0 14px}
+  #cargaInicial [hidden],#cargaInicial[hidden] {display:none!important}
+  #cargaInicial button,#estadoCargaPainel button,#estadoCargaAbaJogadores button {width:auto;min-height:44px;padding:10px 16px;margin:4px}
+  #sairInicio {background:white;color:#174eab;border:1px solid #bfd1ef;box-shadow:none}
+  #estadoCargaPainel, #estadoCargaAbaJogadores {padding:18px;background:white;border:1px solid #dfe6f1;border-radius:14px;color:#334d70}
+  #sistema #painel[data-aguardando] > :not(.painel-cabecalho):not(#estadoCargaPainel) {display:none!important}
   /* Resumo administrativo */
   body:not([data-perfil-menu="ADMIN"]) #pendenciasPainel,
   body:not([data-perfil-menu="ADMIN"]) #detalhesPendencias {display:none!important}
@@ -129,6 +317,17 @@
   #avisosClube #centralRepetir {display:block;margin:0 auto 16px;color:#174cae;background:#eaf1ff}
   #centralLista {list-style:none;margin:0;padding:0}
   #centralLista li {border-bottom:1px solid #e5ebf3;display:flex;align-items:center;padding:3px 10px;gap:3px}
+  #centralResposta:not(:empty) {margin:8px 16px;padding:11px 13px;border-radius:10px;font-size:14px;font-weight:600;line-height:1.5;background:#eef4ff;color:#214493}
+  #centralResposta[data-estado="erro"] {background:#fff1f2;color:#a22236}
+  #centralResposta[data-estado="ok"] {background:#e7f7f0;color:#096046}
+  #centralLista li.cn-jogo {flex-wrap:wrap}
+  #avisosClube .cn-resposta {display:flex;gap:10px;flex-basis:100%;padding:0 8px 12px 56px;box-sizing:border-box}
+  #avisosClube .cn-resposta button {width:auto;flex:1;min-height:44px;border-radius:10px;margin:0;
+    background:#fff;color:#29446c;border:1px solid #c7d5eb;font-size:14px;font-weight:650;padding:9px 12px}
+  #avisosClube .cn-resposta button:first-child {background:#2059d6;color:white;border-color:#2059d6}
+  #avisosClube .cn-resposta button:hover {filter:brightness(.95)}
+  #avisosClube .cn-resposta button:disabled {opacity:.6;cursor:wait}
+  @media(max-width:480px){#avisosClube .cn-resposta {padding-inline:4px}}
   #centralLista li.cn-nova {background:#f2f7ff}
   #avisosClube .cn-item {display:flex;gap:12px;align-items:flex-start;flex:1;min-width:0;padding:13px 8px;border-radius:10px;
     background:none;color:#142644;margin:0;line-height:1.4;text-align:left;font-size:14px;white-space:normal}
@@ -774,6 +973,20 @@
   #recuperarSenha button:disabled {opacity:.6; cursor:default}
   #recuperarSenha :is(input,button):focus-visible,#esqueciMinhaSenha:focus-visible {outline:3px solid #83a9ec; outline-offset:2px}
   @media (max-width:420px) {#recuperarSenha #rsLinks button {width:100%}}
+  #telaLogin .campo-senha-login {
+    position: relative; display: inline-block; width: 100%; margin-bottom: 12px;
+  }
+  #telaLogin #senha {display: block; margin: 0; padding-right: 50px}
+  #telaLogin #senha::-ms-reveal {display: none}
+  #telaLogin #verSenhaLogin {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    display: grid; place-items: center; width: 44px; height: 44px;
+    margin: 0; padding: 0; background: transparent; color: #385375;
+    border: 0; border-radius: 9px; box-shadow: none;
+  }
+  #telaLogin #verSenhaLogin:is(:hover, :focus-visible) {background: #dbeafe; color: #1d4ed8}
+  #telaLogin #verSenhaLogin:focus-visible {outline: 2px solid #1d4ed8; outline-offset: -3px}
+  #telaLogin #senha[type="password"] + #verSenhaLogin .risco-olho {display: none}
   #telaLogin #esqueciMinhaSenha {
     display:block;margin:8px auto -8px;color:#a8d4ff;font-size:14px;line-height:1.4;
     background:transparent;box-shadow:none;transform:none
@@ -790,6 +1003,420 @@
     #telaLogin {height:auto;min-height:100dvh;overflow-y:auto}
     #recuperarSenha #rsForm {gap:8px;padding:12px 16px}
   }
+
+  /* Boas-vindas, instalação e situação dos acessos */
+  #boasVindas[hidden],#boasVindas [hidden] {display:none!important}
+  #boasVindas {width:100%;min-height:100vh;min-height:100dvh;display:flex;align-items:safe center;justify-content:center;padding:clamp(14px,4vw,40px);box-sizing:border-box;background:radial-gradient(ellipse at top,#dceaff,transparent 68%),#f4f7fc;color:#122440}
+  #boasVindas * {box-sizing:border-box}
+  #boasVindas .bv-caixa {width:min(100%,460px);border:1px solid #dce5f2;box-shadow:0 16px 44px #16306014;background:white;border-radius:20px;overflow:hidden}
+  #boasVindas .bv-topo {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:22px 24px;color:#cfe0ff;background:radial-gradient(circle at 85% 120%,transparent 46px,#ffffff26 47px,transparent 49px),linear-gradient(110deg,#0c2447,#225bd0);font-weight:700;font-size:11px;letter-spacing:.08em}
+  #boasVindas .bv-marca {color:white;font-size:18px;letter-spacing:.02em;font-weight:900}
+  #boasVindas .bv-miolo {padding:clamp(18px,5vw,30px);overflow-wrap:anywhere}
+  #boasVindas h1 {font-size:24px;letter-spacing:-.03em;margin:0;line-height:1.25;color:#112643}
+  #boasVindas p {color:#475569;font-size:15px;margin:10px 0 18px;line-height:1.55}
+  #boasVindas small {display:block;color:#54657d;margin-top:8px;font-size:13px}
+  #boasVindas label {display:block;margin:18px 0 6px;font-weight:600;font-size:14px}
+  #boasVindas input[type=password] {border-radius:10px;padding:12px;font-size:16px;border:1px solid #c1cde0;width:100%;margin:0;background:#fff;color:#14223b}
+  #boasVindas .bv-aceite {display:flex;gap:10px;align-items:center;cursor:pointer;font-weight:400}
+  #boasVindas input[type=checkbox] {margin:0;width:19px;height:19px;flex:none;accent-color:#205bd4}
+  #boasVindas button {width:100%;min-height:46px;margin:14px 0 0;border:0;border-radius:10px;color:#fff;background:#205ad3;font-size:15px;font-weight:700;padding:11px 14px}
+  #boasVindas button:disabled {opacity:.65;cursor:wait}
+  #boasVindas .bv-link {color:#1d4fb1;background:#eff5ff;box-shadow:none}
+  #boasVindas a,#boasVindas summary {color:#1c51b5}
+  #boasVindas :focus-visible {outline:3px solid #7db5ff;outline-offset:2px}
+  #boasVindas #bvErro {font-size:14px;font-weight:600;color:#ad1f2d;margin:12px 0 0}
+  #boasVindas #bvErro:empty {margin:0}
+  #boasVindas details {margin:12px 0;border:1px solid #dce5f2;border-radius:12px;padding:12px 14px}
+  #boasVindas summary {font-weight:700;cursor:pointer}
+  #boasVindas details p {margin:10px 0 0}
+  #boasVindas #bvQR {display:block;width:min(260px,100%);height:auto;margin:0 auto;image-rendering:pixelated}
+  #boasVindas #bvAlternativa {font-size:13px;text-align:center}
+  #telaLogin #instalarLogin {display:block;text-align:center;margin-top:14px;color:#b9dbff;font-size:14px;font-weight:600}
+  #tabelaAcessos .bv-situacao {display:inline-block;padding:4px 9px;background:#eff3f8;color:#435570;border-radius:8px;font-size:12px;font-weight:700}
+  #tabelaAcessos .bv-ativo {background:#dcfce7;color:#166534}
+  #tabelaAcessos .bv-pendente,#tabelaAcessos .bv-enviando {background:#fff4ce;color:#854d0e}
+  #tabelaAcessos .bv-falhou,#tabelaAcessos .bv-expirado {background:#fee2e2;color:#991b1b}
+  #tabelaAcessos .bv-quando {margin-top:5px;font-size:12px;line-height:1.5}
+
+  /* Eleição e coleção pessoal */
+  .cp {color:#142b4a;overflow-wrap:anywhere;text-align:left}
+  .cp [hidden] {display:none!important}
+  .cp.cm-faixa[hidden] {display:none!important}
+  .cp.cm-faixa {
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-radius:17px;margin:16px 0;
+    padding:17px 20px;background:radial-gradient(ellipse at top right,#214c70,transparent 65%),#0b1d35;
+    color:#fff;border:1px solid #214462;border-left:4px solid #e9b955
+  }
+  .cm-faixa .cm-fotos {display:flex;flex-wrap:wrap;padding-left:9px}
+  .cm-faixa .cm-rosto {width:58px;height:58px;border-radius:50%;border:2px solid #f1cc83;
+    margin-left:-9px;display:grid;place-items:center;overflow:hidden;background:#163c61;color:#ffdf95;font-size:21px;font-weight:750}
+  .cm-faixa .cm-rosto img {width:100%;height:100%;object-fit:cover;min-height:0;grid-area:1/1}
+  .cm-faixa .cm-info {flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
+  .cm-faixa .cm-info strong {display:block;margin:3px 0;font-size:20px;line-height:1.25;color:white}
+  .cm-faixa .cm-info small {font-size:12px;font-weight:750;color:#ffda88;text-transform:uppercase;letter-spacing:.06em}
+  .cm-faixa .cm-info span {font-size:14px;color:#deedff}
+  #painel .cm-faixa button,#meuPainel .cm-faixa button {margin:0;width:auto;background:#ffdf95;
+    color:#132641;min-height:44px;padding:10px 15px;border:0;border-radius:10px;font-size:14px;font-weight:700}
+  #cpZona .cm-seletor {display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:15px 0;color:#253e60;font-weight:650}
+  #cpZona .cm-seletor select {margin:0;width:auto;max-width:100%;min-height:44px;padding:8px 30px 8px 12px;border:1px solid #c7d7ee;border-radius:10px;background-color:white;color:#163368}
+  #cpZona .cm-ouro {background:#fff9e9;border-color:#ebcf87}
+  #cpZona .cm-historico {margin-top:22px}
+  #cpZona .cm-historico summary {cursor:pointer;color:#174eab;padding:10px 0;font-weight:700}
+  #cpZona button.cp-mini.cm-colecao {background:linear-gradient(140deg,#093d39,#071f31 86%);box-shadow:inset 0 4px #efc26b}
+  @media(max-width:580px){
+    .cp.cm-faixa {padding:14px;gap:10px}
+    .cm-faixa .cm-info {flex-basis:155px}
+    #painel .cm-faixa button,#meuPainel .cm-faixa button {width:100%}
+    #cpZona .cm-seletor select {width:100%}
+  }
+  #ranking #cpPainelPresenca[hidden] {display:none!important}
+  #ranking #cpPainelPresenca {margin-top:18px}
+  #cpPainelPresenca {color:#132e53;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  #cpPainelPresenca [hidden] {display:none!important}
+  .rp-filtros,.rp-filtros>div {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+  .rp-filtros>div {background:#edf2fa;border-radius:12px;padding:4px;gap:3px}
+  #cpPainelPresenca button,#rpEscolha {
+    min-height:42px;width:auto;margin:0;padding:8px 17px;font-size:14px;font-weight:650;border-radius:9px;
+    background:transparent;color:#415778;box-shadow:none;border:none;transform:none;white-space:normal
+  }
+  #cpPainelPresenca button[aria-pressed=true],#cpPainelPresenca #rpMais,#rpEscolha {
+    background:#fff;color:#154daa;box-shadow:0 1px 4px #102d5e17;border:1px solid #d9e4f5
+  }
+  #cpPainelPresenca button:hover,#cpPainelPresenca #rpMais:hover {background:#e1ecff}
+  #cpPainelPresenca :is(button,summary,select):focus-visible {outline:3px solid #5e9aff;outline-offset:2px}
+  #rpResumo {font-size:13px;color:#4d617e;margin-left:auto}
+  #rpMinha {
+    display:grid;grid-template-columns:minmax(175px,2.5fr) repeat(3,minmax(110px,1fr));align-items:center;
+    margin-top:16px;border-radius:16px;background:linear-gradient(110deg,#0e2854,#154da9 75%,#1e5bd2);
+    color:white;gap:12px;padding:20px 22px
+  }
+  #rpMinha span,#rpMinha p {color:#e2edff;font-size:13px;text-align:left}
+  #rpMinha p {margin:5px 0 0;line-height:1.45}
+  #rpMinha strong {display:block;font-size:clamp(21px,2.2vw,28px);color:white;line-height:1.3;letter-spacing:-.03em}
+  .rp-destaque>span {text-transform:uppercase;letter-spacing:.08em;font-weight:650}
+  .rp-metrica {padding-left:16px;border-left:1px solid #ffffff47}
+  #rpPodio,#rankingPresenca {list-style:none;margin:16px 0 0;padding:0}
+  #rpPodio {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+  #rpPodio .rp-lider {
+    --tom:#b37508;--suave:#fff4d1;
+    display:grid;grid-template-columns:56px 1fr auto;align-items:center;gap:12px;padding:18px 14px;margin:0;
+    border:1px solid #dfe7f2;border-radius:15px;background:linear-gradient(120deg,var(--suave),#fff 60%);box-shadow:none
+  }
+  #rpPodio [data-posicao="2"] {--tom:#637996;--suave:#eaf1fb}
+  #rpPodio [data-posicao="3"] {--tom:#9e5031;--suave:#ffece1}
+  .rp-avatar {
+    position:relative;display:grid;place-items:center;border-radius:50%;width:54px;height:54px;
+    background:#fff;box-shadow:0 0 0 2px var(--tom);font-weight:750;overflow:hidden;color:#183862
+  }
+  .rp-avatar img {position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+  .rp-pessoa span {display:block;color:#516680;font-size:13px;margin-top:3px}
+  .rp-pessoa strong {color:#102b50;line-height:1.3;font-size:15px}
+  .rp-selo {font-size:20px;font-weight:800;color:var(--tom);letter-spacing:-.04em}
+  #rpLista h3 {font-size:17px;margin:22px 0 4px;color:#132e53;text-align:left}
+  #rpCriterio {font-size:13px;margin:0;color:#516680;text-align:left}
+  #rankingPresenca {border-radius:14px;border:1px solid #dfe7f2;background:#fff;overflow:hidden;margin-top:12px}
+  #rankingPresenca li {margin:0;padding:0;display:block;border:none;border-radius:0;box-shadow:none;background:transparent}
+  #rankingPresenca li+li {border-top:1px solid #e4ebf5}
+  #rankingPresenca .rp-eu {background:#edf5ff;color:#144daf;box-shadow:inset 4px 0 #2563eb}
+  #rankingPresenca summary {
+    display:grid;cursor:pointer;align-items:center;grid-template-columns:38px minmax(0,1fr) auto 60px 14px;
+    list-style:none;gap:12px;padding:14px 18px;outline-offset:-3px;min-height:52px
+  }
+  #rankingPresenca summary::-webkit-details-marker {display:none}
+  #rankingPresenca summary:hover {background:#2064f509}
+  #rankingPresenca summary::after {content:"";width:7px;height:7px;border:solid #5b7394;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  #rankingPresenca details[open]>summary::after {transform:rotate(225deg)}
+  .rp-pos,.rp-taxa {font-weight:700;color:#1c54aa}
+  .rp-taxa {text-align:right;margin-right:6px}
+  .rp-jogos {color:#4d617e}
+  .rp-detalhe {padding:2px 20px 16px 68px;font-size:13px;color:#415778}
+  .rp-mes {display:grid;grid-template-columns:145px 1fr 120px;align-items:center;gap:10px;margin-top:9px}
+  .rp-mes progress {display:block;width:100%;height:9px;accent-color:#1f63df}
+  .rp-mes span:last-child {text-align:right}
+  #cpPainelPresenca #rpMais {display:block;margin:14px auto 0}
+  @media(max-width:1030px) {
+    #rpMinha {grid-template-columns:repeat(3,minmax(0,1fr));padding:16px}
+    .rp-destaque {grid-column:1/-1}
+    .rp-metrica {padding:12px 0 0;border:0;border-top:1px solid #ffffff47}
+    #rpResumo {margin:0;width:100%}
+    #rpPodio {grid-template-columns:1fr;gap:8px}
+    #rpPodio .rp-lider {padding:12px 14px;grid-template-columns:46px 1fr auto}
+    .rp-avatar {width:44px;height:44px}
+  }
+  @media(max-width:600px) {
+    #cpPainelPresenca .rp-filtros>div,#rpEscolha {width:100%}
+    #cpPainelPresenca .rp-filtros button {flex:1;min-height:44px;padding:8px}
+    #rpMinha {gap:8px;padding:14px}
+    #rpMinha .rp-metrica strong {font-size:17px}
+    #rpMinha .rp-metrica span {display:block;font-size:12px;margin-top:3px}
+    #rankingPresenca summary {grid-template-columns:30px 1fr auto 11px;gap:4px 8px;padding:12px;font-size:14px}
+    .rp-pos,.rp-taxa,#rankingPresenca summary::after {grid-row:1/3}
+    .rp-taxa {grid-column:3}
+    #rankingPresenca summary::after {grid-column:4}
+    .rp-jogos {grid-column:2;font-size:13px}
+    .rp-detalhe {padding:0 12px 14px}
+    .rp-mes {grid-template-columns:1fr auto;gap:5px}
+    .rp-mes progress {grid-column:1/-1;grid-row:2}
+  }
+  #cpResumo,.cp .cp-cab,.cp .cp-acoes,.cp .cp-abas,.cp .cp-jogo,.cp .cp-atleta,.cp .cp-pos {
+    display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between
+  }
+  #cpResumo {
+    background:linear-gradient(108deg,#fff,#f2f7ff);border:1px solid #dbe5f3;border-radius:16px;
+    margin:15px 0;padding:16px 20px;gap:12px
+  }
+  #cpResumo strong {font-size:17px}
+  #cpZona h2,#cpModal h2 {text-align:left;margin:0;letter-spacing:-.02em;font-size:21px;flex:1}
+  #cpZona h3 {font-size:17px;margin:0 0 4px}
+  #cpZona p,#cpResumo p,#cpModal p {text-align:left;margin:4px 0 0;color:#51647d;font-size:14px;line-height:1.5}
+  #cpZona .cp-abas {gap:6px;margin:17px 0 12px;justify-content:flex-start}
+  #cpZona button,#cpModal button,#meuPainel #cpResumo button {
+    min-height:44px;border-radius:10px;width:auto;white-space:normal;padding:10px 14px;
+    font-size:14px;font-weight:650;box-shadow:none;border:1px solid #cbdcf6;margin:0;background:#fff;color:#174eab
+  }
+  #cpZona button:hover,#cpModal button:hover,#meuPainel #cpResumo button:hover {background:#edf4ff}
+  #cpZona button[aria-pressed=true],#cpModal button.cp-primario,#cpZona button.cp-primario,#meuPainel #cpIr {
+    background:linear-gradient(110deg,#2866ee,#164ec8);color:white;border-color:transparent
+  }
+  .cp button:focus-visible,.cp input:focus-visible {outline:3px solid #6faaff;outline-offset:3px}
+  .cp .cp-acoes {justify-content:flex-start;gap:8px}
+  .cp .cp-jogo,.cp .cp-pos {border:1px solid #dce6f2;border-radius:14px;padding:15px 17px;margin-top:10px;background:white}
+  .cp .cp-jogo>div,.cp .cp-pos>div {min-width:0;flex:1 1 220px}
+  .cp .cp-pos>div {flex:1 1 120px}
+  .cp .cp-badge {display:inline-block;padding:5px 10px;border-radius:9px;background:#edf3ff;color:#144ca9;font-size:13px;font-weight:650}
+  .cp .cp-premio {background:#fff6dc;color:#7e4903}
+  .cp .cp-jogo.cp-foco {outline:2px solid #588cfa;outline-offset:2px}
+  .cp .cp-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(214px,100%),1fr));gap:14px;margin-top:14px}
+  #cpZona .cp-mini {
+    display:grid;justify-items:start;gap:9px;text-align:left;overflow:hidden;padding:18px;
+    background:linear-gradient(126deg,#0a1735 5%,#194499 72%,#1661cc);color:white;min-height:165px;
+    border-radius:16px;border:1px solid #204d95;box-shadow:inset 0 3px #ecc773
+  }
+  .cp .cp-mini strong {font-size:19px;font-weight:750}
+  .cp .cp-mini span:first-child {color:#ffe29a;letter-spacing:.12em;font-size:12px}
+  .cp .cp-mini span:last-child {color:#dfeaff;font-size:13px}
+  #cpModal {width:min(510px,94vw);margin:auto;padding:18px 20px;background:#fff;color:#142b4a;max-height:92vh;max-height:92dvh;border:0;border-radius:18px;overflow:auto}
+  #cpModal::backdrop {background:#071a39a8}
+  #cpModal .cp-atleta {flex-wrap:nowrap;justify-content:flex-start;border:1px solid #dae5f3;border-radius:12px;background:white;min-height:58px;padding:10px;cursor:pointer;margin:8px 0}
+  #cpModal .cp-atleta:has(input:checked) {background:#edf5ff;border-color:#2364e4}
+  #cpModal .cp-atleta input {margin:0 0 0 auto;flex:none;width:20px;height:20px;accent-color:#225fe4}
+  #cpModal .cp-foto {width:42px;height:42px;border-radius:50%;background:#e4efff;color:#194ca1;display:grid;place-items:center;flex:none;overflow:hidden;font-weight:700}
+  #cpModal .cp-foto img {width:100%;height:100%;object-fit:cover;grid-area:1/1;min-height:0}
+  #cpModal .cp-atleta small {display:block;color:#526987;margin-top:3px;font-size:13px}
+  #cpModal .cp-opcoes {max-height:46vh;max-height:46dvh;overflow:auto;padding:2px;margin:9px 0;overscroll-behavior:contain}
+  #cpModal .cp-acoes {margin-top:12px}
+  #cpModal .cp-acoes>* {flex:1}
+  #cpModal canvas {display:block;width:min(100%,34vh,330px);height:auto;margin:14px auto;border-radius:14px}
+  #cpModal #cpMensagem:not(:empty) {margin-top:9px;color:#964414}
+  @media(max-width:580px) {
+    #cpResumo,#cpModal {padding:14px}
+    #cpZona .cp-abas button,#cpResumo .cp-acoes button {flex:1 1 auto;padding-inline:10px}
+    #cpResumo .cp-acoes,#cpZona .cp-jogo>button {width:100%}
+    #cpZona .cp-jogo {padding:13px}
+    #cpModal h2 {font-size:18px}
+  }
+
+  /* Minhas conquistas */
+  #sistema #minhasConquistas {
+    max-width:1120px;margin:0 auto;padding:0;background:none;border:0;box-shadow:none;
+    color:#112345;text-align:left;overflow-wrap:anywhere
+  }
+  #minhasConquistas [hidden] {display:none!important}
+  #minhasConquistas :is(h1,h2,h3,p,dl,dd) {margin:0;line-height:1.4;text-align:left;text-transform:none}
+  #minhasConquistas h1 {font-size:clamp(22px,3vw,28px);letter-spacing:-.03em}
+  #minhasConquistas p {font-size:14px;color:#51647d;line-height:1.55}
+  #minhasConquistas .mc-topo {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+  #minhasConquistas #mcAtualizar {
+    min-height:44px;width:auto;margin:0;padding:10px 16px;border-radius:11px;border:1px solid #cbdcf6;
+    background:white;color:#174eab;font-size:14px;font-weight:650;box-shadow:none
+  }
+  #minhasConquistas #mcAtualizar:hover {background:#edf4ff}
+  #minhasConquistas #mcAtualizar:focus-visible {outline:3px solid #639ef8;outline-offset:2px}
+  #minhasConquistas #mcAtualizar:disabled {opacity:.65;cursor:wait}
+  #minhasConquistas .mc-painel {
+    display:flex;flex-wrap:wrap;align-items:center;gap:18px;padding:24px;border-radius:20px;
+    background:radial-gradient(circle at 95% 10%,#285fd2,transparent 65%),#0c244e;color:#fff
+  }
+  #mcAnel {
+    display:grid;place-items:center;width:86px;aspect-ratio:1;border-radius:50%;flex:none;
+    background:conic-gradient(#ffcf75 var(--progresso,0%),#fff3 0)
+  }
+  #mcAnel strong {display:grid;place-items:center;width:86%;height:86%;border-radius:50%;background:#102959;color:#fff;font-size:21px}
+  #minhasConquistas .mc-meta {flex:1 1 220px}
+  #minhasConquistas .mc-meta small {font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:#ffe4a1;font-size:12px}
+  #minhasConquistas .mc-meta h2 {font-size:22px;color:white;letter-spacing:-.02em;margin:3px 0}
+  #minhasConquistas .mc-meta p {color:#e1ecff}
+  #minhasConquistas dl {display:flex;gap:10px;flex:1 1 330px}
+  #minhasConquistas dl div {flex:1;display:flex;flex-direction:column-reverse;justify-content:end;align-items:center}
+  #minhasConquistas dt {font-size:12px;line-height:1.25;color:#e1ecff;text-align:center}
+  #minhasConquistas dd {font-size:23px;font-weight:800;font-variant-numeric:tabular-nums;color:white}
+  #minhasConquistas .mc-grupo {font-size:18px;margin:24px 0 10px;letter-spacing:-.02em}
+  #minhasConquistas .mc-grade {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,272px),1fr));gap:14px}
+  #minhasConquistas .mc-medalha {
+    border-radius:16px;padding:18px;background:white;border:1px solid #dde5f0;
+    box-shadow:0 3px 10px #12356607;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:15px
+  }
+  #minhasConquistas .mc-ganhou {border-color:#e9d1a4;background:linear-gradient(120deg,#fffaf0,#fff 77%)}
+  #minhasConquistas .mc-distintivo {
+    position:relative;display:grid;place-items:center;isolation:isolate;width:50px;height:50px;
+    margin:0 0 10px;color:#466486;font:800 17px/1 system-ui,sans-serif
+  }
+  #minhasConquistas .mc-distintivo:before {
+    content:"";position:absolute;inset:0;border-radius:50%;z-index:-1;
+    background:linear-gradient(150deg,#f6faff,#d7e3f1);border:2px solid #c0d3e8;box-shadow:inset 0 0 0 3px white
+  }
+  #minhasConquistas .mc-distintivo:after {
+    content:"";position:absolute;top:73%;width:76%;height:49%;z-index:-2;background:#b1c6dd;
+    clip-path:polygon(14% 0,86% 0,100% 100%,72% 79%,55% 100%,50% 40%,45% 100%,28% 79%,0 100%)
+  }
+  #minhasConquistas .mc-ganhou .mc-distintivo {color:#67420d}
+  #minhasConquistas .mc-ganhou .mc-distintivo:before {
+    background:linear-gradient(140deg,#ffdf80,#fff4c6 45%,#f6bd50);border-color:#dca03e;box-shadow:inset 0 0 0 3px #ffedaf
+  }
+  #minhasConquistas .mc-ganhou .mc-distintivo:after {background:#2251b5}
+  #minhasConquistas h3 {font-size:17px;letter-spacing:-.02em}
+  #minhasConquistas .mc-rodape {grid-column:1/-1;display:grid;gap:7px}
+  #minhasConquistas .mc-rotulo {display:flex;justify-content:space-between;gap:8px;font-size:13px;color:#2458b8;font-weight:650}
+  #minhasConquistas .mc-ganhou .mc-rotulo {color:#086846}
+  #minhasConquistas progress {appearance:none;width:100%;height:7px;border:0;background:#e6ecf5;border-radius:8px;overflow:hidden;--barra:#2964df}
+  #minhasConquistas .mc-ganhou progress {--barra:#0e9670}
+  #minhasConquistas progress::-webkit-progress-bar {background:#e6ecf5}
+  #minhasConquistas progress::-webkit-progress-value {background:var(--barra);border-radius:8px}
+  #minhasConquistas progress::-moz-progress-bar {background:var(--barra);border-radius:8px}
+  #minhasConquistas .mc-nota {font-size:13px;margin:20px 0 0}
+  @media(max-width:580px){
+    #minhasConquistas .mc-painel {padding:17px;gap:12px}
+    #mcAnel {width:68px}
+    #mcAnel strong {font-size:17px}
+    #minhasConquistas .mc-meta {flex-basis:130px}
+    #minhasConquistas .mc-meta h2 {font-size:19px}
+    #minhasConquistas dl {border-top:1px solid #ffffff40;padding-top:10px;gap:6px;flex-basis:100%}
+    #minhasConquistas .mc-medalha {padding:15px}
+  }
+
+  /* Minha agenda do jogador */
+  #sistema #minhaAgenda {
+    max-width:1120px;margin:0 auto;padding:0;background:none;border:0;box-shadow:none;
+    color:var(--tinta,#112345);text-align:left;overflow-wrap:anywhere
+  }
+  #minhaAgenda :is(h1,h2,h3,p) {margin:0;line-height:1.4;text-align:left;text-transform:none}
+  #minhaAgenda h1 {font-size:clamp(22px,3vw,28px);letter-spacing:-.03em}
+  #minhaAgenda p {font-size:14px;color:#536783}
+  #minhaAgenda :is(.ag-topo,.ag-filtros,.ag-linha,.ag-acoes) {display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}
+  #minhaAgenda :is(.ag-topo,.ag-linha) {justify-content:space-between}
+  #minhaAgenda .ag-filtros {margin:20px 0 12px;align-items:end;gap:12px}
+  #minhaAgenda label {display:grid;gap:6px;min-width:0;flex:1 1 210px;color:#33496a;font-size:14px;font-weight:600}
+  #minhaAgenda select {
+    min-width:0;width:100%;margin:0;min-height:46px;border:1px solid #cedbea;border-radius:10px;
+    padding:9px 12px;background-color:#fff;color:#172f52;font-size:16px;font-weight:400;text-overflow:ellipsis
+  }
+  #minhaAgenda :is(button,.ag-google) {
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;margin:0;width:auto;
+    border-radius:10px;border:1px solid #cbdcf7;background:white;color:#1e52b7;padding:9px 15px;
+    box-shadow:none;text-decoration:none;line-height:1.35;font:inherit;font-weight:650;font-size:14px
+  }
+  #minhaAgenda button:disabled {opacity:.6;cursor:wait}
+  #minhaAgenda button:not(:disabled):hover {background:#edf4ff}
+  #minhaAgenda .ag-google {background:#2058d3;color:white;border-color:#2058d3}
+  #minhaAgenda .ag-google:hover {background:#1546b3}
+  #minhaAgenda :is(a,button,select):focus-visible {outline:3px solid #639ef8;outline-offset:2px}
+  #minhaAgenda #estadoMinhaAgenda {margin:17px 0 4px;font-weight:600}
+  #minhaAgenda h2 {
+    display:flex;align-items:center;gap:12px;font-size:16px;letter-spacing:0;color:#223c66;margin:24px 0 10px
+  }
+  #minhaAgenda h2:after {content:"";height:1px;background:#d5e0ee;flex:1}
+  #minhaAgenda article {
+    display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:18px;margin:10px 0;
+    padding:20px;border:1px solid #dfe7f2;border-radius:16px;background:white;box-shadow:0 3px 10px #132f5d05
+  }
+  #minhaAgenda time {
+    font-size:20px;font-weight:750;line-height:1.3;color:#174db3;background:#edf4ff;
+    border-radius:10px;padding:10px 13px;font-variant-numeric:tabular-nums
+  }
+  #minhaAgenda h3 {font-size:18px;flex:1 1 210px;letter-spacing:-.015em;color:#12294b}
+  #minhaAgenda .ag-situacao {padding:5px 11px;border-radius:20px;font-size:13px;font-weight:650;color:#854507;background:#fff2d3}
+  #minhaAgenda [data-resposta="CONFIRMADO"] {color:#016246;background:#dff8ec}
+  #minhaAgenda [data-resposta="ESPERA"] {color:#5633ad;background:#f1ebff}
+  #minhaAgenda [data-resposta="RECUSADO"] {color:#485972;background:#edf1f7}
+  #minhaAgenda .ag-local {margin-top:12px;font-weight:600;color:#243c5d}
+  #minhaAgenda .local-acesso {margin-top:0}
+  #minhaAgenda .local-rota {min-height:44px;display:inline-flex;align-items:center}
+  #minhaAgenda .ag-acoes {margin-top:12px;gap:8px}
+  #minhaAgenda #notaMinhaAgenda {margin:16px 0 0;font-size:13px}
+  @media(max-width:640px) {
+    #minhaAgenda .ag-topo {gap:8px}
+    #minhaAgenda .ag-topo p {font-size:13px}
+    #minhaAgenda article {grid-template-columns:minmax(0,1fr);padding:15px;gap:9px;position:relative}
+    #minhaAgenda time {justify-self:start;padding:6px 10px;font-size:17px}
+    #minhaAgenda .ag-situacao {position:absolute;top:18px;right:14px;font-size:12px}
+    #minhaAgenda h3 {font-size:17px}
+    #minhaAgenda .ag-acoes>* {flex:1 1 130px;padding:10px 6px}
+  }
+
+  /* Meu perfil — visão do jogador */
+  #meuPainel .mp-identidade {min-width:0;overflow-wrap:anywhere}
+  #meuPainel #abrirMeuPerfil {
+    flex:none;margin-left:auto;width:auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    background:#fff;color:#153f92;border:1px solid #ffffffb3;box-shadow:0 3px 10px #061d4a1a
+  }
+  #meuPainel #abrirMeuPerfil:hover {background:#eaf2ff}
+  #dialogMeuPerfil {
+    margin:auto;padding:0;border:0;border-radius:20px;color:#102343;background:#fff;
+    width:min(520px,calc(100% - 24px));max-width:none;max-height:90vh;max-height:92dvh;
+    overflow:auto;overscroll-behavior:contain;box-shadow:0 22px 72px #0b1d4740
+  }
+  #dialogMeuPerfil::backdrop {background:#0719369c}
+  #dialogMeuPerfil [hidden],#dialogMeuPerfil p:empty {display:none!important}
+  #formMeuPerfil {display:block;padding:24px;margin:0;text-align:left}
+  #formMeuPerfil header,#formMeuPerfil footer {display:flex;align-items:center;gap:10px;background:none;padding:0;position:static}
+  #formMeuPerfil header {justify-content:space-between;margin:0 0 18px}
+  #formMeuPerfil h2 {font-size:22px;font-weight:750;margin:0;color:#102343;letter-spacing:-.025em}
+  #formMeuPerfil p {font-size:14px;color:#52647e;margin:4px 0 0;line-height:1.45;overflow-wrap:anywhere}
+  #formMeuPerfil button {
+    min-height:44px;width:auto;margin:0;padding:10px 16px;border:1px solid #dae2ef;border-radius:10px;
+    color:#294066;background:#fff;box-shadow:none;transform:none;font-size:14px;font-weight:650;line-height:1.3
+  }
+  #formMeuPerfil button:hover {background:#eef4ff}
+  #formMeuPerfil button:disabled {opacity:.55;cursor:default}
+  #formMeuPerfil #fecharMeuPerfil {border:0;width:44px;flex:none;color:#445779;font-size:25px;padding:0}
+  #camposMeuPerfil {padding:0;margin:0;min-width:0;border:0}
+  #formMeuPerfil .pf-identidade {display:flex;align-items:center;gap:16px;padding:16px;background:#f1f6ff;border-radius:14px}
+  #avatarMeuPerfil {position:relative;flex:none;display:grid;place-items:center;overflow:hidden;width:76px;height:76px;
+    border-radius:50%;background:#dbe9ff;color:#123986;font-size:24px;font-weight:750;box-shadow:0 0 0 3px white}
+  #avatarMeuPerfil img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #nomeMeuPerfil {display:block;overflow-wrap:anywhere;color:#102343;font-size:16px}
+  #formMeuPerfil .pf-foto {display:flex;align-items:center;gap:0 14px;flex-wrap:wrap}
+  #formMeuPerfil .pf-foto button {border:none;padding:0;background:none;color:#174fb8}
+  #formMeuPerfil .pf-foto button:hover {text-decoration:underline}
+  #formMeuPerfil #removerMeuPerfil {color:#b42335}
+  #formMeuPerfil #dicaMeuPerfil {font-size:12px;margin:0}
+  #formMeuPerfil label {display:block;font-size:14px;font-weight:650;color:#2b4362;margin:16px 0 6px}
+  #formMeuPerfil input,#formMeuPerfil select {
+    display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;height:46px;margin:0;padding:10px;
+    border:1px solid #cdd7e5;border-radius:10px;background:#fff;color:#132947;font-size:16px
+  }
+  #formMeuPerfil :is(input,select,button):focus-visible,#meuPainel #abrirMeuPerfil:focus-visible {outline:3px solid #76adff;outline-offset:2px}
+  #formMeuPerfil .pf-dupla {display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #formMeuPerfil .pf-dupla>div {min-width:0}
+  #formMeuPerfil .pf-escopo {font-size:13px;margin-top:16px}
+  #formMeuPerfil #erroMeuPerfil {color:#a21b2e;margin-top:14px}
+  #formMeuPerfil footer {justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #e3e9f2}
+  #formMeuPerfil #salvarMeuPerfil,#formMeuPerfil #repetirMeuPerfil {color:white;background:#215adb;border-color:#215adb}
+  #formMeuPerfil #salvarMeuPerfil:enabled:hover,#formMeuPerfil #repetirMeuPerfil:hover {background:#1547b6}
+  @media (max-width:768px) {
+    #meuPainel .mp-perfil {flex-wrap:wrap}
+    #meuPainel .mp-identidade {flex:1 1 0}
+    #meuPainel #abrirMeuPerfil {width:100%}
+  }
+  @media (max-width:480px) {
+    #formMeuPerfil {padding:16px}
+    #formMeuPerfil .pf-identidade {padding:12px;gap:12px}
+    #avatarMeuPerfil {width:56px;height:56px;font-size:20px}
+    #formMeuPerfil .pf-dupla {grid-template-columns:minmax(0,1fr);gap:0}
+    #formMeuPerfil footer button {flex:1;padding:9px 6px}
+    #formMeuPerfil #salvarMeuPerfil {flex:1.6}
+  }
+
 </style>
 
 <link rel="manifest" href="manifest.json">
@@ -798,6 +1425,14 @@
 </head>
 
 <body> 
+<dialog class="cp" id="cpModal" aria-labelledby="cpTitulo">
+  <div class="cp-cab">
+    <h2 id="cpTitulo">Craque da partida</h2>
+    <button type="button" id="cpFechar">Fechar</button>
+  </div>
+  <div id="cpConteudo"></div>
+  <p role="status" id="cpMensagem"></p>
+</dialog>
 <dialog id="modalLocal" class="agenda-modal" aria-labelledby="tituloLocal">
   <form id="formLocal">
     <header>
@@ -1047,14 +1682,71 @@
 </dialog>
 
 
-<div id="telaLogin" class="login-container">
+<main id="boasVindas" hidden aria-labelledby="bvTitulo">
+  <section class="bv-caixa">
+    <div class="bv-topo"><span class="bv-marca">SYNGEST</span><span id="bvTipo">ACESSO À TURMA</span></div>
+    <div class="bv-miolo">
+      <h1 id="bvTitulo" tabindex="-1">Conferindo seu convite…</h1>
+      <p id="bvTexto" role="status"></p>
+      <form id="bvForm" method="post" hidden>
+        <label for="bvSenha" id="bvRotulo">Crie sua senha</label>
+        <input id="bvSenha" type="password" required maxlength="256" autocomplete="new-password">
+        <div id="bvNova">
+          <small>Use pelo menos 12 caracteres.</small>
+          <label for="bvConfirmar">Confirme sua senha</label>
+          <input id="bvConfirmar" type="password" autocomplete="new-password" maxlength="72">
+        </div>
+        <label class="bv-aceite"><input type="checkbox" id="bvAceito" required>
+          <span>Li e aceito os <a href="privacidade.html" target="_blank" rel="noopener noreferrer">termos de privacidade</a>.</span>
+        </label>
+        <button type="submit" id="bvAceitar">Ativar minha conta</button>
+        <button type="button" class="bv-link" id="bvRecuperar" hidden>Esqueci minha senha</button>
+      </form>
+      <div id="bvPwa" hidden>
+        <button type="button" id="bvInstalar" hidden>Instalar SYNGEST</button>
+        <div id="bvComputador" hidden>
+          <canvas id="bvQR" width="390" height="390" role="img" aria-label="QR Code para abrir a instalação do SYNGEST no celular" hidden></canvas>
+          <p id="bvAlternativa">Você também pode abrir o link de instalação do e-mail no celular.</p>
+        </div>
+        <details id="bvAndroid"><summary>Android · Chrome</summary>
+          <p>Abra este link no Chrome. Toque em ⋮, escolha <b>Instalar e criar atalho</b> ou <b>Adicionar à tela inicial</b> e confirme em <b>Instalar</b>.</p></details>
+        <details id="bvIos"><summary>iPhone e iPad · Safari</summary>
+          <p>Abra este link no Safari. Toque em <b>Compartilhar</b> e em <b>Adicionar à Tela de Início</b>. Se disponível, marque <b>Abrir como App da Web</b>. Toque em <b>Adicionar</b>.</p></details>
+        <small>Se abriu dentro do e-mail, use a opção de abrir no navegador. Para entrar na turma pela primeira vez, use o convite pessoal.</small>
+      </div>
+      <p id="bvErro" role="alert"></p>
+      <button type="button" id="bvRepetir" hidden>Tentar novamente</button>
+      <button type="button" id="bvSair" class="bv-link">Voltar ao login</button>
+    </div>
+  </section>
+</main>
+
+<div id="cargaInicial">
+  <div>
+    <strong>SYNGEST</strong>
+    <p id="mensagemInicial" role="status">Abrindo o SYNGEST…</p>
+    <button type="button" id="repetirInicio" hidden onclick="iniciarSistema()">Tentar novamente</button>
+    <button type="button" id="sairInicio" hidden onclick="logout()">Sair da conta</button>
+  </div>
+</div>
+
+<div id="telaLogin" class="login-container" style="display:none;">
 
   <div class="login-box">
 
     <h2>🔐 Login</h2>
 
     <input type="text" id="login" name="login" autocomplete="username" autocapitalize="none" placeholder="E-mail ou CPF" aria-label="E-mail ou CPF">
-    <input type="password" id="senha" name="senha" autocomplete="current-password" placeholder="Senha">
+    <div class="campo-senha-login">
+      <input type="password" id="senha" name="senha" autocomplete="current-password" placeholder="Senha" aria-label="Senha" autocapitalize="none" spellcheck="false">
+      <button type="button" id="verSenhaLogin" aria-controls="senha" aria-label="Mostrar senha" title="Mostrar senha">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+          <circle cx="12" cy="12" r="3"/>
+          <path class="risco-olho" d="M3 3l18 18"/>
+        </svg>
+      </button>
+    </div>
     <div class="aceite-privacidade" style="margin-top:10px;">
   <input type="checkbox" id="aceiteLgpd">
   <label for="aceiteLgpd">
@@ -1066,6 +1758,7 @@
       Entrar
     </button>
     <button id="esqueciMinhaSenha" type="button" aria-haspopup="dialog" aria-controls="recuperarSenha" hidden>Esqueci minha senha</button>
+    <a id="instalarLogin" href="#instalar">Instalar o SYNGEST</a>
 
   </div>
 
@@ -1134,6 +1827,8 @@
 <small class="grupo-nav grupo-visao">Visão geral</small>
 <button id="menuPainel" onclick="mostrarSecao('painel')">📊 Painel</button>
 <button id="menuMeuPainel" onclick="mostrarSecao('meuPainel')" hidden>Meu Painel</button>
+<button id="menuMinhasConquistas" onclick="mostrarSecao('minhasConquistas')" hidden>Minhas conquistas</button>
+<button id="menuMinhaAgenda" onclick="mostrarSecao('minhaAgenda')" hidden>Minha agenda</button>
 <small id="grupoGestao" class="grupo-nav">Gestão</small>
 <button id="menuJogadores" onclick="mostrarSecao('jogadores')">👥 Jogadores</button>
 <button id="menuJogos" onclick="mostrarSecao('jogos')">⚽ Jogos</button>
@@ -1191,6 +1886,64 @@
 </div>
 
 
+  <section id="minhasConquistas" class="secao" aria-labelledby="mcTitulo">
+    <div class="mc-topo">
+      <div>
+        <h1 id="mcTitulo">Minhas conquistas</h1>
+        <p id="mcTurma"></p>
+      </div>
+      <button id="mcAtualizar" type="button">Atualizar</button>
+    </div>
+    <p role="status" id="mcEstado"></p>
+    <div id="mcDados" hidden>
+      <div class="mc-painel">
+        <div id="mcAnel" role="group" aria-label="Medalhas conquistadas"><strong id="mcTotal"></strong></div>
+        <div class="mc-meta">
+          <small id="mcChamada"></small>
+          <h2 id="mcProxima"></h2>
+          <p id="mcFaltam"></p>
+        </div>
+        <dl>
+          <div><dt>Partidas</dt><dd id="mcJogos"></dd></div>
+          <div><dt>Sequência atual</dt><dd id="mcAtual"></dd></div>
+          <div><dt>Melhor sequência</dt><dd id="mcRecorde"></dd></div>
+        </dl>
+      </div>
+      <div id="mcLista"></div>
+      <p class="mc-nota">Valem as presenças conferidas em partidas finalizadas desta turma. Uma falta reinicia a sequência atual. As medalhas já conquistadas pela melhor sequência continuam com você.</p>
+    </div>
+  </section>
+
+<section id="minhaAgenda" class="secao" aria-labelledby="tituloMinhaAgenda">
+  <div class="ag-topo">
+    <div>
+      <h1 id="tituloMinhaAgenda">Minha agenda</h1>
+      <p>Próximos jogos de todas as suas turmas · Horário de Brasília</p>
+    </div>
+    <button type="button" id="atualizarMinhaAgenda" onclick="agendaPessoal.carregar()">Atualizar</button>
+  </div>
+  <div class="ag-filtros" id="filtrosMinhaAgenda" hidden>
+    <label>Turma
+      <select id="turmaMinhaAgenda" onchange="agendaPessoal.filtrar()">
+        <option value="">Todas as turmas</option>
+      </select>
+    </label>
+    <label>Presença
+      <select id="presencaMinhaAgenda" onchange="agendaPessoal.filtrar()">
+        <option value="">Todas as respostas</option>
+        <option value="PENDENTE">A confirmar</option>
+        <option value="CONFIRMADO">Confirmado</option>
+        <option value="ESPERA">Na fila</option>
+        <option value="RECUSADO">Não vou</option>
+      </select>
+    </label>
+    <button type="button" id="limparMinhaAgenda" onclick="agendaPessoal.redefinir()" hidden>Limpar filtros</button>
+  </div>
+  <p id="estadoMinhaAgenda" role="status"></p>
+  <div id="listaMinhaAgenda"></div>
+  <p id="notaMinhaAgenda" hidden>Para adicionar um jogo ao seu calendário, abra o Google Agenda ou importe o arquivo .ics. A duração sugerida é de 1 hora. Confira mudanças e cancelamentos no SYNGEST, pois a cópia não se atualiza sozinha.</p>
+</section>
+
 <section id="meuPainel" class="secao" aria-label="Meu Painel">
   <div id="estadoAtleta" class="mp-estado" role="status" hidden>
     <span id="mensagemAtleta"></span>
@@ -1212,7 +1965,23 @@
         <div id="detalhesAtleta"></div>
         <div id="votosAtleta" role="status" hidden></div>
       </div>
+      <button type="button" id="abrirMeuPerfil" aria-haspopup="dialog" aria-controls="dialogMeuPerfil">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9M16 4l4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1z"/>
+        </svg>
+        Meu perfil
+      </button>
     </div>
+    <section class="cp cm-faixa" id="cpMesAtleta" aria-label="Craque do mês" hidden></section>
+    <section class="cp" id="cpResumo" aria-label="Craque da partida">
+      <div><strong>Craque da partida</strong><p id="cpChamada" role="status"></p></div>
+      <div class="cp-acoes">
+        <button type="button" id="cpIr" class="cp-primario">Ver votações</button>
+        <button type="button" id="cpMeus">Meus cards</button>
+        <button type="button" id="mcAbrir" onclick="mostrarSecao('minhasConquistas')">Minhas conquistas</button>
+      </div>
+    </section>
+
 
     <section id="mensalidadesAtleta" aria-label="Mensalidade" hidden>
       <p id="destinoMensal" role="status" hidden></p>
@@ -1377,6 +2146,10 @@
     <button type="button" id="novoJogoPainel" onclick="clubes.novoJogo()" hidden>+ Novo jogo</button>
   </div>
 
+  <div id="estadoCargaPainel" hidden>
+    <span id="textoCargaPainel" role="status"></span>
+    <button type="button" id="repetirCargaPainel" hidden onclick="mostrarSecao('painel')">Tentar novamente</button>
+  </div>
   <section id="pendenciasPainel" aria-labelledby="tituloPendencias" hidden>
     <div class="cp-topo">
       <h2 id="tituloPendencias">Central de pendências</h2>
@@ -1388,6 +2161,8 @@
     <div id="estadoPendencias" role="status"></div>
     <div id="acoesPendencias"></div>
   </section>
+
+  <section class="cp cm-faixa" id="cpMesPainel" aria-label="Craque do mês" hidden></section>
 
   <!-- INDICADORES DA EQUIPE -->
   <div id="painelEquipe" class="cards painel-indicadores" data-painel="equipe_amadora">
@@ -1823,7 +2598,7 @@
   </div>
   <p id="estadoUsuarios" role="status"></p>
   <table id="tabelaAcessos" hidden>
-    <thead><tr><th>Usuário</th><th>Login</th><th>Perfil nesta turma</th><th>Ações</th></tr></thead>
+    <thead><tr><th>Usuário</th><th>Login e convite</th><th>Perfil nesta turma</th><th>Ações</th></tr></thead>
     <tbody id="listaUsuarios"></tbody>
   </table>
 </div>
@@ -1949,6 +2724,11 @@
 
   </div>
 
+</div>
+
+<div id="estadoCargaAbaJogadores" hidden>
+  <span id="textoCargaAbaJogadores" role="status"></span>
+  <button type="button" id="repetirCargaAbaJogadores" hidden onclick="mostrarSecao('jogadores')">Tentar novamente</button>
 </div>
 
 <h2 class="toggle-title" onclick="toggleSecao('ativos')">
@@ -2450,9 +3230,40 @@
 
 <div id="ranking" class="secao">
 
-<h2>🏆 Ranking de Presença</h2>
-
-<ul id="rankingPresenca"></ul>
+<section id="cpZona" class="cp" aria-label="Votações, cards e rankings">
+  <div class="cp-cab">
+    <div><h2>Craques da turma</h2><p id="cpTurma"></p></div>
+    <button type="button" id="cpAtualizar">Atualizar</button>
+  </div>
+  <div class="cp-abas" role="group" aria-label="Exibir">
+    <button type="button" id="cpPresenca" aria-pressed="true" aria-controls="cpPainelPresenca">Ranking de presença</button>
+    <button type="button" id="cpJogos" aria-pressed="false">Votações</button>
+    <button type="button" id="cpMensal" aria-pressed="false">Craque do mês</button>
+    <button type="button" id="cpColecao" aria-pressed="false">Meus cards</button>
+    <button type="button" id="cpRanking" aria-pressed="false">Ranking de craques</button>
+  </div>
+  <p role="status" id="cpEstado"></p>
+  <div id="cpLista"></div>
+</section>
+<section id="cpPainelPresenca" aria-labelledby="cpPresenca" hidden>
+  <div class="rp-filtros">
+    <div role="group" aria-label="Filtrar presenças por período">
+      <button id="rpGeral" type="button" aria-pressed="true">Geral</button>
+      <button id="rpAno" type="button" aria-pressed="false">Ano</button>
+      <button id="rpMes" type="button" aria-pressed="false">Mês</button>
+    </div>
+    <select id="rpEscolha" aria-label="Período" hidden></select>
+    <span id="rpResumo" role="status"></span>
+  </div>
+  <section id="rpMinha" aria-label="Minha posição" hidden></section>
+  <ol id="rpPodio" aria-label="Pódio de presença" hidden></ol>
+  <div id="rpLista" hidden>
+    <h3>Classificação</h3>
+    <p id="rpCriterio"></p>
+    <ol id="rankingPresenca" aria-label="Classificação por presenças"></ol>
+    <button id="rpMais" type="button" aria-controls="rankingPresenca" aria-expanded="false" hidden>Ver mais</button>
+  </div>
+</section>
 
 </div>
 
@@ -2836,6 +3647,60 @@
 
 </div>
 
+<dialog id="dialogMeuPerfil" aria-labelledby="tituloMeuPerfil" aria-describedby="turmaMeuPerfil">
+  <form id="formMeuPerfil">
+    <header>
+      <div>
+        <h2 id="tituloMeuPerfil">Meu perfil</h2>
+        <p id="turmaMeuPerfil"></p>
+      </div>
+      <button type="button" id="fecharMeuPerfil" aria-label="Fechar perfil" autofocus>×</button>
+    </header>
+    <p id="estadoMeuPerfil" role="status"></p>
+    <fieldset id="camposMeuPerfil" hidden>
+      <div class="pf-identidade">
+        <span id="avatarMeuPerfil" aria-hidden="true"></span>
+        <div>
+          <strong id="nomeMeuPerfil"></strong>
+          <div class="pf-foto">
+            <input type="file" accept="image/jpeg,image/png,image/webp" id="arquivoMeuPerfil" hidden>
+            <button type="button" id="escolherMeuPerfil">Adicionar foto</button>
+            <button type="button" id="removerMeuPerfil" hidden>Remover foto</button>
+            <button type="button" id="desfazerMeuPerfil" hidden>Desfazer</button>
+          </div>
+          <p id="dicaMeuPerfil">JPG, PNG ou WebP de até 5 MB.</p>
+        </div>
+      </div>
+      <label for="telefoneMeuPerfil">Telefone com DDD</label>
+      <input type="tel" id="telefoneMeuPerfil" autocomplete="tel" maxlength="30" placeholder="(46) 99999-0000">
+      <div class="pf-dupla">
+        <div>
+          <label for="nascimentoMeuPerfil">Data de nascimento</label>
+          <input type="date" id="nascimentoMeuPerfil" autocomplete="bday">
+        </div>
+        <div>
+          <label for="posicaoMeuPerfil">Posição</label>
+          <select id="posicaoMeuPerfil">
+            <option value="">Não informada</option>
+            <option>Goleiro</option>
+            <option>Zagueiro</option>
+            <option>Lateral</option>
+            <option>Meia</option>
+            <option>Atacante</option>
+          </select>
+        </div>
+      </div>
+      <p class="pf-escopo">As alterações valem apenas para esta turma. Para corrigir outros dados, fale com o administrador.</p>
+    </fieldset>
+    <p id="erroMeuPerfil" role="alert"></p>
+    <footer>
+      <button type="button" id="cancelarMeuPerfil">Cancelar</button>
+      <button type="button" id="repetirMeuPerfil" hidden>Tentar novamente</button>
+      <button type="submit" id="salvarMeuPerfil" disabled>Salvar alterações</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog class="janela-time" id="dialogAcesso" aria-labelledby="tituloAcesso">
   <form id="formAcesso">
     <header>
@@ -3012,6 +3877,7 @@
     <button type="button" id="centralNovas" aria-pressed="false">Não lidas</button>
     <button type="button" id="centralLer" hidden>Marcar todas como lidas</button>
   </div>
+  <div id="centralResposta" role="status" aria-live="polite"></div>
   <div id="centralCorpo">
     <div id="centralEstado" role="status"></div>
     <button type="button" id="centralRepetir" hidden>Tentar novamente</button>
@@ -3024,14 +3890,608 @@
 </dialog>
 
 
-<script src="js/utils.js"></script>
-<script src="js/api.js"></script>
-<script src="js/usuarios.js?v=20261227-lembretes"></script>
-<script src="js/jogadores.js"></script>
-<script src="js/financeiro.js?v=20261228-fechamento"></script>
-<script src="js/jogos.js?v=20261227-central"></script>
-<script src="js/relatorios.js?v=20261226-ferias"></script>
-<script src="js/dashboard.js"></script>
+<script src="js/utils.js?v=20261230-painel2"></script>
+<script src="js/api.js?v=20261231-sessao1"></script>
+<script src="js/usuarios.js?v=20261230-painel2"></script>
+<script src="js/jogadores.js?v=20261231-sessao1"></script>
+<script src="js/financeiro.js?v=20261230-painel2"></script>
+<script src="js/jogos.js?v=20261230-painel2"></script>
+<script src="js/relatorios.js?v=20261230-painel2"></script>
+<script src="js/dashboard.js?v=20261230-painel2"></script>
+
+<script>
+// Votação e coleção do craque em Ranking e Meu Painel.
+const craquesUI=(()=>{
+  const el=id=>document.getElementById("cp"+id)
+  const janela=el("Modal"),conteudo=el("Conteudo"),aviso=el("Mensagem")
+  const prazo=new Intl.DateTimeFormat("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"America/Sao_Paulo"})
+  const data=j=>j.dia.split("-").reverse().join("/")
+  const placar=j=>j.placar_a==null?"":j.placar_a+" × "+j.placar_b
+  const contagem=c=>c.votos+" de "+c.total+(c.total===1?" voto":" votos")
+  const pessoa=c=>[c.posicao,c.camisa && "Camisa "+c.camisa].filter(Boolean).join(" · ")
+  const atleta=()=>acessos.atletaVinculado()
+  const ativo=()=>localStorage.getItem("token")
+  const abas=["Presenca","Jogos","Mensal","Colecao","Ranking"]
+  let pedidoFoto=null,meses=[],mesSelecionado=null,periodoPresenca="geral"
+  let sessao=null,detalhe=0,aba=abas[0],jogos=[],timer,delta=0,cadastrando=false
+  const valida=(s=sessao)=>!!s && s===sessao && s.token===ativo() && s.turma===acessos.turmaId() &&
+    acessos.podeVer(s.tela) && document.getElementById(s.tela).classList.contains("ativa")
+  function no(tag,texto,classe){
+    const n=document.createElement(tag)
+    if(texto!=null) n.textContent=texto
+    if(classe) n.className=classe
+    return n
+  }
+  function botao(texto,acao,destaque=false){
+    const b=no("button",texto,destaque?"cp-primario":"")
+    b.type="button"
+    b.onclick=acao
+    return b
+  }
+  function sair(){
+    detalhe++
+    pedidoFoto?.abort()
+    pedidoFoto=null
+    cadastrando=false
+    if(janela.open) janela.close()
+    conteudo.replaceChildren()
+    aviso.textContent=""
+    el("Fechar").disabled=false
+  }
+  function limpar(){
+    clearTimeout(timer)
+    sair()
+    sessao=null
+    jogos=[]
+    meses=[]
+    mesSelecionado=null
+    for(const area of [el("MesPainel"),el("MesAtleta")]){
+      area.hidden=true
+      area.replaceChildren()
+    }
+    el("Lista").replaceChildren()
+    rankingPresencaUI.limpar()
+    el("Estado").textContent=el("Turma").textContent=el("Chamada").textContent=""
+    el("Atualizar").disabled=false
+    el("Ir").textContent="Ver votações"
+    el("Ir").onclick=()=>ir()
+    el("Meus").textContent=el("Colecao").textContent="Meus cards"
+  }
+  function modal(titulo){
+    sair()
+    el("Titulo").textContent=titulo
+    janela.showModal()
+  }
+  el("Fechar").onclick=sair
+  janela.addEventListener("cancel",e=>{
+    e.preventDefault()
+    if(!cadastrando) sair()
+  })
+  function resumo(j){
+    return [data(j),j.hora,j.confronto,placar(j)].filter(Boolean).join(" · ")
+  }
+  async function votar(j){
+    if(!valida() || !j.pode_votar) return
+    const s=sessao
+    modal("Escolha o craque")
+    const v=detalhe
+    const atual=()=>valida(s) && v===detalhe && janela.open
+    const rota="/craques/"+s.turma+"/"+j.jogo_id
+    conteudo.append(no("p",resumo(j)),no("p","Seu voto é secreto e não pode ser alterado."))
+    aviso.textContent="Carregando participantes…"
+    try{
+      const lista=await apiGet(rota+"/candidatos")
+      if(!atual()) return
+      aviso.textContent=""
+      const opcoes=no("div",null,"cp-opcoes")
+      opcoes.setAttribute("role","radiogroup")
+      opcoes.setAttribute("aria-label","Atletas da partida")
+      let alvo=null
+      const radios=[]
+      const confirmar=botao("Confirmar voto",async()=>{
+        if(!alvo || cadastrando || !atual()) return
+        if(Date.now()+delta>=Date.parse(j.encerra_em)) return carregar(s.tela,{jogo:j.jogo_id})
+        cadastrando=true
+        el("Fechar").disabled=confirmar.disabled=true
+        radios.forEach(r=>r.disabled=true)
+        aviso.textContent="Registrando voto…"
+        try {
+          await apiPost(rota+"/voto",{jogador_id:alvo.id})
+          if(!atual()) return
+          sair()
+          mostrarToast("Voto registrado! O resultado será divulgado ao fim da votação.")
+          clubes.atualizarCentral()
+          await carregar(s.tela,{jogo:j.jogo_id})
+        } catch(e) {
+          if(!atual()) return
+          cadastrando=false
+          el("Fechar").disabled=false
+          aviso.textContent=e.erro || "Não foi possível confirmar o voto. Feche e atualize antes de tentar novamente."
+          confirmar.textContent="Atualizar votação"
+          confirmar.disabled=false
+          confirmar.onclick=()=>carregar(s.tela,{jogo:j.jogo_id})
+        }
+      },true)
+      confirmar.disabled=true
+      for(const c of lista){
+        const linha=no("label",null,"cp-atleta")
+        const foto=no("span",c.nome.trim().slice(0,1).toUpperCase(),"cp-foto")
+        foto.setAttribute("aria-hidden","true")
+        if(c.foto_url){
+          const img=no("img")
+          img.alt=""
+          img.referrerPolicy="no-referrer"
+          img.onload=()=>foto.replaceChildren(img)
+          img.src=c.foto_url
+        }
+        const info=no("span")
+        info.append(no("strong",c.nome),no("small",pessoa(c)))
+        const escolha=no("input")
+        escolha.type="radio"
+        escolha.name="cpEscolha"
+        escolha.value=String(c.id)
+        escolha.onchange=()=>{
+          if(!escolha.checked || cadastrando) return
+          alvo=c
+          confirmar.disabled=false
+          confirmar.textContent="Confirmar voto em "+c.nome
+        }
+        radios.push(escolha)
+        linha.append(foto,info,escolha)
+        opcoes.append(linha)
+      }
+      const barra=no("div",null,"cp-acoes")
+      barra.append(confirmar)
+      conteudo.append(opcoes,barra)
+    }catch(e){
+      if(atual()) aviso.textContent=e.erro || "Não foi possível carregar os participantes. Feche e atualize."
+    }
+  }
+  const nomeMes=mes=>{
+    const [ano,n]=mes.split("-")
+    const nome=new Date(Date.UTC(+ano,+n-1,1)).toLocaleString("pt-BR",{month:"long",timeZone:"UTC"})
+    return nome[0].toUpperCase()+nome.slice(1)+" de "+ano
+  }
+  const conquistas=c=>c.titulos+(c.titulos===1?" título":" títulos")+" · "+c.votos+(c.votos===1?" voto":" votos")
+  const lideres=m=>m.ordem.filter(a=>a.lugar===1)
+  function destacarMes(){
+    const area=el(sessao.tela==="painel"?"MesPainel":"MesAtleta")
+    const m=meses.find(x=>x.cards.length) || meses.find(x=>x.ordem.length)
+    if(!m) return
+    const primeiros=lideres(m)
+    const fotos=no("div",null,"cm-fotos")
+    fotos.setAttribute("aria-hidden","true")
+    for(const a of primeiros.slice(0,3)){
+      const rosto=no("span",a.nome.trim()[0]?.toUpperCase(),"cm-rosto")
+      if(a.foto_url){
+        const img=no("img")
+        img.alt=""
+        img.referrerPolicy="no-referrer"
+        img.onload=()=>rosto.replaceChildren(img)
+        img.src=a.foto_url
+      }
+      fotos.append(rosto)
+    }
+    const info=no("div",null,"cm-info")
+    const titulo=m.fechado?(primeiros.length>1?"Craques do mês":"Craque do mês"):"Liderança parcial"
+    info.append(no("small",titulo+" · "+nomeMes(m.mes)),no("strong",primeiros.map(a=>a.nome).join(", ")),
+      no("span",conquistas(primeiros[0])+(primeiros.length>1?" por atleta":"")))
+    const irMes=botao("Ver classificação",()=>ir(null,"Mensal",m.mes))
+    area.replaceChildren(fotos,info,irMes)
+    area.hidden=false
+  }
+  function classificacaoMensal(lista,mes){
+    const estado=el("Estado")
+    const m=meses.find(x=>x.mes===mes) || meses[0]
+    if(!m){
+      estado.textContent="A disputa começa com a primeira votação de uma partida da turma."
+      return
+    }
+    mesSelecionado=m.mes
+    estado.textContent="Vence quem somar mais títulos de craque da partida. O desempate usa todos os votos recebidos nos jogos do mês. Se o empate continuar, os líderes dividem o prêmio."
+    const filtro=no("label",null,"cm-seletor")
+    const opcoes=no("select")
+    for(const x of meses){
+      const op=no("option",nomeMes(x.mes))
+      op.value=x.mes
+      opcoes.append(op)
+    }
+    opcoes.value=m.mes
+    opcoes.onchange=()=>mostrar({mes:opcoes.value})
+    filtro.append(no("span","Mês da partida"),opcoes)
+    lista.append(filtro)
+    const situacao=m.fechado?(m.cards.length>1?"Título compartilhado":m.cards.length?"Resultado final":"Sem vencedor"):"Classificação parcial"
+    const descricao=m.pendentes?m.pendentes+(m.pendentes===1?" votação pendente":" votações pendentes"):
+      m.fechado?(m.cards.length?m.cards.map(a=>a.nome).join(", "):"Nenhum voto registrado"):"O prêmio será liberado após o fim do mês"
+    lista.append(no("h3",situacao),no("p",descricao+" · "+m.apuradas+(m.apuradas===1?" partida apurada":" partidas apuradas")))
+    for(const a of m.ordem){
+      const venceu=m.fechado && a.lugar===1
+      const linha=no("div",null,"cp-pos"+(venceu?" cm-ouro":""))
+      const dados=no("div")
+      dados.append(no("strong",a.nome+(a.meu?" (você)":"")),no("p",conquistas(a)))
+      linha.append(no("strong",a.lugar+"º"),dados)
+      if(venceu && a.meu) linha.append(botao("Ver meu card do mês",()=>abrirCard(m,a),true))
+      else if(venceu) linha.append(no("span","Craque do mês","cp-badge cp-premio"))
+      lista.append(linha)
+    }
+    const fim=meses.filter(x=>x.fechado)
+    if(!fim.length) return
+    const hist=no("details",null,"cm-historico")
+    hist.append(no("summary","Histórico mensal ("+fim.length+")"))
+    for(const x of fim){
+      const linha=no("div",null,"cp-pos")
+      const dados=no("div")
+      dados.append(no("strong",nomeMes(x.mes)),no("p",x.cards.map(a=>a.nome).join(", ") || "Sem vencedor"))
+      linha.append(dados,botao("Ver mês",()=>{
+        mostrar({mes:x.mes})
+        lista.scrollIntoView({block:"start"})
+      }))
+      hist.append(linha)
+    }
+    lista.append(hist)
+  }
+
+  // Imagem local 9:16. Só os dados da conquista entram no arquivo.
+  function arte(j,c,foto){
+    const mensal=!!j.mes
+    const quadro=no("canvas")
+    quadro.width=1080
+    quadro.height=1920
+    quadro.setAttribute("role","img")
+    quadro.setAttribute("aria-label",mensal?["Craque do mês",c.nome,j.turma,nomeMes(j.mes),conquistas(c)].join(" · "):["Craque da partida",c.nome,j.turma,data(j),placar(j),contagem(c)].filter(Boolean).join(" · "))
+    const ctx=quadro.getContext("2d")
+    const ouro=ctx.createLinearGradient(90,0,990,0)
+    ;[[0,"#be8534"],[.24,"#ffe097"],[.54,"#fff1c0"],[.75,"#e4b25b"],[1,"#f9db98"]].forEach(([p,cor])=>ouro.addColorStop(p,cor))
+    const fundo=ctx.createRadialGradient(540,675,12,540,700,1120)
+    fundo.addColorStop(0,mensal?"#15886a":"#1959b7")
+    fundo.addColorStop(.55,mensal?"#084237":"#0c2859")
+    fundo.addColorStop(1,mensal?"#041923":"#040e22")
+    ctx.fillStyle=fundo
+    ctx.fillRect(0,0,1080,1920)
+    function texto(t,y,n,cor="#fff",peso=700,largura=870){
+      ctx.font=peso+" "+n+"px Arial, sans-serif"
+      ctx.fillStyle=cor
+      ctx.textAlign="center"
+      ctx.fillText(String(t),540,y,largura)
+    }
+    function forma(pontos,cor,borda,largura=1){
+      ctx.beginPath()
+      pontos.forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y))
+      ctx.closePath()
+      if(cor){ctx.fillStyle=cor;ctx.fill()}
+      if(borda){ctx.lineWidth=largura;ctx.strokeStyle=borda;ctx.stroke()}
+    }
+    for(let i=-6;i<=9;i++) forma([[i*170,0],[i*170+58,0],[i*170-490,1390],[i*170-550,1390]],"#ffffff05")
+    for(let i=0;i<14;i++){
+      ctx.beginPath()
+      ctx.ellipse(540,718,399+i*26,350+i*19,-.34,0,Math.PI*2)
+      ctx.strokeStyle=i===4?"#ffdc8a88":"#c2deff1a"
+      ctx.lineWidth=i===4?3:1.6
+      ctx.stroke()
+    }
+    const moldura=m=>[[m+56,m],[1024-m,m],[1080-m,m+56],[1080-m,1864-m],[1024-m,1920-m],[m+56,1920-m],[m,1864-m],[m,m+56]]
+    forma(moldura(31),null,ouro,5)
+    forma(moldura(48),null,"#ffdc8a70",1.5)
+    texto("S Y N G E S T",151,42,ouro,900)
+    texto("CRAQUE",295,141,"#fff",900)
+    texto(mensal?"D O   M Ê S":"D A   P A R T I D A",369,50,ouro,800)
+    if(foto){
+      const lado=Math.min(foto.naturalWidth,foto.naturalHeight)
+      const x=(foto.naturalWidth-lado)/2, y=(foto.naturalHeight-lado)/2
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(540,715,302,0,Math.PI*2)
+      ctx.fillStyle="#0c2754"
+      ctx.fill()
+      ctx.strokeStyle=ouro
+      ctx.lineWidth=10
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(540,715,288,0,Math.PI*2)
+      ctx.clip()
+      ctx.imageSmoothingQuality="high"
+      ctx.drawImage(foto,x,y,lado,lado,252,427,576,576)
+      ctx.restore()
+    }else{
+      // Camisa dourada desenhada a partir do número registrado no dia do jogo.
+      ctx.save()
+      ctx.translate(540,715)
+      ctx.rotate(-.075)
+      ctx.translate(-540,-715)
+      const malha=ctx.createLinearGradient(235,495,842,900)
+      ;["#dda044","#fff1b4","#efbe65","#ffe5a0","#c38734"].forEach((cor,i)=>malha.addColorStop(i/4,cor))
+      const uniforme=[[461,468],[540,481],[619,468],[782,527],[893,705],[756,783],[697,698],[713,978],[540,994],[367,978],[383,698],[324,783],[187,705],[298,527]]
+      ctx.shadowColor="#000a"
+      ctx.shadowBlur=42
+      ctx.shadowOffsetY=24
+      forma(uniforme,malha,"#fff1c0",4)
+      ctx.shadowColor="transparent"
+      ctx.clip()
+      for(let x=172;x<900;x+=34){ctx.fillStyle="#ffffff1b";ctx.fillRect(x,440,13,580)}
+      forma([[163,652],[356,760],[327,787],[149,690]],"#0c2754")
+      forma([[917,652],[724,760],[753,787],[931,690]],"#0c2754")
+      ctx.beginPath()
+      ctx.ellipse(540,454,96,77,0,0,Math.PI*2)
+      ctx.fillStyle="#102952"
+      ctx.fill()
+      const iniciais=c.nome.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join("").toUpperCase()
+      texto("S Y N G E S T",618,34,"#162d55",800,274)
+      texto(c.camisa || iniciais,892,287,"#0a2147",900,300)
+      ctx.restore()
+    }
+    texto(c.nome.toUpperCase(),1136,90,"#fff",900)
+    texto([c.posicao,c.camisa && "Camisa "+c.camisa].filter(Boolean).join("  ·  "),1204,42,"#c6dfff",500)
+    texto(j.turma,1301,56,ouro,700)
+    if(mensal){
+      texto(nomeMes(j.mes).toUpperCase(),1403,56,"#fff",800)
+      ctx.fillStyle=ouro
+      ctx.fillRect(159,1470,762,3)
+      texto(c.titulos+(c.titulos===1?" vez craque da partida":" vezes craque da partida"),1575,62,ouro,800)
+      texto(c.votos+(c.votos===1?" VOTO NO MÊS":" VOTOS NO MÊS"),1652,42,"#d8f1e9",700)
+      texto(j.cards.length>1?"TÍTULO COMPARTILHADO":"DESTAQUE DA TURMA",1740,38,"#fff",700)
+      texto("SYNGEST   /   EDIÇÃO MENSAL   /   "+j.mes.slice(0,4),1831,27,ouro,600)
+      return quadro
+    }
+    texto([data(j),j.confronto].filter(Boolean).join("  ·  "),1378,40,"#e6f1ff",500)
+    if(placar(j)) texto(placar(j),1485,78)
+    ctx.fillStyle=ouro
+    ctx.fillRect(159,1544,762,3)
+    texto(contagem(c),1652,68,ouro,800)
+    texto(j.cards.length>1?"PREMIAÇÃO COMPARTILHADA":"ELEITO PELOS ATLETAS",1723,33,"#dae7ff",600)
+    texto("EDIÇÃO "+j.dia.slice(0,4)+"   /   JOGO "+j.jogo_id,1831,27,ouro,600)
+    return quadro
+  }
+  async function fotoDoCard(s,c,signal){
+    const res=await fetch(API+"/meu-painel/"+s.turma+"/perfil",{
+      signal,cache:"no-store",headers:{Authorization:"Bearer "+s.token}
+    })
+    if(!res.ok) throw Error()
+    const perfil=await res.json()
+    // A versão do perfil identifica vínculo, jogador e revisão, nessa ordem.
+    if(signal.aborted || !valida(s) || Number(perfil.versao?.split(":")[1])!==c.id) throw Error()
+    if(!perfil.foto_url && !perfil.tem_foto) return null
+    if(!perfil.foto_url) throw Error()
+    const foto=no("img")
+    foto.crossOrigin="anonymous"
+    foto.referrerPolicy="no-referrer"
+    // O token do SYNGEST só vai para o perfil. A foto usa sua própria URL temporária.
+    await new Promise((resolve,reject)=>{
+      signal.addEventListener("abort",()=>{foto.removeAttribute("src");reject()},{once:true})
+      foto.onload=resolve
+      foto.onerror=reject
+      foto.src=perfil.foto_url
+    })
+    if(!foto.naturalWidth || !foto.naturalHeight) throw Error()
+    return foto
+  }
+  async function abrirCard(j,c){
+    if(!c.meu || !valida()) return
+    modal(j.mes?"Meu card de craque do mês":"Meu card colecionável")
+    const s=sessao,v=detalhe
+    const atual=()=>valida(s) && detalhe===v && janela.open
+    const pedido=pedidoFoto=new AbortController()
+    const limite=setTimeout(()=>pedido.abort(),6000)
+    aviso.textContent="Preparando seu card…"
+    let imagem
+    try{
+      const foto=await fotoDoCard(s,c,pedido.signal)
+      if(!atual()) return
+      imagem=arte(j,c,foto)
+      aviso.textContent=foto?"":"Adicione uma foto em Meu perfil para vê-la no card."
+    }catch{
+      if(!atual()) return
+      imagem=arte(j,c)
+      aviso.textContent="Não foi possível carregar sua foto. Reabra o card para tentar de novo."
+    }finally{
+      clearTimeout(limite)
+      if(pedidoFoto===pedido) pedidoFoto=null
+    }
+    const acoes=no("div",null,"cp-acoes")
+    const nome=j.mes?"syngest-craque-do-mes-"+j.mes+".png":"syngest-craque-"+j.dia+"-"+j.jogo_id+".png"
+    const baixar=botao("Baixar PNG",()=>{
+      const link=no("a")
+      link.href=imagem.toDataURL("image/png")
+      link.download=nome
+      conteudo.append(link)
+      link.click()
+      link.remove()
+    },true)
+    acoes.append(baixar)
+    conteudo.append(imagem,acoes)
+    if(navigator.canShare && navigator.share && typeof File!=="undefined"){
+      imagem.toBlob(blob=>{
+        if(!blob || !atual() || !imagem.isConnected) return
+        const dados={files:[new File([blob],nome,{type:"image/png"})]}
+        if(navigator.canShare(dados)) acoes.append(botao("Compartilhar",async()=>{
+          try {await navigator.share(dados)}
+          catch(e){if(e.name!=="AbortError" && imagem.isConnected) aviso.textContent="Baixe a imagem e compartilhe pela galeria."}
+        }))
+      },"image/png")
+    }
+  }
+
+  const meus=()=>[...meses,...jogos].filter(j=>j.cards?.some(c=>c.meu))
+  function linha(j){
+    const item=no("article",null,"cp-jogo")
+    const info=no("div")
+    info.append(no("h3",resumo(j)))
+    if(j.local_jogo) info.append(no("p",j.local_jogo))
+    item.append(info)
+    if(!j.encerrada){
+      info.append(no("p","Até "+prazo.format(new Date(j.encerra_em))+" · Brasília"))
+      if(j.pode_votar) item.append(botao("Votar no craque",()=>votar(j),true))
+      else item.append(no("span",j.votou?"Voto registrado":"Votação em andamento","cp-badge"))
+    }else if(!j.cards?.length){
+      item.append(no("span","Encerrada sem votos","cp-badge"))
+    }else{
+      const titulo=j.cards.length>1?"Empate · ":"Craque · "
+      info.append(no("strong",titulo+j.cards.map(c=>c.nome).join(", ")))
+      info.append(no("p",contagem(j.cards[0])+(j.cards.length>1?" para cada atleta":"")))
+      const meu=j.cards.find(c=>c.meu)
+      if(meu) item.append(botao("Ver meu card",()=>abrirCard(j,meu),true))
+      else item.append(no("span","Resultado final","cp-badge cp-premio"))
+    }
+    return item
+  }
+  function premiados(lista){
+    const porAtleta=new Map()
+    for(const j of jogos) for(const c of j.cards || []){
+      const atleta=porAtleta.get(c.id) || {nome:c.nome,total:0}
+      atleta.total++
+      porAtleta.set(c.id,atleta)
+    }
+    const ordem=[...porAtleta.values()].sort((a,b)=>b.total-a.total || a.nome.localeCompare(b.nome,"pt-BR"))
+    let pos=0
+    ordem.forEach((a,i)=>{
+      if(!i || ordem[i-1].total!==a.total) pos=i+1
+      const linha=no("div",null,"cp-pos")
+      linha.append(no("strong",pos+"º"),no("div",a.nome),no("span",a.total+(a.total===1?" título":" títulos"),"cp-badge cp-premio"))
+      lista.append(linha)
+    })
+    el("Estado").textContent=ordem.length?"Premiações da turma em todas as temporadas.":"O ranking começa com o primeiro craque eleito."
+  }
+  function selecionarAba(nova){
+    aba=nova
+    for(const a of abas) el(a).setAttribute("aria-pressed",String(aba===a))
+    el("Lista").hidden=aba==="Presenca"
+    el("PainelPresenca").hidden=true
+  }
+  function mostrar(destino={}){
+    if(!valida()) return
+    const pendentes=jogos.filter(j=>j.pode_votar)
+    const colecao=meus()
+    if(sessao.tela!=="ranking") destacarMes()
+    if(sessao.tela==="painel") return
+    if(sessao.tela==="meuPainel"){
+      el("Chamada").textContent=pendentes.length ?
+        pendentes.length+(pendentes.length===1?" votação esperando seu voto.":" votações esperando seu voto.") :
+        colecao.length ? "Você conquistou "+colecao.length+(colecao.length===1?" card nesta turma.":" cards nesta turma.") :
+        "Confira os resultados e colecione suas conquistas."
+      el("Ir").textContent=pendentes.length?"Votar agora":"Ver votações"
+      el("Ir").onclick=()=>ir(pendentes[0]?.jogo_id)
+      el("Meus").textContent=colecao.length?"Meus cards ("+colecao.length+")":"Meus cards"
+      return
+    }
+    const lista=el("Lista")
+    lista.replaceChildren()
+    el("Colecao").hidden=!atleta()
+    el("Colecao").textContent="Meus cards ("+colecao.length+")"
+    if(aba==="Mensal") return classificacaoMensal(lista,destino.mes || mesSelecionado)
+    if(aba==="Ranking") return premiados(lista)
+    if(aba==="Colecao"){
+      el("Estado").textContent=colecao.length?"Suas conquistas nesta turma. Toque em um card para abrir.":"Quando você for eleito, o card da partida aparecerá aqui."
+      const grade=no("div",null,"cp-grid")
+      for(const j of colecao){
+        const c=j.cards.find(a=>a.meu)
+        const b=botao("",()=>abrirCard(j,c))
+        b.className=j.mes?"cp-mini cm-colecao":"cp-mini"
+        b.append(no("span",j.mes?"CRAQUE DO MÊS":"CRAQUE DA PARTIDA"),no("strong",c.nome),no("span",j.turma),
+          no("span",j.mes?nomeMes(j.mes):resumo(j)),no("span",(j.mes?conquistas(c):contagem(c))+" · Abrir card →"))
+        grade.append(b)
+      }
+      lista.append(grade)
+      return
+    }
+    const alvo=jogos.find(j=>j.jogo_id===destino.jogo)
+    const estado=el("Estado")
+    estado.textContent=jogos.length?"Voto secreto por 24 horas. Só quem jogou pode votar, uma vez e em outro atleta.":
+      "A votação abre ao finalizar um jogo com pelo menos dois atletas cadastrados em campo."
+    if(destino.jogo && !alvo) estado.textContent="Esta votação não está disponível nesta turma."
+    const itens=alvo ? [alvo,...jogos.filter(j=>j!==alvo)] : jogos
+    let pos=0
+    function lote(){
+      const fim=Math.min(pos+12,itens.length)
+      while(pos<fim){
+        const j=itens[pos++],card=linha(j)
+        if(j===alvo) card.classList.add("cp-foco")
+        lista.append(card)
+      }
+      if(pos<itens.length){
+        const mais=botao("Ver mais partidas",()=>{mais.remove();lote()})
+        lista.append(mais)
+      }
+    }
+    lote()
+    if(alvo){
+      el("Zona").scrollIntoView({block:"start"})
+      if(destino.abrir && alvo.pode_votar) votar(alvo)
+    }
+  }
+  async function carregar(tela,destino={}){
+    const s={tela,token:ativo(),turma:acessos.turmaId()}
+    limpar()
+    if(!s.token || !s.turma) return
+    sessao=s
+    if(!valida(s)) return
+    selecionarAba(destino.aba || (tela==="ranking" && !destino.jogo ? abas[0] : "Jogos"))
+    const msg=el(tela==="ranking"?"Estado":"Chamada")
+    el("Turma").textContent=acessos.turmaNome() || ""
+    el("Colecao").hidden=!atleta()
+    el("Atualizar").disabled=true
+    msg.textContent=aba==="Presenca"?"Consultando presenças…":"Consultando votações…"
+    try{
+      if(aba==="Presenca"){
+        periodoPresenca=destino.periodo || "geral"
+        const dados=await apiGet("/ranking/"+s.turma+"?periodo="+encodeURIComponent(periodoPresenca))
+        if(!valida(s)) return
+        if(Array.isArray(dados)){
+          msg.textContent="O servidor ainda precisa da atualização do ranking de presença."
+          return
+        }
+        if(!Array.isArray(dados?.atletas) || dados.periodo!==periodoPresenca) throw Error()
+        msg.textContent=""
+        rankingPresencaUI.mostrar(dados,(periodo,foco)=>{
+          if(valida(s)) return carregar("ranking",{aba:"Presenca",periodo,foco})
+        },destino.foco)
+        return
+      }
+      const r=await apiGet("/craques/"+s.turma+(tela==="ranking"?"":"?painel="+tela))
+      if(!valida(s)) return
+      if(!Array.isArray(r?.jogos) || !Number.isFinite(r.agora)) throw Error()
+      meses=Array.isArray(r.meses)?r.meses:[]
+      jogos=r.jogos
+      delta=r.agora-Date.now()
+      mostrar(destino)
+      const abertas=jogos.filter(j=>!j.encerrada)
+      const prazos=abertas.map(j=>Date.parse(j.encerra_em))
+      if(meses.some(m=>!m.fechado) && r.virada) prazos.push(Date.parse(r.virada))
+      if(prazos.length){
+        const proxima=Math.min(...prazos)
+        function rever(){
+          if(!valida(s)) return
+          if(cadastrando || janela.open){timer=setTimeout(rever,2000);return}
+          carregar(tela,{aba,mes:mesSelecionado})
+        }
+        timer=setTimeout(rever,Math.min(2147483647,Math.max(3500,proxima-r.agora+250)))
+      }
+    }catch{
+      if(valida(s)) msg.textContent=aba==="Presenca"?"Não foi possível carregar as presenças. Toque em Atualizar.":"Votações indisponíveis. Tente novamente em Ranking."
+    }finally{
+      if(valida(s)) el("Atualizar").disabled=false
+    }
+  }
+  function ir(jogo,opcao="Jogos",mes){
+    return mostrarSecao("ranking",false,{jogo,aba:opcao,mes,abrir:true})
+  }
+  el("Ir").onclick=()=>ir()
+  el("Meus").onclick=()=>ir(null,"Colecao")
+  el("Atualizar").onclick=()=>carregar("ranking",{aba,mes:mesSelecionado,periodo:periodoPresenca})
+  for(const a of abas) el(a).onclick=()=>{
+    if(!valida() || a===aba) return
+    if(a==="Presenca" || aba==="Presenca" || el("Atualizar").disabled)
+      return carregar("ranking",{aba:a,mes:mesSelecionado})
+    selecionarAba(a)
+    mostrar()
+  }
+  window.addEventListener("storage",e=>{
+    if(!e.key || e.key==="token" || e.key==="turmaSelecionada") limpar()
+  })
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden && valida() && !janela.open) carregar(sessao.tela,{aba,mes:mesSelecionado,periodo:periodoPresenca})
+  })
+  return {carregar,limpar,ir}
+})()
+</script>
 
 <script>
 const abaCompeticao = (() => {
@@ -3928,44 +5388,81 @@ const abaCompeticao = (() => {
 })()
 
 // 🔐 LOGIN
+const ocultarSenhaLogin = (() => {
+  const campo = document.getElementById("senha")
+  const botao = document.getElementById("verSenhaLogin")
+
+  function definirVisibilidade(visivel){
+    campo.type = visivel ? "text" : "password"
+    botao.title = visivel ? "Ocultar senha" : "Mostrar senha"
+    botao.setAttribute("aria-label", botao.title)
+  }
+
+  const ocultar = () => definirVisibilidade(false)
+  botao.addEventListener("mousedown", evento => evento.preventDefault())
+  botao.addEventListener("click", () => definirVisibilidade(campo.type === "password"))
+  document.getElementById("esqueciMinhaSenha").addEventListener("click", ocultar)
+  document.getElementById("instalarLogin").addEventListener("click", ocultar)
+  document.addEventListener("visibilitychange", () => { if(document.hidden) ocultar() })
+  window.addEventListener("pagehide", ocultar)
+  return ocultar
+})()
+
+function limparSenhaLogin(){
+  ocultarSenhaLogin()
+  document.getElementById("senha").value = ""
+  document.getElementById("aceiteLgpd").checked = false
+}
+
+let loginEmCurso = null
+async function solicitarLogin(identificador,senha){
+  const controle = new AbortController()
+  loginEmCurso = controle
+  const prazo = setTimeout(() => controle.abort(),45000)
+  try {
+    const res = await fetch(API + "/login",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({identificador,senha}),
+      signal:controle.signal
+    })
+    const dados = await res.json()
+    if(!res.ok) throw new Error(dados.erro || "Erro no login")
+    return dados
+  } catch(erro) {
+    if(controle.signal.aborted) throw new Error("O login demorou demais. Confira sua conexão e tente novamente.")
+    if(erro instanceof SyntaxError || erro instanceof TypeError) throw new Error("Não foi possível conectar ao servidor. Tente novamente.")
+    throw erro
+  } finally {
+    clearTimeout(prazo)
+    if(loginEmCurso===controle) loginEmCurso=null
+  }
+}
+
 async function fazerLogin(){
-
-  let aceitou = document.getElementById("aceiteLgpd").checked
-
-  if(!aceitou){
+  ocultarSenhaLogin()
+  const btn = document.getElementById("btnLogin")
+  if(btn.disabled) return
+  if(!document.getElementById("aceiteLgpd").checked){
     mostrarToast("Você precisa aceitar os termos")
     return
   }
 
-  let btn = document.getElementById("btnLogin")
   btn.innerText = "Entrando..."
   btn.disabled = true
-
+  const sessao = capturarSessaoApi()
   try {
+    const identificador = document.getElementById("login").value.trim()
+    const senha = document.getElementById("senha").value
+    if(!identificador || !senha) throw new Error("Informe CPF ou e-mail e a senha")
 
-    let identificador = document.getElementById("login").value.trim()
-    let senha = document.getElementById("senha").value
-
-    if(!identificador || !senha){
-      throw new Error("Informe CPF ou e-mail e a senha")
+    const dados = await solicitarLogin(identificador,senha)
+    if(!sessao.atual()) return
+    if(!dados?.primeiroAcesso && (!dados?.token || !dados.usuario?.id)){
+      throw new Error("Não foi possível iniciar a sessão. Tente novamente.")
     }
-
-    let res = await fetch(API + "/login", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        identificador,
-        senha
-      })
-    })
-
-    let dados = await res.json()
-
-    if(!res.ok){
-      throw new Error(dados.erro || "Erro no login")
-    }
+    limparSenhaLogin()
+    novaSessaoApi()
 
     // 🔥 PRIMEIRO ACESSO
     if(dados.primeiroAcesso){
@@ -3982,6 +5479,7 @@ async function fazerLogin(){
       return
     }
 
+    localStorage.removeItem("usuarioTemp")
     // 🔥 SALVA USUÁRIO
     localStorage.setItem(
       "usuarioLogado",
@@ -4508,7 +6006,7 @@ const clubes = (() => {
   }
 
   function painel() {
-    if (!admin() || !document.body.dataset.tipoGestao) {
+    if (!admin() || !document.body.dataset.tipoGestao || !el("painel").classList.contains("ativa") || el("painel").hasAttribute("data-aguardando")) {
       return
     }
     const tudo=[...jogosAgendados,...historicoJogos]
@@ -4621,6 +6119,8 @@ const clubes = (() => {
       cancelamento:["Jogo cancelado","M12 2a10 10 0 1 0 .01 0M9 9l6 6m0-6-6 6"],
       lembrete:["Vai jogar?","M12 2a10 10 0 1 0 .01 0M12 6v6l4 2"],
       vaga:["Sua vaga foi confirmada","M12 2a10 10 0 1 0 .01 0M7 12l3 3 7-7"],
+      craque_votar:["Vote no craque da partida","M6 3h12v6a6 6 0 0 1-12 0zM6 5H2a7 7 0 0 0 5 7M18 5h4a7 7 0 0 1-5 7M12 15v6M7 21h10"],
+      craque_resultado:["Resultado do craque da partida","M6 3h12v6a6 6 0 0 1-12 0zM6 5H2a7 7 0 0 0 5 7M18 5h4a7 7 0 0 1-5 7M12 15v6M7 21h10"],
       avaliacao:["Avalie o jogo","M12 2l3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z"],
       aniversario:["Feliz aniversário!","M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C3 8 6 0 10 4l2 4c9 0 6-8 2-4z"],
       mensal_antes:["Lembrete de mensalidade","M4 6h16v15H4zM4 11h16M8 3v5m8-5v5M8 16h8"],
@@ -4649,6 +6149,7 @@ const clubes = (() => {
       if(janela.open) janela.close()
       lista.replaceChildren()
       estado.textContent=el("centralNome").textContent=""
+      informarResposta("","")
       repetir.hidden=ler.hidden=true
       atualizarSino()
     }
@@ -4676,6 +6177,8 @@ const clubes = (() => {
       else if(i.tipo==="pix_recusado") descricao=d.mes+" · "+d.motivo
       else if(!i.jogo_id) descricao="Vencimento em "+i.referencia+". Consulte suas mensalidades."
       else if(i.tipo==="cancelamento") descricao+=" — "+d.motivo
+      else if(i.tipo==="craque_votar") descricao+=" · Escolha seu destaque."
+      else if(i.tipo==="craque_resultado") descricao+=" · Veja quem venceu."
       else if(i.tipo==="avaliacao" && i.avaliada) titulo="Avaliação enviada"
       else if(i.tipo!=="avaliacao" && (final || cancelado)){
         titulo=cancelado?"Partida cancelada":"Partida finalizada"
@@ -4683,7 +6186,63 @@ const clubes = (() => {
       }
       return {titulo,descricao}
     }
-    function linha(i){
+    function informarResposta(texto,estado){
+      const aviso=el("centralResposta")
+      aviso.textContent=texto
+      aviso.dataset.estado=estado
+    }
+    async function responder(i,resposta){
+      const s=atual
+      if(!valida(s) || !janela.open || gravando || !itens.includes(i) || !i.detalhe.revisao) return
+      const v=++versao
+      gravando=true
+      desenhar()
+      informarResposta("Registrando sua resposta…","enviando")
+      try {
+        const dados=await apiPut("/central/"+s.id+"/resposta",{
+          aviso:i.id,jogo:i.jogo_id,turma:s.id,revisao:i.detalhe.revisao,resposta
+        })
+        if(!valida(s) || v!==versao) return
+        const p=dados?.presenca
+        if(!dados?.ok || ![resposta,"ESPERA"].includes(p?.resposta)) throw Error("Confira a resposta em Jogos.")
+        for(const item of itens) {
+          if(item.jogo_id===i.jogo_id && item.detalhe?.revisao){
+            item.lida=true
+            delete item.detalhe.revisao
+          }
+        }
+        const texto=i.detalhe.quando+" · "+vagasJogo.mensagem(p)
+        informarResposta(texto,"ok")
+        if(!janela.open) mostrarToast(texto)
+        atualizarPresencaAviso(s.id,i.jogo_id)
+      } catch(e){
+        if(!valida(s) || v!==versao) return
+        const texto=e?.erro || (!(e instanceof TypeError) && e?.message) || "Não foi possível verificar a resposta. Confira em Jogos."
+        informarResposta(texto,"erro")
+        if(!janela.open) mostrarToast(texto,"error")
+      } finally {
+        if(valida(s) && v===versao){
+          gravando=false
+          desenhar()
+          consultar()
+        }
+      }
+    }
+
+    function botoesPresenca(i){
+      const grupo=criar("div",null,"cn-resposta")
+      grupo.setAttribute("role","group")
+      grupo.setAttribute("aria-label","Vai jogar em "+i.detalhe.quando+"?")
+      for(const [rotulo,resposta] of [["Vou","CONFIRMADO"],["Não vou","RECUSADO"]]){
+        const b=criar("button",rotulo)
+        b.type="button"
+        b.disabled=gravando
+        b.onclick=()=>responder(i,resposta)
+        grupo.append(b)
+      }
+      return grupo
+    }
+    function linha(i,comResposta){
       const item=criar("li"), botao=criar("button",null,"cn-item")
       const icone=criar("span",null,"cn-icone"),texto=criar("span",null,"cn-texto")
       const {titulo,descricao}=textoAviso(i)
@@ -4706,6 +6265,11 @@ const clubes = (() => {
         b.onclick=()=>marcar([i.id])
         item.append(b)
       }
+      if(i.detalhe?.revisao && !comResposta.has(i.jogo_id)){
+        comResposta.add(i.jogo_id)
+        item.classList.add("cn-jogo")
+        item.append(botoesPresenca(i))
+      }
       return item
     }
     function desenhar(){
@@ -4719,7 +6283,8 @@ const clubes = (() => {
       ler.disabled=gravando
       repetir.hidden=true
       estado.textContent=!pronta?"Carregando notificações…":exibidas.length?"":novas?"Você leu todas as notificações.":"Nenhuma notificação nos últimos 30 dias."
-      lista.replaceChildren(...exibidas.map(linha))
+      const comResposta=new Set()
+      lista.replaceChildren(...exibidas.map(i=>linha(i,comResposta)))
     }
     async function requisicao(s,ids){
       const res=await fetch(API+"/central/"+s.id+(ids?"/lidas":"/sincronizar"),{
@@ -4786,6 +6351,7 @@ const clubes = (() => {
       if(!valida(s) || !janela.open) return
       janela.close()
       try {
+        if(i.tipo.startsWith("craque_")) return await craquesUI.ir(i.jogo_id)
         if(i.tipo==="comprovante"){
           if(acessos.administrador() && acessos.mensalista()) await mostrarSecao("financeiro",true)
           return
@@ -4837,6 +6403,7 @@ const clubes = (() => {
     function abrir(){
       if(!valida(atual)) return
       novas=false
+      if(!gravando) informarResposta("","")
       el("centralNome").textContent=atual.nome+" · Últimos 30 dias"
       janela.showModal()
       el("centralCorpo").scrollTop=0
@@ -4879,7 +6446,6 @@ const clubes = (() => {
     todos(".anoClube").forEach(n=>n.hidden=true)
     if (id==="painel") {
       el("novoJogoPainel").hidden=!admin() || !el("btnCriarJogo")
-      painel()
     }
   }
 
@@ -4921,6 +6487,8 @@ const navegacaoMobile = (() => {
   const itens = {
     painel: ["menuPainel", "Painel", "M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"],
     meuPainel: ["menuMeuPainel", "Meu Painel", "M3 10l9-7 9 7v11h-6v-7H9v7H3z"],
+    minhasConquistas: ["menuMinhasConquistas", "Minhas conquistas", "M8 10 4 3h5l3 5 3-5h5l-4 7M5 15a7 7 0 1 0 14 0 7 7 0 0 0-14 0M12 12l1 2 2 .3-1.5 1.5.4 2.2-1.9-1-1.9 1 .4-2.2L9 14.3l2-.3Z"],
+    minhaAgenda: ["menuMinhaAgenda", "Minha agenda", "M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M9 15l2 2 4-4"],
     jogadores: ["menuJogadores", "Elenco", "M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7.5M21 21v-2a6 6 0 0 0-4-5.7"],
     jogos: ["menuJogos", "Jogos", "M3 5h18v16H3zM3 10h18M7 3v4M17 3v4M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"],
     competicao: ["menuCompeticao", "Competição", "M6 3h12v6a6 6 0 0 1-12 0zM6 5H2a7 7 0 0 0 5 7M18 5h4a7 7 0 0 1-5 7M12 15v6M7 21h10"],
@@ -4955,6 +6523,9 @@ const navegacaoMobile = (() => {
     barra.hidden = true
     document.body.dataset.perfilMenu = perfil || ""
     porId("menuMeuPainel").hidden = perfil!=="JOGADOR"
+    porId("menuMinhaAgenda").hidden = perfil!=="JOGADOR"
+    porId("menuMinhasConquistas").hidden = perfil!=="JOGADOR" || !acessos.atletaVinculado()
+    porId("mcAbrir").hidden = porId("menuMinhasConquistas").hidden
     porId("grupoGestao").textContent = perfil==="JOGADOR" ? "Minha turma" : "Gestão"
     botoes.forEach(botao => botao.remove())
     botoes = []
@@ -4966,21 +6537,21 @@ const navegacaoMobile = (() => {
     const modo = document.body.dataset.tipoGestao
     const competicao = document.body.dataset.competicao === "admin"
     const principais = jogador
-      ? ["meuPainel", "jogadores", "jogos", "ranking"]
+      ? ["meuPainel", "minhaAgenda", "jogadores", "jogos"]
       : ["painel", "jogadores", "jogos", competicao ? "competicao" : "financeiro"]
 
     for(const [secao, [id, nome, desenho]] of Object.entries(itens)){
       const origem = porId(id)
       const principal = principais.includes(secao)
       if(!origem || origem.hidden || origem.style.display === "none") continue
-      if(jogador && !principal && !["historico","sair"].includes(secao)) continue
+      if(jogador && !principal && !["minhasConquistas","ranking","historico","sair"].includes(secao)) continue
       if(secao === "competicao" && !competicao) continue
       if(!modo && ["painel","financeiro","relatorios"].includes(secao)) continue
       const botao = document.createElement("button")
       botao.type = "button"
       botao.id = id + "Mobile"
       botao.dataset.secao = secao
-      botao.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg>${nome}`
+      botao.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg>${secao==="minhaAgenda" ? "Agenda" : nome}`
       origem.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg><span>${nome}</span>`
       origem.title = nome
       origem.setAttribute("aria-label",nome)
@@ -5031,6 +6602,8 @@ function configurarModoGestao(turma){
   limparAniversarios()
   pendenciasPainel.limpar()
   if(!modo){
+    painelAdmin.sair()
+    craquesUI.limpar()
     acessos.limpar()
     clubes.encerrar()
     navegacaoMobile.configurar(null)
@@ -5064,8 +6637,21 @@ async function abrirAvisoMensal(alvo){
   if(Number(acessos.turmaId())===turma && acessos.jogador()) await meuPainel.mensalidades.abrirAviso(p[2])
 }
 
+// Atualiza apenas a turma aberta. Não navega nem fecha formulários do jogador.
+function atualizarPresencaAviso(turma,jogo){
+  if(Number.isInteger(jogo)) agendaPessoal.atualizar()
+  if(turma!==Number(acessos.turmaId()) || !Number.isInteger(jogo)) return
+  const el=id=>document.getElementById(id)
+  if(el("meuPainel").classList.contains("ativa") && !el("enviarRecibo").open) meuPainel.carregar()
+  const detalhe=el("detalhe-jogo-"+jogo)
+  if(acessos.jogador() && el("jogos").classList.contains("ativa") && detalhe){
+    detalhe.remove()
+    abrirJogo(jogo)
+  }
+}
+
 async function abrirAvisoPartida(alvo=location.hash){
-  const partes=/^#partida\/(\d+)\/(\d+)(\/historico|\/avaliacao)?$/.exec(alvo || "")
+  const partes=/^#partida\/(\d+)\/(\d+)(\/historico|\/avaliacao|\/craque)?$/.exec(alvo || "")
   if(!partes || !localStorage.getItem("token")) return
   const turma=Number(partes[1]),jogo=Number(partes[2])
   if(!Number.isSafeInteger(turma) || !Number.isSafeInteger(jogo)) return
@@ -5079,6 +6665,7 @@ async function abrirAvisoPartida(alvo=location.hash){
   }
   if(location.hash===alvo) history.replaceState(null,"",location.pathname+location.search)
   if(!acessos.podeVer("jogos")) return
+  if(partes[3]==="/craque") return craquesUI.ir(jogo)
   if(partes[3]==="/historico") return mostrarSecao("historico")
   if(partes[3]==="/avaliacao"){
     if(turmaDoJogadorMensalista()===turma) await verificarAvaliacoesPendentes(jogo)
@@ -5105,6 +6692,12 @@ async function conferirAvisoPartida(){
 }
 if(navigator.serviceWorker){
   navigator.serviceWorker.addEventListener("message",e=>{
+    if(e.source && e.source===navigator.serviceWorker.controller && e.data?.respostaAviso){
+      const {turma,jogo}=e.data.respostaAviso
+      if(turma===Number(acessos.turmaId()) && Number.isInteger(jogo)) clubes.atualizarCentral()
+      atualizarPresencaAviso(turma,jogo)
+      return
+    }
     if(e.source===navigator.serviceWorker.controller && typeof e.data?.mensalidade==="string"){
       abrirAvisoMensal(e.data.mensalidade).catch(()=>mostrarToast("Confira a mensalidade no seu painel."))
     }
@@ -5115,131 +6708,129 @@ if(navigator.serviceWorker){
   navigator.serviceWorker.addEventListener("controllerchange",()=>meuPainel.aniversario.carregar())
 }
 
-async function iniciarSistema(){
+let versaoInicial=0
+function exibirInicio(mensagem="",falha=false){
+  const el=id=>document.getElementById(id)
+  el("cargaInicial").hidden=!mensagem
+  el("mensagemInicial").textContent=mensagem
+  el("repetirInicio").hidden=el("sairInicio").hidden=!falha
+  if(mensagem) {
+    el("telaLogin").style.display="none"
+    el("sistema").style.display="none"
+  }
+}
 
-  configurarModoGestao(null)
-  historicoJogos=[]
-  jogosAgendados=[]
-  let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
-  if (!usuario) return
-  await meuPainel.aniversario.desconectar(true)
-  document.getElementById("sistema").style.display="none"
-  let lista
+// Uma seleção local inválida não deve impedir a consulta das turmas no servidor.
+function lerRegistroSessao(chave,campoId){
+  const texto = localStorage.getItem(chave)
+  if(texto===null) return null
   try {
-    lista = await acessos.sincronizar()
-  } catch {
-    logout()
-    mostrarToast("Não foi possível verificar o acesso. Entre novamente.","error")
-    return
-  }
-  if (!lista) return
-  if (!lista.turmas.length) {
-    logout()
-    mostrarToast("Sua conta não possui turmas vinculadas. Fale com o administrador.","error")
-    return
-  }
-  const turmaSelecionada=lista.turma
-  document.getElementById("telaLogin").style.display="none"
-  if (!turmaSelecionada) {
-    await selecionarTurma(lista.turmas)
-    return
-  }
-  document.getElementById("sistema").style.display="flex"
-
-// 🔐 CONTROLE DE MENUS POR PERFIL
-  if(acessos.jogador()){
-
-  document.getElementById("menuPainel").style.display = "none"
-  document.getElementById("menuRelatorios").style.display = "none"
-  document.getElementById("menuFinanceiro").style.display = "none"
-  document.getElementById("btnConfiguracoes").style.display = "none"
-  document.getElementById("menuJogadores").style.display = ""
-  document.getElementById("menuJogos").style.display = ""
-  document.getElementById("menuRanking").style.display = ""
-  document.getElementById("menuHistorico").style.display = ""
-
-  document.getElementById("cadastroJogador").style.display = "none"
-    navegacaoMobile.configurar("JOGADOR")
-    clubes.iniciar({...turmaSelecionada,perfil:"JOGADOR"},usuario)
-    acessos.botaoVisao()
-    carregarJogosAgendados()
-    await mostrarSecao("meuPainel")
-  await conferirAvisoPartida()
-
-return
-
-
-}else{
-
-  // ADMIN
-  document.getElementById("menuPainel").style.display = ""
-  document.getElementById("menuRelatorios").style.display = ""
-  document.getElementById("menuFinanceiro").style.display = ""
-  document.getElementById("btnConfiguracoes").style.display = ""
-
-  document.getElementById("menuJogadores").style.display = ""
-  document.getElementById("menuJogos").style.display = ""
-  document.getElementById("menuRanking").style.display = ""
-  document.getElementById("menuHistorico").style.display = ""
-
-  document.getElementById("cadastroJogador").style.display = ""
-
+    const registro = JSON.parse(texto)
+    const id = Number(registro?.[campoId])
+    if(Number.isSafeInteger(id) && id>0) return registro
+  } catch { /* Descartar somente o registro local que não pôde ser lido. */ }
+  localStorage.removeItem(chave)
+  return null
 }
 
-  // Use o cadastro atual mesmo que a sessão tenha sido salva antes da troca de tipo.
-  const cadastro = await carregarNomeTurma()
-  const mensalistas = cadastro?.tipo_gestao === "mensalistas"
-
-  if(mensalistas){
-    const dashboard = await carregarDashboard()
-    document.getElementById("totalJogadores").innerText = dashboard.totalJogadores
-    document.getElementById("totalPagamentos").innerText = dashboard.totalPagamentos
-    document.getElementById("totalMesAtual").innerText = formatarMoeda(dashboard.totalMesAtual)
-    document.getElementById("totalAno").innerText = formatarMoeda(dashboard.totalAno)
-    document.getElementById("totalDespesas").innerText = formatarMoeda(dashboard.totalDespesas)
-    document.getElementById("saldoTurma").innerText = formatarMoeda(dashboard.saldo)
-  }
-
-  // carregarRanking também carrega o histórico de jogos finalizados desta turma.
-  historicoJogos = []
-  await Promise.all([
-    carregarJogadores(),
-    carregarRanking(),
-    cadastro && carregarModalidade(cadastro),
-    ...(mensalistas ? [carregarPagamentos(), carregarDespesas(), carregarReceitas()] : [])
-  ])
-
-  // Ative o painel só depois dos carregamentos que também chamam atualizarPainel().
-  const modo = configurarModoGestao(cadastro)
-  navegacaoMobile.configurar(turmaSelecionada.perfil)
-  clubes.iniciar(turmaSelecionada,usuario,cadastro)
-  acessos.botaoVisao()
-  if(!modo){
-    mostrarToast("Confira o tipo de gestão no cadastro da turma.", "error")
-    mostrarSecao("jogadores")
-  }else{
-    if(mensalistas){
-      mostrarInadimplentes()
-      atualizarPainel()
+async function iniciarSistema(){
+  const v=++versaoInicial
+  let token,usuario
+  try {
+    token=localStorage.getItem("token")
+    usuario=lerRegistroSessao("usuarioLogado","id")
+    lerRegistroSessao("turmaSelecionada","turma_id")
+    if(!usuario || !token){
+      if(token || usuario){
+        novaSessaoApi()
+        localStorage.removeItem("token")
+        localStorage.removeItem("usuarioLogado")
+        limparSenhaLogin()
+        mostrarToast("Não foi possível recuperar a sessão. Entre novamente.","error")
+      }
+      exibirInicio()
+      document.getElementById("telaLogin").style.display="flex"
+      document.getElementById("sistema").style.display="none"
+      return
     }
-    mostrarSecao("painel")
+  } catch {
+    exibirInicio("O navegador não permitiu acessar a sessão. Confira o armazenamento do site e tente novamente.",true)
+    document.getElementById("sairInicio").hidden=true
+    return
   }
+  const atual=()=>v===versaoInicial && token===localStorage.getItem("token")
 
-  mostrarRanking()
-  meuPainel.aniversario.carregar()
-  carregarJogosAgendados()
+  exibirInicio("Abrindo o SYNGEST…")
+  try {
+    document.querySelectorAll(".secao").forEach(sec=>{
+      sec.classList.remove("ativa")
+      sec.style.display="none"
+    })
+    configurarModoGestao(null)
+    jogadores=[]
+    historicoJogos=[]
+    jogosAgendados=[]
+    await meuPainel.aniversario.desconectar(true)
+    if(!atual()) return
+    const lista=await acessos.sincronizar()
+    if(!atual() || !lista) return
+    if(!lista.turmas.length){
+      logout()
+      mostrarToast("Sua conta não possui turmas vinculadas. Fale com o administrador.","error")
+      return
+    }
+    const turma=lista.turma
+    if(!turma){
+      exibirInicio()
+      await selecionarTurma(lista.turmas)
+      return
+    }
+    const jogador=acessos.jogador()
+    const id=turma.turma_id
+    const valida=()=>atual() && id===acessos.turmaId() && jogador===acessos.jogador() &&
+      acessos.podeVer(jogador?"meuPainel":"painel")
+    if(!valida()) return
+    const el=id=>document.getElementById(id)
+    for(const nome of ["menuPainel","menuRelatorios","menuFinanceiro","btnConfiguracoes","cadastroJogador"]){
+      el(nome).style.display=jogador?"none":""
+    }
+    for(const nome of ["menuJogadores","menuJogos","menuRanking","menuHistorico"]) el(nome).style.display=""
 
-let dataSalva = localStorage.getItem("dataJogo")
-
-if(dataSalva){
-  document.getElementById("dataJogo").value = dataSalva
+    let cadastro
+    if(!jogador){
+      exibirInicio("Carregando os dados da turma…")
+      const dados=await painelAdmin.consultar(id,turma.tipo_gestao,valida)
+      if(!valida()) return
+      cadastro=dados.cadastro
+      const modo=configurarModoGestao(cadastro)
+      if(!modo) throw Error("Tipo de gestão indisponível")
+      if(modo==="mensalistas") selecionarMesAtual()
+      painelAdmin.aplicar(dados)
+      await carregarModalidade(cadastro)
+      if(!valida()) return
+      const data=localStorage.getItem("dataJogo")
+      if(data) el("dataJogo").value=data
+    }
+    const perfil=jogador?"JOGADOR":turma.perfil
+    navegacaoMobile.configurar(perfil)
+    clubes.iniciar({...turma,perfil},usuario,cadastro)
+    acessos.botaoVisao()
+    exibirInicio()
+    el("sistema").style.display="flex"
+    const abertura=mostrarSecao(jogador?"meuPainel":"painel",false,{},true)
+    void apiPost("/convites/entrada/"+id,{}).catch(()=>{})
+    if(jogador) void carregarJogosAgendados()
+    else void meuPainel.aniversario.carregar()
+    await abertura
+    if(valida() && el(jogador?"meuPainel":"painel").classList.contains("ativa")){
+      await conferirAvisoPartida()
+    }
+  } catch(erro) {
+    if(!atual()) return
+    console.error("Falha ao iniciar o sistema",erro?.message || erro?.erro)
+    exibirInicio("Não foi possível carregar a turma. Confira sua conexão e tente novamente.",true)
+  }
 }
-  await conferirAvisoPartida()
-
-
-}
-
-
 
 function turmaDoJogadorMensalista(){
   const turma = JSON.parse(localStorage.getItem("turmaSelecionada"))
@@ -5654,7 +7245,7 @@ mostrarToast("Links gerados! Veja no console (F12).")
 
 function atualizarPainel(){
   const modo = document.body.dataset.tipoGestao
-  if(!modo) return
+  if(!modo || !document.getElementById("painel").classList.contains("ativa")) return
 
   const mesAtual = cobrancas.mesAtual(), anoAtual = cobrancas.ano()
 
@@ -5815,7 +7406,6 @@ function atualizarPainel(){
   aviso.hidden=!pausa
   aviso.textContent=pausa ? cobrancas.mesAtual()+" sem cobrança. Motivo: "+pausa.motivo : ""
   atualizarGraficoMensalidades()
-  atualizarGraficoParticipacoes();
 
 }
 
@@ -6104,9 +7694,11 @@ function renderizarAniversarios(lista,ativos){
 }
 
 document.addEventListener("visibilitychange",()=>{
-  if(document.hidden) limparAniversarios()
-  else mostrarAniversarios()
+  if(!document.hidden) painelAdmin.retomar()
   pendenciasPainel.carregar()
+})
+window.addEventListener("pageshow",evento=>{
+  if(evento.persisted) painelAdmin.retomar()
 })
 
 function toggleGrupo(id, el){
@@ -6787,7 +8379,7 @@ function mostrarPagina(pagina){
   document.getElementById(pagina).style.display = "block"
 }
 
-async function mostrarSecao(id,abrirConfirmacoes=false){
+async function mostrarSecao(id,abrirConfirmacoes=false,destinoCraque={},primeiroPainel=false){
   if (!acessos.podeVer(id)) return
   if(id!=="financeiro"){
     confirmacoesMensais.limpar()
@@ -6796,16 +8388,16 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
   if(id!=="configuracoes"){pixTurma.limpar();lembretesTurma.limpar()}
   if(id === "competicao" && !abaCompeticao.permitida()) return
   if((id === "financeiro" || id === "relatorios") && !document.body.dataset.tipoGestao) return
-  if(id === "painel"){
-    const modo = document.body.dataset.tipoGestao
-    if(!modo) return
-    if(modo === "equipe_amadora") atualizarPainel()
-  }else{
+  if(id==="painel" && !document.body.dataset.tipoGestao) return
+  if(id !== "painel"){
+    painelAdmin.sair()
     pendenciasPainel.limpar()
     limparAniversarios()
   }
 
   if (id!=="meuPainel") meuPainel.limpar()
+  if (id!=="minhaAgenda") agendaPessoal.limpar()
+  if (id!=="minhasConquistas") medalhasAtleta.limpar()
   document.querySelectorAll(".secao").forEach(sec => {
     sec.classList.remove("ativa")
     sec.style.display = "none"
@@ -6821,9 +8413,11 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
   el.classList.add("ativa")
   el.style.display = "block"
   navegacaoMobile.selecionar(id)
+  if(id==="ranking" || id==="meuPainel" || id==="painel") void craquesUI.carregar(id,destinoCraque)
+  else craquesUI.limpar()
   if(id==="painel"){
-    mostrarAniversarios()
-    pendenciasPainel.carregar()
+    void pendenciasPainel.carregar()
+    await painelAdmin.atualizar(primeiroPainel)
   }
 
   if(id === "financeiro"){
@@ -6836,8 +8430,29 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
 
   if(document.body.dataset.perfilMenu==="JOGADOR"){
     if (id==="meuPainel") await meuPainel.carregar()
-    if (id==="jogadores") await carregarJogadores()
-    if (id==="ranking") await carregarRanking()
+    if (id==="minhaAgenda") await agendaPessoal.carregar()
+    if (id==="minhasConquistas") await medalhasAtleta.carregar()
+  }
+  if(id==="jogadores"){
+    const aviso=document.getElementById("estadoCargaAbaJogadores")
+    const texto=document.getElementById("textoCargaAbaJogadores")
+    const repetir=document.getElementById("repetirCargaAbaJogadores")
+    const sessao=capturarSessaoApi()
+    const turma=acessos.turmaId()
+    const ativa=()=>sessao.atual() && turma===acessos.turmaId() && el.classList.contains("ativa")
+    document.getElementById("listaJogadores").replaceChildren()
+    document.getElementById("listaInativos").replaceChildren()
+    aviso.hidden=false
+    repetir.hidden=true
+    texto.textContent="Carregando jogadores…"
+    try {
+      await carregarJogadores()
+      if(ativa()) aviso.hidden=true
+    } catch {
+      if(!ativa()) return
+      texto.textContent="Não foi possível carregar os jogadores. Confira a conexão e tente novamente."
+      repetir.hidden=false
+    }
   }
 
   if (id==="historico") await carregarHistorico()
@@ -6845,6 +8460,9 @@ async function mostrarSecao(id,abrirConfirmacoes=false){
 
 if(id === "relatorios"){
     if(relatoriosMensalistas()){
+      mostrarReceitaPorMes()
+      mostrarDespesasPorMes()
+      mostrarResultadoFinanceiroPorMes()
       await carregarJogosRelatorioAvaliacao()
     }else{
       await atualizarFinanceiro()
@@ -6931,6 +8549,16 @@ if(idFiltros === "filtrosParticipacoes"){
 }
 
 function logout(){
+  versaoInicial++
+  novaSessaoApi()
+  loginEmCurso?.abort()
+  limparSenhaLogin()
+  document.getElementById("login").value = ""
+  document.getElementById("novaSenha").value = ""
+  document.getElementById("confirmarSenha").value = ""
+  document.getElementById("telaCriarSenha").style.display = "none"
+  localStorage.removeItem("usuarioTemp")
+  exibirInicio()
   sessionStorage.removeItem("syngest.central")
   sessionStorage.removeItem("syngest.partida")
   meuPainel.aniversario.desconectar()
@@ -6960,44 +8588,12 @@ window.addEventListener("storage",evento=>{
   if (["token","turmaSelecionada"].includes(evento.key)) location.reload()
 })
 
-document.addEventListener("DOMContentLoaded", async function(){
-
-  let usuario = JSON.parse(localStorage.getItem("usuarioLogado"))
-
-  if(!usuario){
-    document.getElementById("telaLogin").style.display = "flex"
-    document.getElementById("sistema").style.display = "none"
+document.addEventListener("DOMContentLoaded",()=>{
+  if(boasVindas.iniciar()){
+    exibirInicio()
     return
   }
-
-  await iniciarSistema()
-  if (!acessos.administrador()) return
-
-  // 🔥 RESTAURAR JOGO 
-let jogoAbertoStorage = localStorage.getItem("jogoAberto")
-
-if(jogoAbertoStorage){
-
-  let data = localStorage.getItem("dataJogo")
-  let pres = localStorage.getItem("presencas")
-
-  if(data) document.getElementById("dataJogo").value = data
-
-  if(pres){
-    presencas = JSON.parse(pres)
-  }
-
-  jogoAberto = true
-
-  mostrarPresenca()
-}
-  if(document.body.dataset.tipoGestao === "mensalistas") atualizarBotaoPagamento()
-
-  // 🔥 DAQUI PRA BAIXO SÓ EXECUTA COM TURMA DEFINIDA
-
-  document.getElementById("telaLogin").style.display = "none"
-  document.getElementById("sistema").style.display = "flex"
-
+  void iniciarSistema()
 })
 
 </script>
@@ -7030,7 +8626,7 @@ if ("serviceWorker" in navigator) {
 }
 </script>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     
 <div id="modalAvaliacaoJogo" style="display:none; position:fixed; inset:0; z-index:999999; background:rgba(0,0,0,0.7); align-items:center; justify-content:center; padding:20px; box-sizing:border-box;">
   <div class="modal-avaliacao-conteudo" style="background:#fff; color:#222; padding:24px; border-radius:12px; width:100%; max-width:500px; max-height:85vh; overflow-y:auto; box-sizing:border-box;">

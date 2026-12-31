@@ -43,6 +43,15 @@ pool.query("SELECT NOW()")
   .catch(err => console.error("❌ Erro ao conectar:", err))
 app.use(cors())
 app.use("/identidade", express.json({limit:"512kb"}))
+// O limite maior vale só para a foto do próprio atleta, após autenticação.
+app.put("/meu-painel/:turmaId/perfil", verificarToken, verificarAcessoTurma,
+  express.json({limit:"7mb",inflate:false}), salvarMeuPerfil,
+  (erro,req,res,next)=>{
+    if (erro.status===413) return res.status(413).json({erro:"Use uma foto de até 5 MB."})
+    if (erro.status===400 || erro.status===415) return res.status(erro.status).json({erro:"Os dados do perfil são inválidos."})
+    next(erro)
+  })
+
 app.use(express.json())
 
 function verificarToken(req, res, next){
@@ -292,7 +301,8 @@ const recuperacao = (() => {
       void limpar()
       return () => clearInterval(timer)
     }
-    return {instalar,validarSessao,solicitar,redefinir}
+    return {instalar,validarSessao,solicitar,redefinir,senhaValida,transacao,
+      contarConvite:async(db,chave)=>(await db.query(q.limite,[chave,5])).rowCount===1}
   }
 
   const fluxo = preparar({pool,bcrypt})
@@ -304,7 +314,7 @@ const recuperacao = (() => {
 async function consultarVinculo(db, usuario, turma) {
   if (!idElencoValido(Number(turma))) return null
   const {rows} = await db.query(`
-    SELECT id, perfil, jogador_id FROM usuarios_turmas
+    SELECT id, perfil, jogador_id FROM syngest_convites.vinculos_ativos
     WHERE usuario_id = $1 AND turma_id = $2`, [usuario, turma])
   if (rows.length !== 1 || !["ADMIN","JOGADOR"].includes(rows[0].perfil)) return null
   return rows[0]
@@ -340,7 +350,7 @@ function turmasDaConta(usuario) {
   return pool.query(`
     SELECT ut.id AS usuario_turma_id, ut.turma_id, ut.perfil, ut.jogador_id,
            t.nome AS turma_nome, t.tipo_gestao
-    FROM usuarios_turmas ut JOIN turmas t ON t.id = ut.turma_id
+    FROM syngest_convites.vinculos_ativos ut JOIN turmas t ON t.id = ut.turma_id
     WHERE ut.usuario_id = $1 AND ut.perfil IN ('ADMIN','JOGADOR')
     ORDER BY t.nome, t.id`, [usuario])
 }
@@ -481,6 +491,158 @@ function aniversarioEm(nascimento,dia) {
         AND extract(day from ${dia}-1)=28)))`
 }
 
+// O vínculo ativo determina o atleta. Nenhum identificador vem do formulário.
+const vinculoMeuPerfil = `v.usuario_id=$1 AND v.turma_id=$2 AND v.id=$3 AND v.jogador_id=$4
+  AND j.id=v.jogador_id AND j.turma_id=v.turma_id AND j.status='ativo'`
+const versaoMeuPerfil = "concat(v.id,':',j.id,':',j.xmin::text)"
+const camposMeuPerfil = `j.nome, j.numero_camisa, j.foto_url, j.posicao, j.telefone,
+  to_char(j.nascimento,'YYYY-MM-DD') AS nascimento, ${versaoMeuPerfil} AS versao,
+  ${aniversarioEm("j.nascimento","$5::date")} AS aniversario_hoje, to_char($5::date,'YYYY-MM-DD') AS hoje`
+
+async function consultarMeuPerfil(req) {
+  const {id,jogador_id}=req.usuarioTurma
+  if (!jogador_id) return null
+  const turma=Number(req.params.turmaId)
+  const args=[req.usuario.id,turma,id,jogador_id,aniversariosPush.horario(new Date()).dia]
+  const {rows}=await pool.query(`SELECT ${camposMeuPerfil}
+    FROM jogadores j, syngest_convites.vinculos_ativos v WHERE ${vinculoMeuPerfil}`,args)
+  return rows.length===1 ? {atleta:rows[0],args,pasta:turma+"/"+jogador_id+"/"} : null
+}
+
+async function exibirMeuPerfil(atleta) {
+  const dados=await incluirUrlAssinadaFoto(atleta)
+  return {...dados,tem_foto:!!atleta.foto_url,pode_enviar_foto:!!supabase}
+}
+
+app.get("/meu-painel/:turmaId/perfil", verificarToken, verificarAcessoTurma, async (req,res)=>{
+  try {
+    const atual=await consultarMeuPerfil(req)
+    if (!atual) return res.status(403).json({erro:"Seu cadastro de atleta não está ativo nesta turma."})
+    res.json(await exibirMeuPerfil(atual.atleta))
+  } catch {
+    res.status(500).json({erro:"Não foi possível carregar seu perfil."})
+  }
+})
+
+function validarMeuPerfil(d,hoje) {
+  const permitidos=["telefone","nascimento","posicao","foto"]
+  if (!d || typeof d!=="object" || Array.isArray(d) || typeof d.versao!=="string" ||
+      Object.keys(d).some(k=>k!=="versao" && !permitidos.includes(k)) ||
+      !permitidos.some(k=>Object.hasOwn(d,k))) return "Confira os campos do perfil."
+  for (const k of permitidos) {
+    if (Object.hasOwn(d,k) && d[k]!==null && typeof d[k]!=="string") return "Confira os campos do perfil."
+  }
+  if (d.telefone) {
+    const tel=d.telefone.trim()
+    const numero=tel.replace(/[\s().-]/g,"")
+    if (tel.length>30 || !/^(?:\+?55)?[1-9]\d{9,10}$/.test(numero)) return "Informe o telefone com DDD."
+  }
+  if (d.nascimento) {
+    const dia=d.nascimento
+    const data=new Date(dia+"T00:00:00Z")
+    if (!/^\d{4}-\d\d-\d\d$/.test(dia) || dia.startsWith("0000") || dia>hoje ||
+        !Number.isFinite(data.getTime()) || data.toISOString().slice(0,10)!==dia)
+      return "Informe uma data de nascimento válida, até hoje."
+  }
+  if (d.posicao && !["Goleiro","Zagueiro","Lateral","Meia","Atacante"].includes(d.posicao))
+    return "Selecione uma posição da lista."
+}
+
+async function converterFotoPerfil(foto) {
+  const tipo=/^data:image\/(jpeg|png|webp);base64,/.exec(foto)
+  if (!tipo) return null
+  const base64=foto.slice(tipo[0].length)
+  const bytes=Buffer.from(base64,"base64")
+  if (!bytes.length || bytes.length>5*1024*1024 || bytes.toString("base64")!==base64) return null
+  try {
+    const imagem=sharp(bytes,{limitInputPixels:40000000})
+    const meta=await imagem.metadata()
+    if (meta.format!==tipo[1] || meta.pages>1) return null
+    return await imagem.rotate().resize(512,512,{fit:"inside",withoutEnlargement:true}).webp({quality:80}).toBuffer()
+  } catch { return null }
+}
+
+// Nunca apagar uma foto ainda em uso ou fora da pasta do próprio atleta.
+async function descartarFotoPerfil(pasta,caminho) {
+  if (!supabase || !caminho?.startsWith(pasta) || !/^[\da-f-]{36}\.webp$/i.test(caminho.slice(pasta.length))) return
+  try {
+    const uso=await pool.query("SELECT 1 FROM jogadores WHERE foto_url=$1 LIMIT 1",[caminho])
+    if (uso.rowCount) return
+    const {error}=await supabase.storage.from("fotos-jogadores").remove([caminho])
+    if (error) throw error
+  } catch { console.warn("Não foi possível limpar uma foto de perfil sem uso.") }
+}
+
+async function salvarMeuPerfil(req,res) {
+  let atual,nova
+  const conflito=()=>res.status(409).json({erro:"O cadastro mudou. Feche e abra Meu perfil novamente para conferir os dados."})
+  try {
+    atual=await consultarMeuPerfil(req)
+    if (!atual) return res.status(403).json({erro:"Seu cadastro de atleta não está ativo nesta turma."})
+    const {atleta,args,pasta}=atual
+    const d=req.body
+    const erro=validarMeuPerfil(d,atleta.hoje)
+    if (erro) return res.status(400).json({erro})
+    if (d.versao!==atleta.versao) return conflito()
+
+    const valores=[...args,atleta.versao], campos=[]
+    for (const k of ["telefone","nascimento","posicao"]) {
+      if (Object.hasOwn(d,k)) campos.push(k+"=$"+valores.push(d[k]?.trim() || null))
+    }
+    if (Object.hasOwn(d,"foto")) {
+      if (!supabase) return res.status(503).json({erro:"Alteração de foto indisponível no momento."})
+      if (d.foto!==null) {
+        const imagem=await converterFotoPerfil(d.foto)
+        if (!imagem) return res.status(400).json({erro:"Escolha uma imagem JPG, PNG ou WebP válida de até 5 MB e 40 megapixels."})
+        const caminho=pasta+crypto.randomUUID()+".webp"
+        const {error}=await supabase.storage.from("fotos-jogadores").upload(caminho,imagem,{contentType:"image/webp",upsert:false})
+        if (error) return res.status(503).json({erro:"Não foi possível enviar a foto. Tente novamente."})
+        nova=caminho
+      }
+      campos.push("foto_url=$"+valores.push(nova || null))
+    }
+    // Revalidar o vínculo e a versão no próprio UPDATE, inclusive após o upload.
+    const {rows}=await pool.query(`UPDATE jogadores j SET ${campos.join(", ")}
+      FROM syngest_convites.vinculos_ativos v WHERE ${vinculoMeuPerfil}
+      AND ${versaoMeuPerfil}=$6 RETURNING ${camposMeuPerfil}`,valores)
+    if (!rows.length) {
+      if (nova) await descartarFotoPerfil(pasta,nova)
+      return conflito()
+    }
+    nova=null
+    if (Object.hasOwn(d,"foto")) await descartarFotoPerfil(pasta,atleta.foto_url)
+    res.json(await exibirMeuPerfil(rows[0]))
+  } catch {
+    if (nova) await descartarFotoPerfil(atual.pasta,nova)
+    res.status(500).json({erro:"Não foi possível atualizar seu perfil. Confira os dados e tente novamente."})
+  }
+}
+
+// Agenda pessoal da conta. Cada partida exige vínculo ativo e presença do próprio atleta.
+app.get("/minha-agenda", verificarToken, async (req,res)=>{
+  res.set("Cache-Control","private, no-store")
+  try {
+    const {rows} = await pool.query(`
+      SELECT j.id, j.turma_id, t.nome AS turma, j.tipo_jogo,
+             to_char(j.data::date,'YYYY-MM-DD') AS data, to_char(j.hora::time,'HH24:MI') AS hora,
+             ${inicioPartida} AS inicio, j.local, j.local_endereco,
+             j.local_latitude::float8 AS local_latitude, j.local_longitude::float8 AS local_longitude,
+             ${respostaJogoSQL} AS resposta, ${posicaoFilaSQL} AS posicao_fila
+      FROM syngest_convites.vinculos_ativos u
+      JOIN turmas t ON t.id=u.turma_id
+      JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=t.id AND a.status='ativo'
+      JOIN presencas p ON p.jogador_id=a.id
+      JOIN jogos j ON j.id=p.jogo_id AND j.turma_id=t.id
+      WHERE u.usuario_id=$1 AND u.perfil IN ('JOGADOR','ADMIN')
+        AND j.status='AGENDADO' AND ${inicioPartida}>CURRENT_TIMESTAMP
+      ORDER BY inicio, j.id`,[req.usuario.id])
+    await incluirCompeticoes(pool,rows)
+    res.json({agora:Date.now(),jogos:rows})
+  } catch {
+    res.status(500).json({erro:"Não foi possível carregar sua agenda."})
+  }
+})
+
 app.get("/meu-painel/:turmaId", verificarToken, verificarAcessoTurma, async (req,res)=>{
   const turma = Number(req.params.turmaId)
   const atleta = req.usuarioTurma.jogador_id
@@ -603,6 +765,15 @@ app.get(
         )
 
         return res.json(result.rows)
+      }
+
+      // O painel mensalista não precisa gerar links de foto para todo o elenco.
+      if(req.usuarioTurma.perfil==="ADMIN" && req.query.visao==="painel"){
+        const {rows}=await pool.query(
+          `SELECT id,nome,status,cpf,email,posicao,nascimento::date::text AS nascimento,
+                  data_cadastro::date::text AS data_cadastro,mensalista_isento,cobranca_desde
+             FROM jogadores WHERE turma_id=$1 ORDER BY nome`, [turmaId])
+        return res.json(rows)
       }
 
       // ADMIN
@@ -1163,7 +1334,7 @@ async function mensalidadeDoAtleta(req,comPix=false,db=pool){
                      ORDER BY p.data DESC,p.id DESC) FROM pagamentos p
                      WHERE p.turma_id=j.turma_id AND p.jogador_id=j.id),'[]'::json) AS pagamentos
     FROM jogadores j JOIN turmas t ON t.id=j.turma_id
-    JOIN usuarios_turmas ut ON ut.turma_id=t.id AND ut.jogador_id=j.id AND ut.usuario_id=$3
+    JOIN syngest_convites.vinculos_ativos ut ON ut.turma_id=t.id AND ut.jogador_id=j.id AND ut.usuario_id=$3
     LEFT JOIN pix_turmas px ON px.turma_id=t.id AND px.ativo
     WHERE j.turma_id=$1 AND j.id=$2 AND j.status='ativo' AND t.tipo_gestao='mensalistas'`,
     [req.params.turmaId,atleta,req.usuario.id])
@@ -1232,7 +1403,7 @@ async function salvarValorMensal(req,res){
   return alterarCobranca(req,res,async(db,turma)=>{
     // A turma já está travada. Releia a versão e o perfil após uma eventual espera.
     const {rows:[autor]}=await db.query(`SELECT u.id,COALESCE(NULLIF(btrim(u.nome),''),'Administrador '||u.id) AS nome
-      FROM usuarios_turmas ut JOIN usuarios u ON u.id=ut.usuario_id
+      FROM syngest_convites.vinculos_ativos ut JOIN usuarios u ON u.id=ut.usuario_id
       WHERE ut.turma_id=$1 AND ut.usuario_id=$2 AND ut.perfil='ADMIN' FOR SHARE OF ut,u`,[turma,req.usuario.id])
     exigirSumula(autor,"Apenas administradores desta turma podem alterar a mensalidade.",403)
     const antes=await lerValores(db,turma)
@@ -1472,7 +1643,7 @@ function instalarPixTurma(){
   async function acesso(db,turma,usuario,gravar=false){
     const {rows:[conta]}=await db.query(`SELECT ${valorDoMesSQL()} AS valor_mensalidade,t.nome AS turma,u.nome,
         ${gravar?"u.senha,u.primeiro_acesso":"NULL AS sem_senha"}
-      FROM turmas t JOIN usuarios_turmas ut ON ut.turma_id=t.id
+      FROM turmas t JOIN syngest_convites.vinculos_ativos ut ON ut.turma_id=t.id
       JOIN usuarios u ON u.id=ut.usuario_id
       WHERE t.id=$1 AND t.tipo_gestao='mensalistas' AND ut.usuario_id=$2 AND ut.perfil='ADMIN'
       ${gravar?"FOR UPDATE OF t FOR SHARE OF u,ut":""}`,[turma,usuario])
@@ -1584,8 +1755,9 @@ function instalarPixTurma(){
       res.status(500).json({erro:"Não foi possível gerar o Pix. Consulte o administrador da turma."})
     }
   })
+  return matrizPix // A instalação também usa o gerador QR local.
 }
-instalarPixTurma()
+const matrizQr=instalarPixTurma()
 
 
 
@@ -1722,10 +1894,10 @@ app.post("/meu-painel/:turmaId/mensalidades/comprovante",verificarToken,verifica
       const imagem=await imagemComprovante(req)
       await transacaoMensalidade(async db=>{
         await cobrarAtleta(db,turma,atleta)
-        const vinculo=await db.query(`SELECT 1 FROM usuarios_turmas WHERE id=$1 AND usuario_id=$2 AND turma_id=$3
+        const vinculo=await db.query(`SELECT 1 FROM syngest_convites.vinculos_ativos WHERE id=$1 AND usuario_id=$2 AND turma_id=$3
           AND jogador_id=$4 AND perfil IN ('ADMIN','JOGADOR') FOR SHARE`,[req.usuarioTurma.id,req.usuario.id,turma,atleta])
         validarConfirmacao(vinculo.rowCount,"Vínculo alterado. Entre novamente.",403)
-        const admin=await db.query("SELECT 1 FROM usuarios_turmas WHERE turma_id=$1 AND perfil='ADMIN' LIMIT 1 FOR SHARE",[turma])
+        const admin=await db.query("SELECT 1 FROM syngest_convites.vinculos_ativos WHERE turma_id=$1 AND perfil='ADMIN' LIMIT 1 FOR SHARE",[turma])
         validarConfirmacao(admin.rowCount,"Não há administrador nesta turma para conferir o comprovante. Consulte o responsável.")
         await db.query("SELECT 1 FROM pix_turmas WHERE turma_id=$1 FOR SHARE",[turma])
         const d=await mensalidadeDoAtleta(req,false,db)
@@ -1742,7 +1914,7 @@ const rotaConfirmacoes="/turmas/:turmaId/confirmacoes"
 const origemConfirmacao=` FROM syngest_financeiro.confirmacoes c
   JOIN turmas t ON t.id=c.turma_id AND t.tipo_gestao='mensalistas'
   JOIN jogadores j ON j.turma_id=c.turma_id AND j.id=c.jogador_id
-  JOIN usuarios_turmas adm ON adm.turma_id=c.turma_id AND adm.usuario_id=$2 AND adm.perfil='ADMIN'
+  JOIN syngest_convites.vinculos_ativos adm ON adm.turma_id=c.turma_id AND adm.usuario_id=$2 AND adm.perfil='ADMIN'
   WHERE c.turma_id=$1 AND c.situacao='pendente'`
 app.get(rotaConfirmacoes,...acessoAdminTurma,async(req,res)=>{
   try {
@@ -1923,7 +2095,7 @@ app.post(rotaCaixa,...acessoAdminTurma,async(req,res)=>{
       // O banco trava a mesma turma ao gravar, excluir ou alterar uma movimentação.
       // Consultar os totais depois de obter a trava evita fechar uma prévia desatualizada.
       const {rows:[autor]}=await db.query(`SELECT u.id,COALESCE(NULLIF(btrim(u.nome),''),'Administrador '||u.id) AS nome
-        FROM turmas t JOIN usuarios_turmas v ON v.turma_id=t.id JOIN usuarios u ON u.id=v.usuario_id
+        FROM turmas t JOIN syngest_convites.vinculos_ativos v ON v.turma_id=t.id JOIN usuarios u ON u.id=v.usuario_id
         WHERE t.id=$1 AND v.id=$2 AND u.id=$3 AND v.perfil='ADMIN' FOR UPDATE OF t FOR SHARE OF v,u`,
         [turma,req.usuarioTurma.id,req.usuario.id])
       validarConfirmacao(autor,"Apenas administradores da turma podem confirmar.",403)
@@ -2037,8 +2209,17 @@ app.get("/usuarios/:turmaId", ...acessoAdminTurma, async (req, res) => {
   try {
     const lista = await pool.query(`
       SELECT u.id, u.nome, u.email, u.cpf, ut.id AS usuario_turma_id,
-             ut.perfil, ut.jogador_id, j.nome AS jogador_nome
+             ut.perfil, ut.jogador_id, j.nome AS jogador_nome, a.ultimo_acesso_em,
+             CASE WHEN c.estado='aceito' THEN 'ativo'
+                  WHEN c.estado='falhou' OR (c.estado='enviando' AND c.gerado_em<now()-interval '1 minute') THEN 'falhou'
+                  WHEN c.expira_em<=now() THEN 'expirado'
+                  WHEN c.estado='enviando' THEN 'enviando'
+                  WHEN c.estado='enviado' THEN 'pendente'
+                  WHEN u.primeiro_acesso AND u.senha IS NULL THEN 'inicial'
+                  ELSE 'ativo' END AS situacao, c.expira_em AS convite_ate
       FROM usuarios_turmas ut JOIN usuarios u ON u.id = ut.usuario_id
+      LEFT JOIN syngest_convites.convites c ON c.vinculo_id=ut.id
+      LEFT JOIN syngest_convites.acessos a ON a.vinculo_id=ut.id
       LEFT JOIN jogadores j ON j.id = ut.jogador_id AND j.turma_id = ut.turma_id
       WHERE ut.turma_id = $1 ORDER BY u.nome, ut.id`, [req.params.turmaId])
     // Um vínculo novo não deve revelar outro identificador completo da conta.
@@ -2167,10 +2348,14 @@ async function salvarAcesso(req,res) {
   let db
   try {
     db=await pool.connect()
-    await db.query("BEGIN")
     const resultado=await gravarVinculo(db,req)
+    const criar=req.method==="POST"
+    const envio=criar ? await convites.reservar(db,resultado.usuario_turma_id,Number(req.params.turmaId)) : null
     await db.query("COMMIT")
-    res.status(req.method==="POST"?201:200).json(resultado)
+    db.release()
+    db=null
+    if(criar) resultado.convite=await convites.entregar(envio)
+    res.status(criar?201:200).json(resultado)
   } catch (erro) {
     if (db) await db.query("ROLLBACK").catch(()=>{})
     if (erro.statusVinculo) return res.status(erro.statusVinculo).json({erro:erro.message,codigo:erro.codigo})
@@ -2186,6 +2371,218 @@ app.post("/usuarios/:turmaId", ...acessoAdminTurma, salvarAcesso)
 app.put("/usuarios/:turmaId/:vinculoId", ...acessoAdminTurma, salvarAcesso)
 app.delete("/usuarios/:turmaId/:vinculoId", ...acessoAdminTurma, salvarAcesso)
 
+
+// Convites de acesso por vínculo. O navegador nunca escolhe destinatário, URL nem perfil.
+const convites = (() => {
+  const appURL = "https://sistema-futebol-front.onrender.com/"
+  const instalar = appURL+"#instalar"
+  const resumo = texto => crypto.createHash("sha256").update(texto).digest()
+  const identidade = u => resumo(JSON.stringify([u.usuario_id,u.turma_id,emailConta(u.email)]))
+  const valido = email => email && email.length<=254 && /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(email)
+  const limpar = x => String(x||"").replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,120)
+  const html = x => limpar(x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+  const invalido = "Convite inválido, vencido ou já utilizado. Entre com sua conta ou peça um novo convite ao administrador."
+  const origem = (extra='') => `SELECT ${extra} v.id, v.usuario_id, v.turma_id, v.perfil, v.jogador_id, t.nome AS turma,
+    u.nome, u.email, u.primeiro_acesso, u.senha IS NOT NULL AS possui_senha, j.status AS atleta
+    FROM public.usuarios_turmas v JOIN public.usuarios u ON u.id=v.usuario_id
+    JOIN public.turmas t ON t.id=v.turma_id
+    LEFT JOIN public.jogadores j ON j.id=v.jogador_id AND j.turma_id=v.turma_id `
+  const disponivel = u => !!u && (u.jogador_id ? u.atleta==="ativo" : u.perfil==="ADMIN")
+  const novo = u => !!u.primeiro_acesso && !u.possui_senha
+
+  async function reservar(db,id,turma,reenvio=false) {
+    const {rows:[u]}=await db.query(origem()+` WHERE v.id=$1 AND v.turma_id=$2 FOR UPDATE OF v,u`,[id,turma])
+    exigirCadastro(disponivel(u),"Confira o vínculo e o cadastro do atleta ativo nesta turma.",404)
+    const email=emailConta(u.email)
+    if(!email && !reenvio) return null // Mantém o acesso de cadastros somente por CPF.
+    exigirCadastro(valido(email),"Confira o e-mail da conta antes de convidar.")
+    if(reenvio){
+      const {rows:[antes]}=await db.query(`SELECT estado FROM syngest_convites.convites
+        WHERE vinculo_id=$1 FOR UPDATE`,[id])
+      exigirCadastro(antes ? antes.estado!=="aceito" : novo(u),"Esse vínculo já está ativo.",409)
+    }
+    const codigo=crypto.randomBytes(32).toString("hex")
+    const hash=resumo(codigo)
+    const gravado=await db.query(`INSERT INTO syngest_convites.convites AS c
+      (vinculo_id,token_hash,destino_hash,estado) VALUES ($1,$2,$3,'enviando')
+      ON CONFLICT(vinculo_id) DO UPDATE SET token_hash=excluded.token_hash,
+        destino_hash=excluded.destino_hash,estado='enviando',gerado_em=now(),expira_em=excluded.expira_em,
+        inicio_janela=CASE WHEN c.inicio_janela<=now()-interval '1 hour' THEN now() ELSE c.inicio_janela END,
+        envios=CASE WHEN c.inicio_janela<=now()-interval '1 hour' THEN 1 ELSE c.envios+1 END
+      WHERE c.estado<>'aceito' AND c.gerado_em<=now()-interval '1 minute'
+        AND (c.envios<4 OR c.inicio_janela<=now()-interval '1 hour')`,[id,hash,identidade(u)])
+    exigirCadastro(gravado.rowCount===1,"Aguarde um minuto entre envios. O limite é de quatro por hora.",429)
+    return {id,hash,codigo,email,primeiro:novo(u),nome:u.nome,turma:u.turma,turmaId:turma}
+  }
+
+  async function mensagem(p){
+    const nome=limpar(p.nome).split(/\s+/)[0] || "jogador"
+    const turma=limpar(p.turma)
+    const link=appURL+"#convite="+p.codigo
+    const acao=p.primeiro?"Ativar minha conta":"Aceitar convite"
+    const orientacao=p.primeiro?"Crie sua senha para acessar a turma.":"Use a senha que você já tem no SYNGEST."
+    const attachments=[]
+    try {
+      const {rows:[clube]}=await pool.query("SELECT escudo FROM public.escudos_turmas WHERE turma_id=$1",[p.turmaId])
+      if(clube?.escudo){
+        const png=await sharp(clube.escudo,{limitInputPixels:16000000}).resize(128,128,{fit:"contain",background:"#ffffff"}).png().toBuffer()
+        attachments.push({filename:"escudo.png",content:png.toString("base64"),content_id:"escudo-equipe"})
+      }
+    } catch { /* Turmas sem escudo usam o nome. */ }
+    const escudo=attachments.length?'<img src="cid:escudo-equipe" width="64" height="64" alt="" style="display:block;margin:0 auto 12px;border-radius:12px">':""
+    const corpo=`<div lang="pt-BR" style="background:#f1f5f9;padding:24px 10px;font:16px/1.55 Arial,sans-serif;color:#13233f">
+      <div style="max-width:512px;margin:auto;background:white;border-radius:16px;overflow:hidden">
+        <div style="text-align:center;background:#102c5c;color:white;padding:26px 16px">${escudo}
+          <b style="color:#93c5fd;letter-spacing:2px;font-size:13px">SYNGEST</b>
+          <div style="font-size:22px;font-weight:bold;overflow-wrap:anywhere">${html(turma)}</div></div>
+        <div style="padding:20px 24px 26px">
+          <h2 style="font-size:21px;margin:0">Olá, ${html(nome)}!</h2>
+          <p>Você recebeu um convite para participar de <b>${html(turma)}</b>. ${orientacao}</p>
+          <a href="${link}" style="display:block;padding:14px 12px;background:#1d4ed8;color:white;text-align:center;border-radius:10px;text-decoration:none;font-weight:bold">${acao}</a>
+          <p style="font-size:14px;color:#475569">O link é pessoal e vale por 48 horas. Se receber outro convite para esta turma, use o mais recente.</p>
+          <div style="border-top:1px solid #e2e8f0;padding-top:18px">
+            <b>Leve sua turma no celular</b>
+            <p style="margin:6px 0 14px">Depois de ativar o acesso, instale o SYNGEST. No computador, abra o link para ver o QR Code.</p>
+            <a href="${instalar}" style="display:block;text-align:center;text-decoration:none;border:1px solid #bfdbfe;color:#1d4ed8;border-radius:10px;padding:12px;font-weight:bold">Instalar aplicativo</a>
+          </div>
+          <p style="font-size:13px;color:#64748b;margin:20px 0 0">Se não reconhece a turma, ignore este convite. Não compartilhe o link ou sua senha.</p>
+        </div>
+      </div></div>`
+    const text="Olá, "+nome+"!\n\nVocê recebeu um convite para participar de "+turma+". "+orientacao+
+      "\n"+acao+": "+link+"\nEste link é pessoal e vale por 48 horas. Use o convite mais recente desta turma."+
+      "\n\nInstalar o SYNGEST no celular: "+instalar+"\nSe não reconhece a turma, ignore este convite."
+    return {from:process.env.SYNGEST_EMAIL_DE.trim(),to:[p.email],subject:"Convite para "+turma+" | SYNGEST",
+      text,html:corpo,...(attachments.length?{attachments}:{})}
+  }
+
+  // Só envia após confirmar o vínculo. Um retorno tardio não pode substituir um reenvio.
+  async function entregar(p) {
+    if(!p) return "Conta sem e-mail. O convite não foi enviado."
+    let ok=false
+    try {
+      const chave=process.env.RESEND_API_KEY?.trim()
+      if(chave && process.env.SYNGEST_EMAIL_DE?.trim()){
+        const corpo=await mensagem(p)
+        const r=await fetch("https://api.resend.com/emails",{method:"POST",redirect:"error",
+          headers:{Authorization:"Bearer "+chave,"Content-Type":"application/json","Idempotency-Key":"convite-"+p.hash.toString("hex")},
+          body:JSON.stringify(corpo),signal:AbortSignal.timeout(8000)})
+        ok=r.ok
+      }
+    } catch { /* Nunca registrar o link ou o endereço. */ }
+    try {
+      const salvo=await pool.query(`UPDATE syngest_convites.convites SET estado=$3,
+        token_hash=CASE WHEN $3='falhou' THEN NULL ELSE token_hash END
+        WHERE vinculo_id=$1 AND token_hash=$2 AND estado='enviando'`,[p.id,p.hash,ok?"enviado":"falhou"])
+      if(salvo.rowCount!==1) return "Confira o estado atualizado do convite."
+    } catch { return "Envio sem confirmação. Confira a lista de usuários." }
+    return ok ? "Convite enviado por e-mail." : "Não foi possível enviar o convite. Reenvie pela lista de usuários."
+  }
+
+  function rota(url,...etapas){
+    const final=etapas.pop()
+    app.post(url,...etapas,async(req,res)=>{
+      res.set("Cache-Control","no-store")
+      try { await final(req,res) }
+      catch(e) {
+        if(e.statusVinculo) return res.status(e.statusVinculo).json({erro:e.message})
+        console.error("Erro de convite",e.code || "interno")
+        res.status(503).json({erro:"Convites indisponíveis no momento. Tente de novo em instantes."})
+      }
+    })
+  }
+  rota("/usuarios/:turmaId/:vinculoId/convite",...acessoAdminTurma,async(req,res)=>{
+    const id=Number(req.params.vinculoId),turma=Number(req.params.turmaId)
+    exigirCadastro(idElencoValido(id),"Vínculo inválido.")
+    const pedido=await recuperacao.transacao(pool,async db=>{
+      await db.query("SELECT pg_advisory_xact_lock(71291,4023)")
+      exigirCadastro(await administraTurma(req.usuario.id,turma,db),"Acesso negado.",403)
+      return reservar(db,id,turma,true)
+    })
+    res.json({mensagem:await entregar(pedido)})
+  })
+
+  const registrar=async(db,id)=>db.query(`INSERT INTO syngest_convites.acessos AS a(vinculo_id)
+    VALUES($1) ON CONFLICT(vinculo_id) DO UPDATE SET ultimo_acesso_em=now()
+    WHERE a.ultimo_acesso_em<now()-interval '1 minute'`,[id])
+  rota("/convites/entrada/:turmaId",verificarToken,verificarAcessoTurma,async(req,res)=>{
+    await registrar(pool,req.usuarioTurma.id)
+    res.json({ok:true})
+  })
+
+  let qr
+  app.get("/convites/instalacao",(_req,res)=>{
+    qr ||= matrizQr(instalar)
+    res.set("Cache-Control","public, max-age=3600").json({matriz:qr,url:instalar})
+  })
+
+  async function ler(db,codigo,bloquear=false) {
+    exigirCadastro(typeof codigo==="string" && /^[a-f0-9]{64}$/.test(codigo),invalido,410)
+    const {rows:[u]}=await db.query(origem(bloquear?"c.destino_hash,u.senha,":"c.destino_hash,")+`
+      JOIN syngest_convites.convites c ON c.vinculo_id=v.id
+      WHERE c.token_hash=$1 AND c.estado IN ('enviando','enviado') AND c.expira_em>clock_timestamp()
+      ${bloquear?"FOR UPDATE OF v,u,c":""}`,[resumo(codigo)])
+    exigirCadastro(disponivel(u) && identidade(u).equals(u.destino_hash),invalido,410)
+    return u
+  }
+
+  // Prévia sem efeitos. Uma verificação automática do link pelo cliente de e-mail não ativa o acesso.
+  rota("/convites/consultar",async(req,res)=>{
+    const u=await ler(pool,req.body?.codigo)
+    res.json({turma:u.turma,primeiro:novo(u),perfil:u.perfil})
+  })
+
+  rota("/convites/aceitar",async(req,res)=>{
+    const {codigo,senha,confirmacao,aceite,primeiro}=req.body || {}
+    exigirCadastro(aceite===true,"Leia e aceite os termos para continuar.")
+    exigirCadastro(typeof senha==="string" && senha.length>0 && senha.length<=256,"Informe a senha.")
+    const atual=await ler(pool,codigo)
+    exigirCadastro(primeiro===novo(atual),"O acesso mudou. Abra o convite novamente.",409)
+    if(primeiro) exigirCadastro(recuperacao.senhaValida(senha,confirmacao),
+      "Confirme a mesma senha com pelo menos 12 caracteres e até 72 bytes.")
+    exigirCadastro(await recuperacao.contarConvite(pool,resumo("convite:"+codigo).toString("hex")),
+      "Limite de tentativas atingido. Aguarde uma hora ou solicite um novo convite.",429)
+    const resultado=await recuperacao.transacao(pool,async db=>{
+      const u=await ler(db,codigo,true)
+      exigirCadastro(primeiro===novo(u),"O acesso mudou. Abra o convite novamente.",409)
+      if(primeiro){
+        const hash=await bcrypt.hash(senha,12)
+        const alterada=await db.query(`UPDATE public.usuarios SET senha=$1,primeiro_acesso=false,
+          versao_sessao=versao_sessao+1 WHERE id=$2 AND primeiro_acesso IS TRUE AND senha IS NULL`,[hash,u.usuario_id])
+        exigirCadastro(alterada.rowCount===1,invalido,410)
+      } else {
+        exigirCadastro(!u.primeiro_acesso && u.senha && await bcrypt.compare(senha,u.senha),
+          "Confira sua senha atual do SYNGEST.",403)
+      }
+      const aceito=await db.query(`UPDATE syngest_convites.convites SET estado='aceito',token_hash=NULL,
+        aceito_em=clock_timestamp() WHERE vinculo_id=$1 AND token_hash=$2 AND expira_em>clock_timestamp()`,[u.id,resumo(codigo)])
+      exigirCadastro(aceito.rowCount===1,invalido,410)
+      await registrar(db,u.id)
+      const {rows:[conta]}=await db.query(`UPDATE public.usuarios SET aceitou_lgpd=true WHERE id=$1
+        RETURNING id,nome,email,cpf,is_master,versao_sessao,primeiro_acesso`,[u.usuario_id])
+      return {conta,turma:u.turma_id}
+    })
+    const lista=await turmasDaConta(resultado.conta.id)
+    res.json({...sessaoLogin(resultado.conta,lista.rows),turmaId:resultado.turma})
+  })
+  return {reservar,entregar}
+})()
+
+// O primeiro acesso anterior continua disponível para cadastros sem convite.
+// Remover o último vínculo também retira a possibilidade de ativar a conta.
+const aguardaConvite=`(NOT EXISTS(SELECT 1 FROM usuarios_turmas v WHERE v.usuario_id=usuarios.id)
+  OR EXISTS(SELECT 1 FROM usuarios_turmas v JOIN syngest_convites.convites c ON c.vinculo_id=v.id
+    WHERE v.usuario_id=usuarios.id AND c.estado<>'aceito'))`
+async function precisaConvite(id){
+  const {rows:[u]}=await pool.query(`SELECT ${aguardaConvite} AS aguarda FROM usuarios WHERE id=$1`,[id])
+  return u?.aguarda
+}
+
+function sessaoLogin(user,turmas){
+  const token=jwt.sign({id:user.id,is_master:user.is_master,vs:user.versao_sessao ?? 0},
+    process.env.JWT_SECRET,{expiresIn:"7d"})
+  const {id,nome,email,cpf,is_master,primeiro_acesso}=user
+  return {ok:true,usuario:{id,nome,email,cpf,is_master,aceitou_lgpd:true,primeiro_acesso},turmas,token}
+}
 
 // ================= LOGIN =================
 app.post("/login", async (req, res) => {
@@ -2218,6 +2615,9 @@ app.post("/login", async (req, res) => {
 
     // 🔥 PRIMEIRO ACESSO
     if (user.primeiro_acesso) {
+      if (await precisaConvite(user.id)) return res.status(403).json({
+        erro:"Para ativar sua conta, abra o convite enviado por e-mail. Se precisar, peça o reenvio ao administrador."
+      })
       return res.json({
         primeiroAcesso: true,
         usuarioId: user.id
@@ -2235,40 +2635,8 @@ app.post("/login", async (req, res) => {
 
     const turmasResult = await turmasDaConta(user.id)
 
-    // 🔐 TOKEN
-    const token = jwt.sign(
-  {
-    id: user.id,
-    is_master: user.is_master,
-    vs: user.versao_sessao ?? 0
-  },
-  process.env.JWT_SECRET,
-  { expiresIn: "7d" }
-)
-
-    // 🔥 SALVAR ACEITE LGPD
-    await pool.query(
-      "UPDATE usuarios SET aceitou_lgpd = true WHERE id = $1",
-      [user.id]
-    )
-
-    // Não enviar a senha para o frontend
-    const usuario = {
-      id: user.id,
-      nome: user.nome,
-      email: user.email,
-      cpf: user.cpf,
-      is_master: user.is_master,
-      aceitou_lgpd: true,
-      primeiro_acesso: user.primeiro_acesso
-    }
-
-    res.json({
-      ok: true,
-      usuario,
-      turmas: turmasResult.rows,
-      token
-    })
+    await pool.query("UPDATE usuarios SET aceitou_lgpd = true WHERE id = $1",[user.id])
+    res.json(sessaoLogin(user,turmasResult.rows))
 
   } catch (err) {
 
@@ -2299,9 +2667,8 @@ app.post("/criar-senha", async (req, res) => {
     }
 
     const usuario = await pool.query(
-      `SELECT id, primeiro_acesso
-       FROM usuarios
-       WHERE id = $1`,
+      `SELECT id, primeiro_acesso FROM usuarios
+       WHERE id=$1 AND NOT ${aguardaConvite}`,
       [usuarioId]
     )
 
@@ -2323,7 +2690,7 @@ app.post("/criar-senha", async (req, res) => {
       `UPDATE usuarios
        SET senha = $1,
            primeiro_acesso = false
-       WHERE id = $2 AND primeiro_acesso IS TRUE`,
+       WHERE id = $2 AND primeiro_acesso IS TRUE AND senha IS NULL AND NOT ${aguardaConvite}`,
       [hash, usuarioId]
     )
     if (criada.rowCount!==1) return res.status(403).json({erro:"Esta conta já possui senha."})
@@ -2345,84 +2712,118 @@ app.post("/criar-senha", async (req, res) => {
 //RANKING
 
 
-app.get("/ranking/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
-  try {
-    const { turmaId } = req.params
+// Ranking de presença. Só contam jogos finalizados e participações apuradas.
+function apurarRanking(atletas, jogos, vinculo) {
+  const normalizar = nome => nome.trim().toLowerCase()
+  const porNome = new Map()
+  const porId = new Map()
+  for (const a of atletas) {
+    const id = Number(a.id)
+    const chave = normalizar(a.nome)
+    porNome.set(chave, porNome.has(chave) ? null : id)
+    porId.set(id, {
+      nome:a.nome, meu:id===Number(vinculo), presencas:0, total:0,
+      sequencia:0, posicao:null, meses:[], foto:a.foto_url
+    })
+  }
 
-    const jogos = await pool.query(
-      `SELECT
-         j.presentes,
-         COALESCE(
-           (
-             SELECT jsonb_agg(c.nome)
-             FROM convidados_jogos c
-             WHERE c.jogo_id = j.id
-           ),
-           '[]'::jsonb
-         ) AS nomes_convidados
-       FROM jogos j
-       WHERE j.turma_id = $1`,
-      [turmaId]
-    )
+  function nomes(lista) {
+    if (typeof lista === "string") {
+      try { lista = JSON.parse(lista) } catch { return [] }
+    }
+    return Array.isArray(lista) ? lista.filter(n=>typeof n==="string").map(normalizar) : []
+  }
 
-    const jogadoresResult = await pool.query(
-      `SELECT nome
-       FROM jogadores
-       WHERE turma_id = $1`,
-      [turmaId]
-    )
-
-    const nomesCadastrados = new Set(
-      jogadoresResult.rows.map(j => j.nome.trim().toLowerCase())
-    )
-
-    const ranking = {}
-
-    for (const jogo of jogos.rows) {
-      let presentes = jogo.presentes
-
-      if (typeof presentes === "string") {
-        try {
-          presentes = JSON.parse(presentes)
-        } catch {
-          presentes = []
-        }
-      }
-
-      if (!Array.isArray(presentes)) continue
-
-      const nomesConvidados = new Set(
-        (jogo.nomes_convidados || []).map(nome =>
-          String(nome).trim().toLowerCase()
-        )
-      )
-
-      for (const nome of presentes) {
-        if (typeof nome !== "string") continue
-
-        const nomeNormalizado = nome.trim().toLowerCase()
-
-        if (!nomesCadastrados.has(nomeNormalizado)) continue
-        if (nomesConvidados.has(nomeNormalizado)) continue
-
-        if (!ranking[nome]) {
-          ranking[nome] = 0
-        }
-
-        ranking[nome]++
+  // Os jogos antigos só têm nomes. Não atribuir homônimos ou convidados.
+  function legado(jogo) {
+    const presencas = new Map()
+    const convidados = new Set(nomes(jogo.convidados))
+    for (const [lista, foi] of [[jogo.faltaram,false],[jogo.presentes,true]]) {
+      for (const nome of nomes(lista)) {
+        const id = porNome.get(nome)
+        if (id && !convidados.has(nome)) presencas.set(id,foi)
       }
     }
+    return presencas
+  }
 
-    res.json(
-      Object.entries(ranking).map(([nome, presencas]) => ({
-        nome,
-        presencas
-      }))
-    )
+  // Ordem cronológica. Um jogo sem apuração para o atleta não representa falta.
+  for (const jogo of jogos) {
+    const registros = jogo.fichas || legado(jogo)
+    for (const [id, foi] of registros) {
+      const a = porId.get(Number(id))
+      if (!a || typeof foi!=="boolean") continue
+      if (a.meses.at(-1)?.mes !== jogo.mes) a.meses.push({mes:jogo.mes,total:0,presencas:0})
+      const mes = a.meses.at(-1)
+      a.total++
+      mes.total++
+      if (foi) {
+        a.presencas++
+        mes.presencas++
+        a.sequencia++
+      } else a.sequencia=0
+    }
+  }
 
+  const ordem = [...porId.values()].filter(a=>a.presencas>0)
+    .sort((a,b)=>b.presencas-a.presencas || a.nome.localeCompare(b.nome,"pt-BR"))
+  ordem.forEach((a,i)=>{
+    const anterior = ordem[i-1]
+    a.posicao = anterior?.presencas===a.presencas ? anterior.posicao : i+1
+  })
+  const meu = porId.get(Number(vinculo))
+  return {ordem,meu}
+}
+
+app.get("/ranking/:turmaId", verificarToken, verificarAcessoTurma, async (req, res) => {
+  const { turmaId } = req.params
+  const { periodo="geral" } = req.query
+  if (typeof periodo!=="string" || (periodo!=="geral" && !/^[1-9]\d{3}(-(?:0[1-9]|1[0-2]))?$/.test(periodo))) {
+    return res.status(400).json({erro:"Período de ranking inválido."})
+  }
+  try {
+    const hoje = aniversariosPush.horario(new Date()).dia
+    const {rows:[dados]} = await pool.query(`
+      WITH calendario AS (
+        SELECT id, data::date AS dia, hora, to_char(data::date,'YYYY-MM') AS mes
+        FROM jogos WHERE turma_id=$1 AND status='FINALIZADO' AND data < $2::date+1
+      ), partidas AS (
+        SELECT * FROM calendario WHERE $3::text='geral' OR mes LIKE $3::text || '%'
+      ), ultimas AS (
+        SELECT DISTINCT ON (p.jogo_id,p.jogador_id) p.jogo_id,p.jogador_id,p.presente_real
+        FROM presencas p JOIN partidas j ON j.id=p.jogo_id
+        WHERE p.jogador_id IS NOT NULL AND p.convidado_id IS NULL
+        ORDER BY p.jogo_id,p.jogador_id,p.id DESC
+      ), apuradas AS (
+        SELECT jogo_id,json_agg(json_build_array(jogador_id,presente_real)) AS fichas
+        FROM ultimas WHERE presente_real IS NOT NULL GROUP BY jogo_id
+      )
+      SELECT ARRAY(SELECT DISTINCT mes FROM calendario ORDER BY mes DESC) AS meses,
+        COALESCE(json_agg(json_build_object(
+          'mes',p.mes,'fichas',a.fichas,
+          'presentes',CASE WHEN a.fichas IS NULL THEN j.presentes END,
+          'faltaram',CASE WHEN a.fichas IS NULL THEN j.faltaram END,
+          'convidados',CASE WHEN a.fichas IS NULL THEN
+            (SELECT json_agg(c.nome) FROM convidados_jogos c WHERE c.jogo_id=p.id) END
+        ) ORDER BY p.dia,p.hora NULLS FIRST,p.id),'[]'::json) AS jogos
+      FROM partidas p JOIN jogos j ON j.id=p.id
+      LEFT JOIN apuradas a ON a.jogo_id=p.id`,[turmaId,hoje,periodo])
+    const {rows} = await pool.query("SELECT id,nome,foto_url FROM jogadores WHERE turma_id=$1 ORDER BY id",[turmaId])
+    const {ordem,meu} = apurarRanking(rows,dados.jogos,req.usuarioTurma.jogador_id)
+    // Os clientes antigos ainda recebem a lista simples.
+    if (req.query.periodo===undefined) return res.json(ordem.map(({nome,presencas})=>({nome,presencas})))
+
+    const atletas = ordem.map(({foto,...resumo})=>resumo)
+    await Promise.all(ordem.slice(0,3).map(async (a,i)=>{
+      if (a.foto) atletas[i].foto_url = (await incluirUrlAssinadaFoto({foto_url:a.foto})).foto_url
+    }))
+    res.json({
+      periodo, atual:hoje.slice(0,7), meses:dados.meses, jogos:dados.jogos.length, atletas,
+      semPosicao:meu && !meu.presencas ? {total:meu.total} : null
+    })
   } catch (err) {
-    console.error("ERRO RANKING:", err)
-    res.status(500).json({ erro: "Erro ao gerar ranking" })
+    console.error("Erro ao consultar ranking de presença",err.code)
+    res.status(500).json({erro:"Não foi possível consultar o ranking de presença."})
   }
 })
 
@@ -3012,6 +3413,251 @@ app.put("/jogos/:jogoId/presenca", verificarToken, async (req, res) => {
 
 
 
+// Craque da partida. Os votos são contadores, sem vínculo entre eleitor e escolha.
+const craquePartida = (() => {
+  const base="/craques/:turmaId"
+  const acesso=[verificarToken,verificarAcessoTurma]
+  const eleitor=`FROM syngest_craque.candidatos c
+    JOIN syngest_convites.vinculos_ativos u ON u.turma_id=e.turma_id AND u.jogador_id=c.jogador_id
+    JOIN jogadores a ON a.id=c.jogador_id AND a.turma_id=e.turma_id AND a.status='ativo'
+    JOIN presencas p ON p.jogo_id=e.jogo_id AND p.jogador_id=a.id AND p.presente_real IS TRUE
+    WHERE c.jogo_id=e.jogo_id AND u.usuario_id=$2 AND u.id=$3 AND u.perfil IN ('ADMIN','JOGADOR')`
+  const votou=`EXISTS (SELECT 1 FROM syngest_craque.votantes v WHERE v.jogo_id=e.jogo_id
+    AND (v.usuario_id=$2 OR v.jogador_id=$4))`
+  const parametros=req=>[Number(req.params.turmaId),req.usuario.id,req.usuarioTurma.id,req.usuarioTurma.jogador_id]
+  const id=req=>{
+    const jogo=Number(req.params.jogoId)
+    exigirSumula(idElencoValido(jogo),"Partida inválida.")
+    return jogo
+  }
+  function falha(res,err) {
+    if(err.statusSumula) return res.status(err.statusSumula).json({erro:err.message})
+    console.error("Falha na eleição do craque",err.code)
+    res.status(503).json({erro:"Não foi possível consultar a votação. Tente novamente."})
+  }
+
+  // Na mesma transação da finalização, depois de conferir quem entrou em campo.
+  async function abrir(db,jogo) {
+    const {rows}=await db.query(`SELECT j.id,j.tipo_jogo
+      FROM jogos j JOIN presencas p ON p.jogo_id=j.id
+      JOIN jogadores a ON a.id=p.jogador_id AND a.turma_id=j.turma_id
+      WHERE j.id=$1 AND j.status='FINALIZADO' AND p.presente_real IS TRUE
+      GROUP BY j.id HAVING count(DISTINCT a.id)>=2`,[jogo])
+    if(!rows.length) return
+    await incluirCompeticoes(db,rows)
+    const partida=rows[0], copa=partida.competicao
+    const rival=partida.adversario_nome || copa?.adversario
+    const descricao=[copa?.nome,rival ? "x "+rival : partida.tipo_jogo==="rachao" ? "Rachão" : "Desafio"]
+      .filter(Boolean).join(" · ")
+    const eleicao=await db.query(`INSERT INTO syngest_craque.eleicoes
+      (jogo_id,turma_id,turma,dia,hora,local_jogo,confronto,placar_a,placar_b)
+      SELECT j.id,t.id,t.nome,j.data,j.hora,j.local,$2,j.placar_a,j.placar_b
+      FROM jogos j JOIN turmas t ON t.id=j.turma_id WHERE j.id=$1
+      ON CONFLICT DO NOTHING`,[jogo,descricao])
+    if(!eleicao.rowCount) return
+    await db.query(`INSERT INTO syngest_craque.candidatos(jogo_id,jogador_id,nome,posicao,camisa)
+      SELECT e.jogo_id,a.id,a.nome,a.posicao,a.numero_camisa::text
+      FROM syngest_craque.eleicoes e JOIN presencas p ON p.jogo_id=e.jogo_id
+      JOIN jogadores a ON a.id=p.jogador_id AND a.turma_id=e.turma_id
+      WHERE e.jogo_id=$1 AND p.presente_real IS TRUE`,[jogo])
+    await aniversariosPush.jogos.registrar(db,jogo,"craque_votar")
+  }
+
+  // A apuração usa o mesmo bloqueio que o voto. Vários processos podem tentar sem duplicar cards.
+  async function apurar(turma=null) {
+    const pendentes=await pool.query(`SELECT jogo_id FROM syngest_craque.eleicoes
+      WHERE apurada_em IS NULL AND encerra_em<=now() AND ($1::int IS NULL OR turma_id=$1)
+      ORDER BY encerra_em,jogo_id LIMIT 50`,[turma])
+    for(const {jogo_id:jogo} of pendentes.rows) {
+      await recuperacao.transacao(pool,async db=>{
+        const r=await db.query(`UPDATE syngest_craque.eleicoes SET apurada_em=clock_timestamp()
+          WHERE jogo_id=$1 AND apurada_em IS NULL AND encerra_em<=clock_timestamp()`,[jogo])
+        if(!r.rowCount) return
+        const cards=await db.query(`INSERT INTO syngest_craque.cards(jogo_id,jogador_id,votos,total)
+          SELECT jogo_id,jogador_id,votos,total FROM (
+            SELECT jogo_id,jogador_id,votos,max(votos) OVER () AS maior,sum(votos) OVER ()::int AS total
+            FROM syngest_craque.candidatos WHERE jogo_id=$1
+          ) contagem WHERE votos=maior AND maior>0`,[jogo])
+        if(cards.rowCount) await aniversariosPush.jogos.registrar(db,jogo,"craque_resultado")
+      })
+    }
+  }
+
+  // Derivado das eleições da turma. Só as partidas apuradas entram na classificação.
+  function porMes(jogos,referencia){
+    const grupos=new Map()
+    for(const j of jogos){
+      const mes=j.dia.slice(0,7)
+      if(!grupos.has(mes)) grupos.set(mes,{
+        mes,turma:j.turma,pendentes:0,apuradas:0,atletas:new Map()
+      })
+      const m=grupos.get(mes)
+      if(!j.encerrada){m.pendentes++;continue}
+      m.apuradas++
+      for(const c of j.cards){
+        if(!m.atletas.has(c.id)) m.atletas.set(c.id,{
+          id:c.id,nome:c.nome,camisa:c.camisa,posicao:c.posicao,meu:c.meu,titulos:0,votos:c.votos_mes
+        })
+        m.atletas.get(c.id).titulos++
+        delete c.votos_mes
+      }
+    }
+    return Array.from(grupos.values(),({atletas,...m})=>{
+      const ordem=[...atletas.values()].sort((a,b)=>b.titulos-a.titulos || b.votos-a.votos ||
+        a.nome.localeCompare(b.nome,"pt-BR") || a.id-b.id)
+      ordem.forEach((a,i)=>{
+        const ant=ordem[i-1]
+        a.lugar=ant && ant.titulos===a.titulos && ant.votos===a.votos ? ant.lugar : i+1
+      })
+      const fechado=m.mes<referencia && !m.pendentes
+      return {...m,fechado,ordem,cards:fechado?ordem.filter(a=>a.lugar===1):[]}
+    }).sort((a,b)=>b.mes.localeCompare(a.mes))
+  }
+
+  async function fotosDestaque(turma,meses){
+    const destaque=meses.find(m=>m.cards.length) || meses.find(m=>m.ordem.length)
+    if(!destaque) return
+    const lideres=destaque.ordem.filter(a=>a.lugar===1)
+    const {rows}=await pool.query(`SELECT id,foto_url FROM jogadores
+      WHERE turma_id=$1 AND id=ANY($2::int[]) AND foto_url IS NOT NULL`,[turma,lideres.map(a=>a.id)])
+    await Promise.all(rows.map(async a=>{
+      const foto=await incluirUrlAssinadaFoto(a)
+      lideres.find(c=>c.id===a.id).foto_url=foto.foto_url
+    }))
+  }
+
+  // Os cards e as medalhas compartilham a mesma apuração, inclusive nos empates.
+  async function consultarResultados(args){
+    await apurar(args[0])
+    const {rows}=await pool.query(`WITH partidas AS (
+      SELECT e.*,date_trunc('month',e.dia::timestamp) AS mes
+      FROM syngest_craque.eleicoes e JOIN jogos j ON j.id=e.jogo_id AND j.turma_id=e.turma_id
+      WHERE e.turma_id=$1 AND j.status='FINALIZADO'
+    ), contagem AS (
+      SELECT c.*,g.total,sum(c.votos) OVER (PARTITION BY e.mes,c.jogador_id)::int AS votos_mes
+      FROM partidas e JOIN syngest_craque.candidatos c USING(jogo_id)
+      LEFT JOIN syngest_craque.cards g ON g.jogo_id=e.jogo_id AND g.jogador_id=c.jogador_id
+      WHERE e.apurada_em IS NOT NULL
+    ), premios AS (
+      SELECT jogo_id,json_agg(json_build_object('id',jogador_id,'nome',nome,'camisa',camisa,
+        'posicao',posicao,'votos',votos,'total',total,'meu',COALESCE(jogador_id=$4,false),'votos_mes',votos_mes)
+        ORDER BY nome,jogador_id) AS cards
+      FROM contagem WHERE total IS NOT NULL GROUP BY jogo_id
+    )
+    SELECT e.jogo_id,e.turma,e.dia::text AS dia,
+      to_char(e.hora,'HH24:MI') AS hora,e.local_jogo,e.confronto,e.placar_a,e.placar_b,e.encerra_em,
+      e.apurada_em IS NOT NULL AS encerrada,${votou} AS votou,
+      e.apurada_em IS NULL AND e.encerra_em>now() AND NOT ${votou}
+        AND EXISTS(SELECT 1 ${eleitor} AND c.jogador_id=$4) AS pode_votar,
+      CASE WHEN e.apurada_em IS NOT NULL THEN COALESCE(p.cards,'[]'::json) END AS cards,
+      to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS referencia,
+      (date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')+interval '1 month')
+        AT TIME ZONE 'America/Sao_Paulo' AS virada
+      FROM partidas e LEFT JOIN premios p ON p.jogo_id=e.jogo_id
+      ORDER BY (e.apurada_em IS NULL) DESC,e.dia DESC,e.hora DESC,e.jogo_id DESC`,args)
+    const {referencia,virada}=rows[0] || {}
+    const jogos=rows.map(({referencia,virada,...j})=>j)
+    const meses=porMes(jogos,referencia)
+    return {jogos,meses,virada}
+  }
+
+  // Mesma base de Minhas participações, em todo o histórico da turma.
+  // Só uma ausência apurada interrompe a sequência. A mais recente tem faixa zero.
+  async function frequenciaDoAtleta(turma,atleta){
+    const {rows}=await pool.query(`
+      WITH partidas AS (
+        SELECT DISTINCT ON (j.id) j.id,j.data::date AS dia,j.hora,p.presente_real
+        FROM jogos j JOIN presencas p ON p.jogo_id=j.id
+        WHERE j.turma_id=$1 AND p.jogador_id=$2 AND j.status='FINALIZADO'
+          AND j.data < (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date + 1
+        ORDER BY j.id,p.id DESC
+      ), ordenadas AS (
+        SELECT presente_real,COUNT(*) FILTER (WHERE NOT presente_real) OVER (
+          ORDER BY dia DESC,hora DESC NULLS LAST,id DESC ROWS UNBOUNDED PRECEDING
+        ) AS faixa
+        FROM partidas
+      ), sequencias AS (
+        SELECT faixa,COUNT(*)::int AS tamanho FROM ordenadas
+        WHERE presente_real IS TRUE GROUP BY faixa
+      )
+      SELECT COALESCE(SUM(tamanho),0)::int AS presencas,
+             COALESCE(MAX(tamanho) FILTER (WHERE faixa=0),0) AS sequencia,
+             COALESCE(MAX(tamanho),0) AS recorde
+      FROM sequencias
+      HAVING EXISTS (SELECT 1 FROM jogadores WHERE turma_id=$1 AND id=$2 AND status='ativo')
+    `,[turma,atleta])
+    return rows[0]
+  }
+
+  app.get("/meu-painel/:turmaId/conquistas",...acesso,async(req,res)=>{
+    try{
+      const args=parametros(req)
+      const atleta=args[3]
+      const frequencia=atleta && await frequenciaDoAtleta(args[0],atleta)
+      if(!frequencia) return res.status(403).json({erro:"É preciso ter um atleta ativo vinculado nesta turma."})
+      const {jogos,meses}=await consultarResultados(args)
+      const ganhou=item=>item.cards?.some(c=>c.meu)
+      res.json({...frequencia,titulos:jogos.filter(ganhou).length,meses:meses.filter(ganhou).length})
+    }catch(err){
+      console.error("Erro ao consultar conquistas",err.code)
+      res.status(503).json({erro:"Não foi possível consultar suas conquistas. Tente novamente."})
+    }
+  })
+
+  app.get(base,...acesso,async(req,res)=>{
+    try {
+      const args=parametros(req)
+      const {jogos,meses,virada}=await consultarResultados(args)
+      const painel=req.query.painel
+      if(painel==="painel" || painel==="meuPainel"){
+        await fotosDestaque(args[0],meses).catch(e=>console.error("Foto do craque indisponível",e.code))
+      }
+      res.set("Cache-Control","private, no-store")
+      res.json({jogos,meses,virada,agora:Date.now()})
+    } catch(err){falha(res,err)}
+  })
+
+  app.get(base+"/:jogoId/candidatos",...acesso,async(req,res)=>{
+    try {
+      const {rows}=await pool.query(`SELECT x.jogador_id AS id,x.nome,x.posicao,x.camisa,a.foto_url
+        FROM syngest_craque.eleicoes e JOIN syngest_craque.candidatos x USING(jogo_id)
+        JOIN jogos j ON j.id=e.jogo_id AND j.turma_id=e.turma_id AND j.status='FINALIZADO'
+        LEFT JOIN jogadores a ON a.turma_id=e.turma_id AND a.id=x.jogador_id
+        WHERE e.turma_id=$1 AND e.jogo_id=$5 AND x.jogador_id<>$4 AND e.apurada_em IS NULL
+          AND e.encerra_em>now() AND NOT ${votou} AND EXISTS(SELECT 1 ${eleitor} AND c.jogador_id=$4)
+        ORDER BY x.nome,x.jogador_id`,[...parametros(req),id(req)])
+      exigirSumula(rows.length,"Votação indisponível ou voto já registrado.",409)
+      res.json(await Promise.all(rows.map(a=>incluirUrlAssinadaFoto(a))))
+    } catch(err){falha(res,err)}
+  })
+
+  app.post(base+"/:jogoId/voto",...acesso,async(req,res)=>{
+    try {
+      const jogo=id(req),escolha=req.body?.jogador_id
+      const args=parametros(req)
+      exigirSumula(Number.isInteger(escolha) && idElencoValido(escolha),"Escolha um atleta da partida.")
+      exigirSumula(args[3] && escolha!==Number(args[3]),"Escolha outro jogador da partida.",403)
+      await recuperacao.transacao(pool,async db=>{
+        const {rowCount}=await db.query(`SELECT e.jogo_id FROM syngest_craque.eleicoes e
+          JOIN jogos j ON j.id=e.jogo_id AND j.turma_id=e.turma_id AND j.status='FINALIZADO'
+          WHERE e.turma_id=$1 AND e.jogo_id=$2 AND e.apurada_em IS NULL FOR UPDATE OF e`,[args[0],jogo])
+        exigirSumula(rowCount,"Votação encerrada ou indisponível.",409)
+        const registro=await db.query(`INSERT INTO syngest_craque.votantes(jogo_id,jogador_id,usuario_id)
+          SELECT e.jogo_id,$4::int,$2::int FROM syngest_craque.eleicoes e
+          WHERE e.turma_id=$1 AND e.jogo_id=$5 AND e.encerra_em>clock_timestamp()
+            AND EXISTS(SELECT 1 ${eleitor} AND c.jogador_id=$4)
+          ON CONFLICT DO NOTHING`,[...args,jogo])
+        exigirSumula(registro.rowCount,"Voto já registrado, prazo encerrado ou participação não confirmada.",409)
+        const soma=await db.query(`UPDATE syngest_craque.candidatos SET votos=votos+1
+          WHERE jogo_id=$1 AND jogador_id=$2`,[jogo,escolha])
+        exigirSumula(soma.rowCount,"O atleta não participou desta partida.",400)
+      })
+      res.json({ok:true})
+    } catch(err){falha(res,err)}
+  })
+  return {abrir,apurar}
+})()
+
 function conferirParticipacao(presencas, corpo, rachao){
   // A resposta ao convite continua intacta. Quem jogou é decidido na conferência.
   const { conferencia, presentesReais, composicao } = corpo
@@ -3240,6 +3886,7 @@ app.put("/jogos/:jogoId/finalizar", verificarToken, receberSumula, async (req, r
 
     // Usa as presenças conferidas acima. O aviso só fica disponível após o COMMIT.
     await aniversariosPush.jogos.registrar(client,jogoId,"avaliacao")
+    await craquePartida.abrir(client,jogoId)
     await client.query("COMMIT")
     transacaoIniciada = false
 
@@ -3552,7 +4199,7 @@ app.get("/avaliacoes/pendentes/:turmaId", verificarToken, async (req, res) => {
 
     // Identifica o jogador vinculado à conta nesta turma
     const vinculo = await pool.query(
-      `SELECT ut.jogador_id FROM usuarios_turmas ut
+      `SELECT ut.jogador_id FROM syngest_convites.vinculos_ativos ut
        JOIN jogadores atleta ON atleta.id=ut.jogador_id AND atleta.turma_id=ut.turma_id
        WHERE ut.usuario_id=$1 AND ut.turma_id=$2 AND ut.perfil IN ('JOGADOR','ADMIN')`,
       [usuarioId, turmaId]
@@ -3655,7 +4302,7 @@ app.post("/avaliacoes", verificarToken, async (req, res) => {
 
     // Identifica o jogador vinculado à conta
     const vinculo = await pool.query(
-      `SELECT ut.jogador_id FROM usuarios_turmas ut
+      `SELECT ut.jogador_id FROM syngest_convites.vinculos_ativos ut
        JOIN jogadores atleta ON atleta.id=ut.jogador_id AND atleta.turma_id=ut.turma_id
        JOIN jogos jogo ON jogo.turma_id=ut.turma_id
        WHERE ut.usuario_id=$1 AND jogo.id=$2 AND ut.perfil IN ('JOGADOR','ADMIN')`,
@@ -3966,7 +4613,7 @@ app.delete("/receitas/:id", verificarToken, async (req, res) => {
 const instantePainel="CURRENT_TIMESTAMP"
 const basePendencias=`WITH turma AS (
   SELECT t.id,t.tipo_gestao,t.dia_vencimento,(${instantePainel} AT TIME ZONE 'America/Sao_Paulo')::date AS hoje
-  FROM turmas t JOIN usuarios_turmas u ON u.turma_id=t.id
+  FROM turmas t JOIN syngest_convites.vinculos_ativos u ON u.turma_id=t.id
   WHERE t.id=$1 AND u.id=$2 AND u.usuario_id=$3 AND u.perfil='ADMIN'
     AND t.tipo_gestao IN ('mensalistas','equipe_amadora')
 ), atrasos AS (
@@ -4339,7 +4986,7 @@ async function adminDoTime(req,res,next) {
   if (!idElencoValido(turma)) return res.status(400).json({erro:"Turma inválida."})
   try {
     const acesso = await pool.query(`SELECT 1 FROM turmas t
-      JOIN usuarios_turmas u ON u.turma_id=t.id
+      JOIN syngest_convites.vinculos_ativos u ON u.turma_id=t.id
       WHERE t.id=$1 AND u.usuario_id=$2 AND u.perfil='ADMIN'
       AND t.tipo_gestao IN ('mensalistas','equipe_amadora')`, [turma,req.usuario.id])
     if (!acesso.rowCount) return res.status(403).json({erro:"Somente administradores da turma podem editar os times."})
@@ -4447,7 +5094,7 @@ async function verificarAdminCompeticao(req, res, next){
       `SELECT to_regclass('competicoes') IS NOT NULL AS pronta,
               to_regclass('competicao_atletas') IS NOT NULL AS elenco_pronto
        FROM turmas t
-       JOIN usuarios_turmas ut ON ut.turma_id = t.id
+       JOIN syngest_convites.vinculos_ativos ut ON ut.turma_id = t.id
        WHERE t.id = $1 AND t.tipo_gestao = 'equipe_amadora'
          AND ut.usuario_id = $2 AND ut.perfil = 'ADMIN'`,
       [turmaId, req.usuario.id]
@@ -4694,7 +5341,7 @@ async function alterarAtletaSemVinculos(req, res, turmaId, acao){
     if(estrutura.rows[0].pronta){
       const vinculos = await client.query(
         `SELECT c.nome, c.temporada, c.organizador,
-                EXISTS (SELECT 1 FROM usuarios_turmas ut
+                EXISTS (SELECT 1 FROM syngest_convites.vinculos_ativos ut
                         WHERE ut.turma_id = c.turma_id AND ut.usuario_id = $3 AND ut.perfil = 'ADMIN') AS admin
          FROM competicao_atletas ca
          JOIN competicoes c ON c.id = ca.competicao_id
@@ -4919,7 +5566,7 @@ async function vincularCompeticao(db, req, turmaId, jogoId, tipo, nomeAdversario
     "Informe a rodada e o adversário.")
   const { rows } = await db.query(`
     SELECT to_regclass('competicao_atletas') IS NOT NULL AS elenco
-    FROM turmas t JOIN usuarios_turmas u ON u.turma_id = t.id
+    FROM turmas t JOIN syngest_convites.vinculos_ativos u ON u.turma_id = t.id
     WHERE t.id = $1 AND t.tipo_gestao = 'equipe_amadora'
       AND u.usuario_id = $2 AND u.perfil = 'ADMIN'`, [turmaId, req.usuario.id])
   exigirSumula(rows.length, "Apenas administradores da equipe podem vincular jogos.", 403)
@@ -5159,7 +5806,7 @@ async function salvarSumula(db,req,jogoId,turmaId){
     Array.isArray(s.eventos) && Object.keys(s).every(k=>campos.includes(k)),
     "Lance e confira a súmula manualmente, sem anexos, antes de finalizar.")
   const acesso = await db.query(`SELECT c.id FROM competicoes c JOIN turmas t ON t.id=c.turma_id
-    JOIN usuarios_turmas u ON u.turma_id=c.turma_id
+    JOIN syngest_convites.vinculos_ativos u ON u.turma_id=c.turma_id
     WHERE c.id=$1 AND t.id=$2 AND t.tipo_gestao='equipe_amadora'
       AND u.usuario_id=$3 AND u.perfil='ADMIN' FOR UPDATE OF c`, [id,turmaId,req.usuario.id])
   exigirSumula(acesso.rowCount, "Apenas um administrador da equipe pode finalizar a súmula.",403)
@@ -5212,6 +5859,21 @@ async function salvarSumula(db,req,jogoId,turmaId){
 // Avisos do app. O provedor recebe apenas um sinal, sem o conteúdo da mensagem.
 // Caixa individual. Uma inscrição push pode ser removida ou lida pelo aparelho
 // sem apagar o histórico nem marcar a notificação como lida pelo usuário.
+// A revisão muda quando o jogo, o vínculo ou a presença muda. Um aviso antigo
+// nunca deve substituir uma resposta já dada por outro aparelho ou pela gestão.
+const revisaoAvisoSQL="concat(u.id,':',j.xmin::text,':',p.id,':',p.xmin::text)"
+const aceitaRespostaSQL=`n.tipo IN ('novo','lembrete','alteracao') AND j.status='AGENDADO'
+  AND ${inicioPartida}>clock_timestamp() AND p.resposta='PENDENTE' AND p.fila_desde IS NULL`
+
+const votarCraqueSQL=`(j.status='FINALIZADO' AND p.presente_real IS TRUE AND EXISTS (
+  SELECT 1 FROM syngest_craque.eleicoes e JOIN syngest_craque.candidatos c USING(jogo_id)
+  WHERE e.jogo_id=j.id AND e.turma_id=j.turma_id AND c.jogador_id=a.id
+    AND e.encerra_em>now() AND e.apurada_em IS NULL
+    AND NOT EXISTS(SELECT 1 FROM syngest_craque.votantes v WHERE v.jogo_id=j.id
+      AND (v.jogador_id=a.id OR v.usuario_id=u.usuario_id))))`
+const premioCraqueSQL=`(j.status='FINALIZADO' AND p.presente_real IS TRUE AND EXISTS (
+  SELECT 1 FROM syngest_craque.eleicoes e JOIN syngest_craque.cards d USING(jogo_id)
+  WHERE e.jogo_id=j.id AND e.turma_id=j.turma_id AND e.apurada_em IS NOT NULL))`
 const rotaCentral="/central/:turmaId"
 const donoCentral=`u.id=$1 AND u.usuario_id=$2 AND u.turma_id=$3 AND u.perfil IN ('ADMIN','JOGADOR')`
 const mesmoDestinatario=`n.vinculo_id=u.id AND n.usuario_id=u.usuario_id AND n.turma_id=u.turma_id
@@ -5230,7 +5892,7 @@ const avisosConfirmacao=`avisos AS (
     CASE WHEN c.situacao='pendente' THEN 'comprovante' ELSE 'pix_'||c.situacao END AS tipo,
     CASE WHEN c.situacao='pendente' THEN c.enviado_em ELSE c.decidido_em END AS criado_em,
     jsonb_build_object('mes',to_char(c.referencia,'MM/YYYY'),'motivo',c.motivo) AS detalhe
-  FROM usuarios_turmas u JOIN turmas t ON t.id=u.turma_id AND t.tipo_gestao='mensalistas'
+  FROM syngest_convites.vinculos_ativos u JOIN turmas t ON t.id=u.turma_id AND t.tipo_gestao='mensalistas'
   JOIN syngest_financeiro.confirmacoes c ON c.turma_id=u.turma_id
   JOIN jogadores j ON j.id=c.jogador_id AND j.turma_id=c.turma_id
   WHERE ${donoCentral} AND (
@@ -5246,7 +5908,7 @@ const relogioMensal="(now() AT TIME ZONE 'America/Sao_Paulo')"
 async function configLembretes(db,req,travar=false){
   const turma=Number(req.params.turmaId)
   const {rows:[t]}=await db.query(`SELECT ${valorDoMesSQL()} AS valor_mensalidade,t.dia_vencimento
-    FROM turmas t JOIN usuarios_turmas u ON u.turma_id=t.id
+    FROM turmas t JOIN syngest_convites.vinculos_ativos u ON u.turma_id=t.id
     WHERE t.id=$1 AND t.tipo_gestao='mensalistas' AND u.id=$2 AND u.usuario_id=$3 AND u.perfil='ADMIN'
     ${travar?"FOR UPDATE OF t,u":""}`,[turma,req.usuarioTurma.id,req.usuario.id])
   validarConfirmacao(t,"Apenas administradores de turmas de mensalistas podem configurar os lembretes.",403)
@@ -5303,7 +5965,7 @@ const emAbertoMensal=param=>`t.tipo_gestao='mensalistas' AND ${valorDoMesSQL("n.
     AND p.mes=(${param}::text[])[extract(month FROM n.referencia)::int]
     AND COALESCE(p.ano_referencia,extract(year FROM p.data)::int)=extract(year FROM n.referencia)::int)`
 const origemMensal=`syngest_financeiro.avisos_mensais n
-  JOIN usuarios_turmas u ON u.id=n.vinculo_id AND u.usuario_id=n.usuario_id AND u.turma_id=n.turma_id AND u.jogador_id=n.jogador_id
+  JOIN syngest_convites.vinculos_ativos u ON u.id=n.vinculo_id AND u.usuario_id=n.usuario_id AND u.turma_id=n.turma_id AND u.jogador_id=n.jogador_id
   JOIN turmas t ON t.id=u.turma_id JOIN syngest_financeiro.lembretes l ON l.turma_id=t.id
   JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=t.id`
 const detalheMensal=`to_char(n.referencia,'YYYY-MM') AS referencia,to_char(n.vence,'DD/MM/YYYY') AS vencimento,
@@ -5321,7 +5983,7 @@ const pendenciasCentral=`WITH pessoa AS (
   SELECT u.id,u.usuario_id,u.turma_id,a.id AS jogador_id,a.nascimento,
          a.data_cadastro,a.mensalista_isento,a.cobranca_desde,t.tipo_gestao,t.dia_vencimento,
          (now() AT TIME ZONE 'America/Sao_Paulo')::date AS hoje
-    FROM usuarios_turmas u JOIN turmas t ON t.id=u.turma_id
+    FROM syngest_convites.vinculos_ativos u JOIN turmas t ON t.id=u.turma_id
     JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
     WHERE ${donoCentral}
 ), mensal AS (
@@ -5352,18 +6014,24 @@ app.post(rotaCentral+"/sincronizar",verificarToken,verificarAcessoTurma,async(re
       SELECT id,usuario_id,turma_id,jogador_id,tipo,referencia FROM pessoais
       ON CONFLICT DO NOTHING`,args)
     const {rows}=await pool.query(`${pendenciasCentral}, ${avisosConfirmacao}, ${caixaMensal}
-      SELECT n.id::text,n.tipo,n.jogo_id,n.detalhe,n.criado_em,n.lido_em IS NOT NULL AS lida,
+      SELECT n.id::text,n.tipo,n.jogo_id,
+        CASE WHEN ${aceitaRespostaSQL} THEN n.detalhe || jsonb_build_object(
+          'revisao',${revisaoAvisoSQL},'quando',to_char(j.data+j.hora,'DD/MM · HH24:MI'),'local',j.local)
+          ELSE n.detalhe END AS detalhe,n.criado_em,n.lido_em IS NOT NULL AS lida,
         to_char(n.referencia,'DD/MM/YYYY') AS referencia,j.status,
         CASE WHEN n.tipo='avaliacao' THEN EXISTS (SELECT 1 FROM avaliacoes_jogos av
           WHERE av.jogo_id=n.jogo_id AND av.jogador_id=n.jogador_id) ELSE false END AS avaliada
-      FROM syngest_push.central n JOIN usuarios_turmas u ON u.id=n.vinculo_id
+      FROM syngest_push.central n JOIN syngest_convites.vinculos_ativos u ON u.id=n.vinculo_id
       JOIN turmas t ON t.id=u.turma_id
       LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
       LEFT JOIN jogos j ON j.id=n.jogo_id AND j.turma_id=u.turma_id
+      LEFT JOIN presencas p ON p.jogo_id=j.id AND p.jogador_id=a.id
       WHERE ${donoCentral} AND ${mesmoDestinatario}
         AND (n.jogo_id IS NULL OR j.id IS NOT NULL)
         AND (n.tipo NOT IN ('aberta','atrasada') OR EXISTS
           (SELECT 1 FROM pessoais x WHERE x.tipo=n.tipo AND x.referencia=n.referencia))
+        AND (n.tipo<>'craque_votar' OR ${votarCraqueSQL})
+        AND (n.tipo<>'craque_resultado' OR ${premioCraqueSQL})
         AND (n.tipo<>'avaliacao' OR (t.tipo_gestao='mensalistas' AND j.status='FINALIZADO'
           AND EXISTS(SELECT 1 FROM presencas p WHERE p.jogo_id=j.id AND p.jogador_id=a.id AND p.presente_real)))
         AND (n.tipo<>'lembrete' OR (j.status='AGENDADO' AND ${inicioPartida}>now()
@@ -5398,13 +6066,13 @@ app.put(rotaCentral+"/lidas",verificarToken,verificarAcessoTurma,async(req,res)=
       ON CONFLICT DO NOTHING
     ), lidos_mensais AS (
       UPDATE syngest_financeiro.avisos_mensais n SET lido_em=COALESCE(n.lido_em,now())
-      FROM usuarios_turmas u JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=u.turma_id AND j.status='ativo'
+      FROM syngest_convites.vinculos_ativos u JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=u.turma_id AND j.status='ativo'
       WHERE ${donoCentral} AND n.vinculo_id=u.id AND n.usuario_id=u.usuario_id AND n.turma_id=u.turma_id
         AND n.jogador_id=u.jogador_id AND ('m'||n.id)=ANY($5::text[])
       RETURNING 'm'||n.id AS id
     ), outros AS (
       UPDATE syngest_push.central n SET lido_em=COALESCE(n.lido_em,now())
-      FROM usuarios_turmas u LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
+      FROM syngest_convites.vinculos_ativos u LEFT JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=u.turma_id AND a.status='ativo'
       WHERE ${donoCentral} AND ${mesmoDestinatario} AND n.id=ANY($4::bigint[])
       RETURNING n.id::text
     ) SELECT id FROM outros UNION ALL SELECT id FROM lidos_mensais UNION ALL SELECT id FROM avisos WHERE id=ANY($5::text[])`,
@@ -5467,6 +6135,15 @@ const aniversariosPush = (() => {
     } catch { return null }
   }
 
+  // Credencial limitada a respostas de presença no aparelho. O login nunca vai para o worker.
+  const publicoResposta="syngest:presenca:"+ambiente
+  const chaveResposta=()=>crypto.createHmac("sha256",senha).update(publicoResposta+"/v1").digest()
+  function autorizarResposta(usuario,aparelho) {
+    if (!Number.isSafeInteger(usuario.exp) || usuario.exp<=Date.now()/1000) return null
+    return jwt.sign({id:usuario.id,vs:usuario.vs ?? 0,aparelho:String(aparelho),exp:usuario.exp},
+      chaveResposta(),{algorithm:"HS256",audience:publicoResposta})
+  }
+
   const rota = "/meu-painel/:turmaId/aniversario"
   async function verificarAtleta(req,res,next) {
     try {
@@ -5507,7 +6184,9 @@ const aniversariosPush = (() => {
         WHERE a.usuario_id=EXCLUDED.usuario_id AND a.ambiente=EXCLUDED.ambiente RETURNING id`,
         [req.usuario.id,ambiente,url.href])
       if (!r.rowCount) return res.status(409).json({erro:"Desative as notificações da outra conta neste aparelho."})
-      res.json({ok:true})
+      const autorizacao=aceitaJogos && req.body.respostaRapida===true
+        ? autorizarResposta(req.usuario,r.rows[0].id) : null
+      res.set("Cache-Control","private, no-store").json({ok:true,autorizacao,expira:autorizacao ? req.usuario.exp : null})
       executar()
     } catch (e) {
       console.error("Falha ao salvar aviso de aniversário",e.code)
@@ -5541,7 +6220,7 @@ const aniversariosPush = (() => {
 
   // A reserva e o texto do aviso usam os mesmos vínculos, inclusive em 01/03.
   const turmasDoDia = `
-    SELECT t.nome FROM usuarios_turmas u
+    SELECT t.nome FROM syngest_convites.vinculos_ativos u
     JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=u.turma_id
     JOIN turmas t ON t.id=u.turma_id
     WHERE u.usuario_id=d.usuario_id AND u.perfil IN ('ADMIN','JOGADOR')
@@ -5637,7 +6316,7 @@ const aniversariosPush = (() => {
     SELECT u.id,u.usuario_id,t.id,j.id,n.referencia,n.vence,n.etapa,n.previsto
     FROM (SELECT *,date_trunc('month',vence)::date AS referencia FROM agenda) n
     JOIN turmas t ON t.id=n.turma_id JOIN syngest_financeiro.lembretes l ON l.turma_id=t.id
-    JOIN usuarios_turmas u ON u.turma_id=t.id JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=t.id
+    JOIN syngest_convites.vinculos_ativos u ON u.turma_id=t.id JOIN jogadores j ON j.id=u.jogador_id AND j.turma_id=t.id
     WHERE ${emAbertoMensal("$1")} ON CONFLICT DO NOTHING`
     const aparelhos=`${origemMensal}
       JOIN syngest_push.aparelhos d ON d.usuario_id=u.usuario_id AND d.mensalidades_ativas`
@@ -5718,11 +6397,13 @@ const aniversariosPush = (() => {
       LEFT JOIN presencas p ON p.jogo_id=j.id AND p.jogador_id=a.id`
     const destinoAtual=`JOIN syngest_push.aparelhos d ON d.id=n.aparelho_id AND d.jogos_ativos
       JOIN jogos j ON j.id=n.jogo_id
-      JOIN usuarios_turmas u ON u.usuario_id=d.usuario_id AND u.turma_id=j.turma_id
+      JOIN syngest_convites.vinculos_ativos u ON u.usuario_id=d.usuario_id AND u.turma_id=j.turma_id
         AND u.jogador_id=n.jogador_id AND u.perfil IN ('ADMIN','JOGADOR')
       ${ativos}`
     const valido=`n.expira_em>now() AND n.lido_em IS NULL AND (
       (n.tipo='avaliacao' AND ${avaliavel})
+      OR (n.tipo='craque_votar' AND ${votarCraqueSQL})
+      OR (n.tipo='craque_resultado' AND ${premioCraqueSQL})
       OR (n.tipo='cancelamento' AND j.status='CANCELADO' AND ${cancelavel})
       OR (j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} AND
          CASE n.tipo WHEN 'lembrete' THEN ${pendente}
@@ -5733,9 +6414,11 @@ const aniversariosPush = (() => {
       (aparelho_id,jogo_id,jogador_id,tipo,expira_em)
       SELECT DISTINCT d.id,j.id,a.id,$2::text,
         CASE WHEN $2='avaliacao' THEN now()+interval '24 hours'
+             WHEN $2='craque_votar' THEN (SELECT encerra_em FROM syngest_craque.eleicoes WHERE jogo_id=j.id)
+             WHEN $2='craque_resultado' THEN now()+interval '24 hours'
              WHEN $2='cancelamento' THEN LEAST(${inicioPartida}+interval '2 hours',now()+interval '6 hours')
              ELSE ${inicioPartida} END
-      FROM jogos j JOIN usuarios_turmas u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')
+      FROM jogos j JOIN syngest_convites.vinculos_ativos u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')
       JOIN syngest_push.aparelhos d ON d.usuario_id=u.usuario_id AND d.ambiente=$1 AND d.jogos_ativos
       ${ativos}`
 
@@ -5745,7 +6428,7 @@ const aniversariosPush = (() => {
       SELECT u.id,u.usuario_id,j.turma_id,u.jogador_id,j.id,$1::text,
         jsonb_build_object('quando',to_char(j.data+j.hora,'DD/MM · HH24:MI'),
           'local',j.local,'motivo',CASE WHEN $1='cancelamento' THEN j.motivo_cancelamento END)
-      FROM jogos j JOIN usuarios_turmas u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')`
+      FROM jogos j JOIN syngest_convites.vinculos_ativos u ON u.turma_id=j.turma_id AND u.perfil IN ('ADMIN','JOGADOR')`
     const adminSemAtleta=`(u.perfil='ADMIN' AND u.jogador_id IS NULL)`
 
     async function registrarCentral(db,id,tipo,atletas){
@@ -5755,6 +6438,8 @@ const aniversariosPush = (() => {
           LEFT ${ativos}
           WHERE j.id=$2 AND ($3::int[] IS NULL OR a.id=ANY($3))
             AND CASE WHEN $1='avaliacao' THEN ${avaliavel}
+              WHEN $1='craque_votar' THEN ${votarCraqueSQL}
+              WHEN $1='craque_resultado' THEN ${premioCraqueSQL}
               WHEN $1='cancelamento' THEN j.status='CANCELADO' AND (${cancelavel} OR ${adminSemAtleta})
               WHEN $1='vaga' THEN j.status='AGENDADO' AND p.resposta='CONFIRMADO'
               ELSE j.status='AGENDADO' AND ${inicioPartida}>now() AND (${convocado} OR ${adminSemAtleta}) END
@@ -5776,7 +6461,7 @@ const aniversariosPush = (() => {
         await pool.query(`INSERT INTO syngest_push.central
           (vinculo_id,usuario_id,turma_id,jogador_id,tipo,referencia)
           SELECT u.id,u.usuario_id,u.turma_id,a.id,'aniversario',$1::date
-          FROM usuarios_turmas u JOIN jogadores a ON a.turma_id=u.turma_id AND a.id=u.jogador_id
+          FROM syngest_convites.vinculos_ativos u JOIN jogadores a ON a.turma_id=u.turma_id AND a.id=u.jogador_id
           WHERE u.perfil IN ('ADMIN','JOGADOR') AND a.status='ativo'
             AND ${aniversarioEm("a.nascimento","$1::date")} ON CONFLICT DO NOTHING`,[dia])
         proximoDia=dia
@@ -5810,6 +6495,8 @@ const aniversariosPush = (() => {
         await db.query(`${inserir}
           WHERE j.id=$3 AND ($4::int[] IS NULL OR a.id=ANY($4))
             AND CASE WHEN $2='avaliacao' THEN ${avaliavel}
+                     WHEN $2='craque_votar' THEN ${votarCraqueSQL}
+                     WHEN $2='craque_resultado' THEN ${premioCraqueSQL}
                      WHEN $2='cancelamento' THEN j.status='CANCELADO' AND ${cancelavel}
                         AND ${inicioPartida}+interval '2 hours'>now()
                      ELSE j.status='AGENDADO' AND ${inicioPartida}>now() AND ${convocado} END
@@ -5871,6 +6558,7 @@ const aniversariosPush = (() => {
       if(rodando) return
       rodando=true
       try {
+        await craquePartida.apurar().catch(e=>console.error("Falha ao apurar craques",e.code))
         await rotinaCentral().catch(e=>console.error("Falha na rotina da central",e.code))
         if(!habilitado() || !await temFila(pool)) return
         if(Date.now()>=proximaLimpeza){
@@ -5886,6 +6574,79 @@ const aniversariosPush = (() => {
         }
       } catch(e){ console.error("Falha na fila de avisos de jogos",e.code) }
       finally { rodando=false }
+    }
+
+    // A Central usa a sessão normal. A notificação só pode responder ao aviso
+    // entregue ao próprio aparelho e ainda associado ao mesmo jogador.
+    app.put(rotaCentral+"/resposta",verificarToken,verificarAcessoTurma,(req,res)=>
+      responderAviso(req,res,null))
+    app.post("/notificacoes/partidas/resposta",(req,res)=>{
+      res.set("Cache-Control","private, no-store")
+      const url=destino(req.body?.endpoint)
+      if(!habilitado() || !url) return res.status(403).json({erro:"Abra o jogo no aplicativo."})
+      try {
+        const escopo=jwt.verify(req.body.autorizacao,chaveResposta(),{algorithms:["HS256"],audience:publicoResposta})
+        req.usuario=escopo
+        return responderAviso(req,res,{id:escopo.aparelho,endpoint:url.href})
+      } catch {
+        return res.status(401).json({erro:"Entre no aplicativo para responder."})
+      }
+    })
+
+    async function responderAviso(req,res,aparelho){
+      const {aviso,jogo,turma,revisao,resposta}=req.body || {}
+      const permitidos=["aviso","jogo","turma","revisao","resposta"]
+      if(aparelho) permitidos.push("endpoint","autorizacao")
+      if(!["CONFIRMADO","RECUSADO"].includes(resposta) || !idElencoValido(jogo) || !idElencoValido(turma) ||
+         typeof aviso!=="string" || !/^[1-9]\d{0,18}$/.test(aviso) || BigInt(aviso)>9223372036854775807n ||
+         typeof revisao!=="string" || !/^\d+:\d+:\d+:\d+$/.test(revisao) || revisao.length>80 ||
+         Object.keys(req.body).some(k=>!permitidos.includes(k)))
+        return res.status(400).json({erro:"Resposta de jogo inválida."})
+      if(!aparelho && Number(req.params.turmaId)!==turma)
+        return res.status(403).json({erro:"Confira a turma do aviso."})
+
+      const parametros=[aviso,jogo,turma,req.usuario.id,req.usuario.vs ?? 0]
+      const origem=aparelho ? `syngest_push.avisos_jogos n
+        JOIN syngest_push.aparelhos d ON d.id=n.aparelho_id AND d.usuario_id=$4 AND d.ambiente=$6
+          AND d.id=$7 AND d.endpoint=$8 AND d.jogos_ativos
+        JOIN syngest_convites.vinculos_ativos u ON u.usuario_id=d.usuario_id AND u.turma_id=$3
+          AND u.jogador_id=n.jogador_id AND n.lido_em IS NOT NULL AND n.tentativas>0 AND n.expira_em>clock_timestamp()` :
+        `syngest_push.central n JOIN syngest_convites.vinculos_ativos u ON u.id=n.vinculo_id
+          AND n.turma_id=u.turma_id AND n.usuario_id=u.usuario_id AND n.jogador_id=u.jogador_id
+          AND n.criado_em>=now()-interval '30 days' AND u.id=$6`
+      if(aparelho) parametros.push(ambiente,aparelho.id,aparelho.endpoint)
+      else parametros.push(req.usuarioTurma.id)
+      let db
+      try {
+        db=await pool.connect()
+        await db.query("BEGIN")
+        // Obter primeiro o bloqueio do jogo, na mesma ordem da tela Jogos.
+        const partida=await bloquearInscricoes(db,jogo)
+        exigirSumula(partida.turma_id===turma,"Confira a turma do jogo.",403)
+        const {rows:[alvo]}=await db.query(`SELECT u.id,u.jogador_id,${revisaoAvisoSQL} AS revisao
+          FROM ${origem}
+          JOIN usuarios conta ON conta.id=u.usuario_id AND conta.versao_sessao=$5
+          JOIN jogos j ON j.id=n.jogo_id AND j.turma_id=u.turma_id
+          JOIN jogadores a ON a.id=u.jogador_id AND a.turma_id=j.turma_id AND a.status='ativo'
+          JOIN presencas p ON p.jogador_id=a.id AND p.jogo_id=j.id
+          WHERE n.id=$1 AND n.jogo_id=$2 AND u.turma_id=$3 AND u.usuario_id=$4
+            AND u.perfil IN ('ADMIN','JOGADOR') AND ${aceitaRespostaSQL}
+          FOR SHARE OF u,a,conta${aparelho?",d":""} FOR UPDATE OF p`,parametros)
+        exigirSumula(alvo && alvo.revisao===revisao,"O aviso perdeu a validade ou o jogo já foi respondido. Confira em Jogos.",409)
+        if(aparelho) exigirSumula(req.usuario.exp>Date.now()/1000,"Entre no aplicativo para responder.",401)
+        const presenca=await registrarInscricao(db,partida,alvo.jogador_id,null,resposta)
+        await db.query(`UPDATE syngest_push.central SET lido_em=now()
+          WHERE vinculo_id=$1 AND usuario_id=$2 AND turma_id=$3 AND jogador_id=$4 AND jogo_id=$5
+            AND tipo IN ('novo','lembrete','alteracao') AND lido_em IS NULL`,
+          [alvo.id,req.usuario.id,turma,alvo.jogador_id,jogo])
+        await db.query("COMMIT")
+        res.json({ok:true,presenca:{resposta:presenca.resposta,posicao_fila:presenca.posicao_fila}})
+      } catch(e) {
+        if(db) await db.query("ROLLBACK").catch(()=>{})
+        if(e.statusSumula) return res.status(e.statusSumula).json({erro:e.message})
+        console.error("Falha ao responder ao aviso de jogo",e.code)
+        res.status(503).json({erro:"Não foi possível confirmar a resposta. Confira o jogo antes de tentar novamente."})
+      } finally { db?.release() }
     }
 
     app.post("/notificacoes/pendentes",async(req,res)=>{
@@ -5910,6 +6671,7 @@ const aniversariosPush = (() => {
         if(d.jogos_ativos && habilitado()){
           const r=await pool.query(`WITH atuais AS (
             SELECT n.id,n.tipo,j.id AS jogo,j.turma_id,t.nome AS turma,
+              CASE WHEN ${aceitaRespostaSQL} THEN ${revisaoAvisoSQL} END AS revisao,
               to_char(j.data,'DD/MM') AS dia,to_char(j.hora,'HH24:MI') AS hora,j.local,
               CASE WHEN n.tipo='cancelamento' THEN j.motivo_cancelamento END AS motivo
             FROM syngest_push.avisos_jogos n ${destinoAtual}
