@@ -456,7 +456,15 @@ const locaisJogo=(()=>{
   function exibir(area,jogo,alterar=false){
     const link=caminho(jogo)
     const linha=no("div",null,"local-acesso")
-    if(jogo.local_endereco) linha.append(no("span",jogo.local_endereco))
+    const endereco=jogo.local_endereco?.trim()
+    if(endereco){
+      const texto=no("span",endereco)
+      if(area.id==="rotaAtleta" || area.classList.contains("jg-links")){
+        const detalhes=no("details",null,"mp-endereco")
+        detalhes.append(no("summary","Endereço"),texto)
+        linha.append(detalhes)
+      } else linha.append(texto)
+    }
     if(link) linha.append(link)
     if(alterar && pode() && jogo.status==="AGENDADO"){
       const editar=no("button","Alterar horário ou local","local-botao")
@@ -715,6 +723,8 @@ const agendaJogos = (() => {
     el("listaProgramacoes").replaceChildren()
     el("avisoProgramacoes").textContent=""
     el("programacaoSemanal").hidden=true
+    el("programacaoSemanal").open=false
+    el("jgSemanal").textContent=""
   }
   function dialogo(id,acao){
     const modal=el("modal"+id), form=el("form"+id)
@@ -869,6 +879,8 @@ const agendaJogos = (() => {
         }
       }
       lista.replaceChildren(...regras.map(linha))
+      const ativas=regras.filter(p=>p.ativa).length
+      el("jgSemanal").textContent=ativas ? ativas+(ativas===1?" ativa":" ativas") : regras.length?"Pausada":""
       const proxima=regras.find(p=>p.ativa)
       if(proxima){
         const ms=Date.parse(proxima.publicacao+"T"+proxima.hora_publicacao+":00-03:00")-Date.now()
@@ -879,6 +891,7 @@ const agendaJogos = (() => {
     } catch(e){
       if(v===consulta && t===turma()){
         lista.replaceChildren()
+        el("jgSemanal").textContent="Indisponível"
         aviso.replaceChildren(no("span","Não foi possível consultar a programação. "),botao("Tentar novamente",carregar))
       }
     }
@@ -890,20 +903,7 @@ const agendaJogos = (() => {
     await Promise.allSettled([carregarJogosAgendados(),carregarHistorico()])
   }
 
-  function cancelado(jogo){
-    const card=no("li",null,"historico-card partida-cancelada")
-    card.id="cancelado-"+jogo.id
-    const cab=no("div",null,"historico-header")
-    cab.append(no("strong",dataBR(jogo.data)+" · "+String(jogo.hora || "").slice(0,5)),
-      no("span",jogo.competicao?.nome || (jogo.programacao_id?"Rachão semanal":jogo.tipo_jogo==="desafio"?"Amistoso":"Rachão")),
-      no("span","Cancelado","selo-cancelado"))
-    const dados=[jogo.competicao?.rodada,jogo.adversario_nome || jogo.competicao?.adversario,jogo.local].filter(Boolean)
-    const justificativa=no("p")
-    justificativa.append(no("strong","Motivo do cancelamento"),no("span",jogo.motivo_cancelamento))
-    card.append(cab,no("div",dados.join(" · ")),justificativa)
-    return card
-  }
-  return {limpar,carregar,cancelar,cancelado}
+  return {limpar,carregar,cancelar}
 })()
 
 const vagasJogo = (() => {
@@ -928,11 +928,10 @@ const vagasJogo = (() => {
     </div>`
   }
   function atualizarCartao(card, jogo){
-    if(!jogo.vagas) return
     const agendado=jogosAgendados.find(j=>Number(j.id)===Number(jogo.id))
     if(agendado) agendado.vagas=jogo.vagas
     card.querySelector(".ocupacao-jogo")?.remove()
-    card.querySelector(".historico-header")?.insertAdjacentHTML("afterend",resumo(jogo.vagas))
+    if(jogo.vagas) card.querySelector(".jg-links")?.insertAdjacentHTML("beforebegin",resumo(jogo.vagas))
   }
   function fila(detalhe,jogo,inscritos){
     if(!jogo.vagas) return
@@ -1022,6 +1021,9 @@ async function criarJogo(){
     if (!rival) return
     const copa = sumulas.vinculo()
     if(!copa) return
+    const criar=document.getElementById("btnCriarJogo")
+    if(criar.disabled) return
+    criar.disabled=true
     const resultado = await apiPost("/jogos", {
   data: data,
   hora: hora,
@@ -1042,9 +1044,11 @@ async function criarJogo(){
 
     const jogoId = resultado.id
 
+    if(Number(acessos.turmaId())!==turmaId || !acessos.administrador()) return
     mostrarToast("Jogo criado com sucesso!")
 
     await carregarJogosAgendados()
+    if(Number(acessos.turmaId())!==turmaId || !acessos.administrador()) return
 
     document.getElementById("dataJogo").value = ""
     document.getElementById("horaJogo").value = ""
@@ -1053,6 +1057,9 @@ async function criarJogo(){
     document.getElementById("competicaoJogo").value = ""
     sumulas.selecionar()
     clubes.selecionarRival(true)
+    if(document.getElementById("formularioCadastroJogo").style.display==="block") toggleCadastroJogo()
+    if(document.getElementById("jogos").classList.contains("ativa"))
+      document.getElementById("jogo-card-"+jogoId)?.scrollIntoView({block:"nearest"})
 
   } catch(err){
 
@@ -1062,884 +1069,345 @@ async function criarJogo(){
       err?.erro || "Erro ao criar o jogo.",
       "error"
     )
-
+  } finally {
+    document.getElementById("btnCriarJogo").disabled=false
   }
 }
 
-// JOGOS AGENDADOS
-async function carregarJogosAgendados(){
+// Agenda da turma. Abrir um cartão consulta as presenças, sem registrar resposta.
+const partidasUI = (() => {
+  const el=id=>document.getElementById(id)
+  const texto=locaisJogo.textoHTML
+  const data=j=>String(j.data||"").slice(0,10)
+  const hora=j=>String(j.hora||"").slice(0,5)
+  const inicio=j=>data(j)+"T"+(hora(j)||"00:00")
+  const consulta=new WeakMap()
+  let revisao=0
 
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    console.warn("Nenhuma turma selecionada")
-    return
+  function formulario(abrir){
+    const botao=el("tituloCadastroJogo")
+    el("formularioCadastroJogo").style.display=abrir?"block":"none"
+    botao.textContent=abrir?"Fechar cadastro":"+ Novo jogo"
+    botao.setAttribute("aria-expanded",String(abrir))
+    if(abrir){
+      el("programacaoSemanal").open=false
+      sumulas.carregar()
+      el("dataJogo").focus()
+    }
+  }
+  function limpar(){
+    revisao++
+    formulario(false)
+    el("jgTotal").textContent=el("estadoJogos").textContent=""
+    el("jgAtualizar").disabled=false
+    el("listaJogosAgendados").removeAttribute("aria-busy")
   }
 
-  let turmaId = Number(turmaSelecionada.turma_id)
-
-  try {
-
-    let jogos = await apiGet(`/jogos/${turmaId}`)
-    if (turmaId !== Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)) return
-
-    jogosAgendados = jogos
-  .filter(jogo => jogo.status === "AGENDADO")
-  .sort((a, b) => {
-
-    let dataA = `${a.data}T${a.hora || "00:00:00"}`
-    let dataB = `${b.data}T${b.hora || "00:00:00"}`
-
-    return new Date(dataA) - new Date(dataB)
-  })
-
-mostrarJogosAgendados()
-mostrarProximosJogosPainel()
-
-  } catch(err){
-
-    console.error("ERRO AO CARREGAR JOGOS AGENDADOS:", err)
-
-  }
-}
-
-function mostrarJogosAgendados(){
-
-  let lista = document.getElementById("listaJogosAgendados")
-
-  if(!lista) return
-
-  lista.innerHTML = ""
-
-  if(jogosAgendados.length === 0){
-
-    lista.innerHTML = `
-      <div class="historico-card">
-        <div class="historico-header">
-          <span>📭 Nenhum jogo agendado.</span>
+  function cartao(j,proximo,passado){
+    const id=Number(j.id)
+    const dia=new Date(data(j)+"T12:00:00")
+    const valido=Number.isFinite(dia.getTime())
+    const mes=valido?dia.toLocaleDateString("pt-BR",{month:"short"}).replace(".",""):""
+    const semana=valido?dia.toLocaleDateString("pt-BR",{weekday:"long"}):"Data a definir"
+    const tipo=j.competicao?"Competição":String(j.tipo_jogo).toLowerCase()==="desafio"?"Amistoso":"Rachão"
+    const tag=passado?(acessos.jogador()?"Prazo encerrado":"Aguardando fechamento"):proximo?"Próximo jogo":"Agendado"
+    const card=document.createElement("article")
+    card.className="jg-partida"+(proximo?" jg-destaque":"")+(passado?" jg-passado":"")
+    card.id="jogo-card-"+id
+    card.setAttribute("aria-labelledby","jg-dia-"+id)
+    card.innerHTML=`
+      <header class="jg-faixa">
+        <div class="jg-data" aria-hidden="true"><b>${valido?dia.getDate():"–"}</b><span>${mes}</span>${valido && dia.getFullYear()!==new Date().getFullYear()?`<small>${dia.getFullYear()}</small>`:""}</div>
+        <div class="jg-info">
+          <div class="jg-tags"><strong>${tag}</strong><span>${tipo}</span>${j.programacao_id?"<span>Semanal</span>":""}</div>
+          <h3 id="jg-dia-${id}"><span>${semana}</span>${valido?`<span class="jg-ano">, ${dia.toLocaleDateString("pt-BR")}</span>`:""} · ${hora(j)?texto(hora(j)):"Horário a definir"}</h3>
+          <div class="jg-campo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>
+            <span>${texto(j.local||"Local a definir")}</span>
+          </div>
         </div>
+      </header>
+      <div class="historico-header"></div>
+      ${vagasJogo.resumo(j.vagas)}
+      <div class="jg-links">
+        <button type="button" class="jg-btn jg-abrir" aria-expanded="false" aria-controls="jg-corpo-${id}">Ver presenças</button>
       </div>
-    `
-
-    return
+      <div id="jg-corpo-${id}" class="jg-corpo"></div>`
+    const cab=card.querySelector(".historico-header")
+    sumulas.identificar(cab,j.competicao)
+    clubes.decorar(card,j)
+    const links=card.querySelector(".jg-links")
+    locaisJogo.exibir(links,j,true)
+    const botao=card.querySelector(".jg-abrir")
+    botao.onclick=()=>abrirJogo(id)
+    return card
   }
 
-  for(let jogo of jogosAgendados){
+  function mostrar(){
+    const lista=el("listaJogosAgendados")
+    const estado=el("estadoJogos")
+    el("jgTotal").textContent=String(jogosAgendados.length)
+    lista.replaceChildren()
+    if(!jogosAgendados.length){
+      estado.textContent="Nenhuma partida agendada."
+      return
+    }
+    estado.textContent=""
+    // O relógio local orienta a ordem. A liberação de ações vem do servidor.
+    const agora=new Date().toLocaleString("sv-SE",{timeZone:"America/Sao_Paulo"}).replace(" ","T")
+    const futuras=[],anteriores=[]
+    for(const j of jogosAgendados) (inicio(j)>agora?futuras:anteriores).push(j)
+    for(const j of futuras) lista.append(cartao(j,j===futuras[0],false))
+    for(const j of anteriores.reverse()) lista.append(cartao(j,false,true))
+    if(acessos.jogador() && futuras.length && el("jogos").classList.contains("ativa")){
+      void abrirJogo(Number(futuras[0].id))
+    }
+  }
 
-    let dataFormatada = formatarDataBR(jogo.data)
+  async function carregar(){
+    const turma=acessos.turmaId()
+    if(!turma) return
+    const jogador=acessos.jogador(),v=++revisao
+    const atual=()=>v===revisao && turma===acessos.turmaId() && jogador===acessos.jogador()
+    const lista=el("listaJogosAgendados")
+    el("jgAtualizar").disabled=true
+    lista.setAttribute("aria-busy","true")
+    el("estadoJogos").textContent=lista.childElementCount?"":"Carregando partidas…"
+    try{
+      const jogos=await apiGet("/jogos/"+turma)
+      if(!atual()) return
+      jogosAgendados=jogos.filter(j=>j.status==="AGENDADO").sort((a,b)=>inicio(a).localeCompare(inicio(b)))
+      mostrar()
+      mostrarProximosJogosPainel()
+    }catch(e){
+      if(!atual()) return
+      el("estadoJogos").textContent=lista.childElementCount?
+        "Não foi possível atualizar. A lista pode estar desatualizada.":"Não foi possível carregar os jogos. Tente atualizar."
+      console.error("Erro ao carregar jogos",e)
+    }finally{
+      if(atual()){
+        el("jgAtualizar").disabled=false
+        lista.removeAttribute("aria-busy")
+      }
+    }
+  }
 
-    let horaFormatada = jogo.hora
-      ? jogo.hora.substring(0, 5)
-      : "--:--"
-
-  lista.insertAdjacentHTML("beforeend", `
-  <div class="historico-card"
-     id="jogo-card-${jogo.id}"
-     onclick="abrirJogo(${jogo.id})"
-     style="cursor:pointer;">
-
-    <div class="historico-header">
-
+  function jogadorHTML(j,p,confirmados){
+    if(!p) return '<p role="status">Você não está na lista desta partida.</p>'
+    const espera=p.resposta==="ESPERA",vou=p.resposta==="CONFIRMADO",recusou=p.resposta==="RECUSADO"
+    const bloqueio=p.bloqueado_por_atraso && !vou
+    const aberta=j.status==="AGENDADO" && !j.ocorreu
+    const frase=espera?texto(vagasJogo.posicao(p)):vou?"Presença confirmada":recusou?"Você informou que não vai":aberta?"Você vai jogar?":"Sem resposta"
+    return `<section class="jg-resposta">
       <div>
-        <strong>📅 ${dataFormatada}</strong>
-        <span>🕒 ${horaFormatada}</span>
-        <span>📍 ${locaisJogo.textoHTML(jogo.local)}</span>
+        <strong class="jg-situacao" data-situacao="${vou?"sim":espera?"fila":"normal"}">${frase}</strong>
+        ${!aberta?"<p>O prazo para responder terminou.</p>":
+          bloqueio?'<p class="bloqueio-presenca">Confirmação e fila bloqueadas. Consulte as mensalidades no seu painel.</p>':
+          espera?"<p>Se abrir uma vaga, sua presença será confirmada automaticamente.</p>":""}
       </div>
-
-      <span>
-  🟡 AGENDADO
-  ·
-  ${String(jogo.tipo_jogo || "rachao").toLowerCase() === "desafio"
-    ? "🔵 DESAFIO"
-    : "🟢 RACHÃO"}
-</span>
-          ${jogo.programacao_id ? '<span class="selo-semanal">Semanal</span>' : ""}
-
-    </div>
-
-        ${vagasJogo.resumo(jogo.vagas)}
-  </div>
-`)
-    sumulas.identificar(lista.lastElementChild,jogo.competicao)
-    clubes.decorar(lista.lastElementChild,jogo)
-    locaisJogo.exibir(lista.lastElementChild,jogo,true)
+      ${aberta?`<div class="jg-acoes">
+        ${!bloqueio && !espera && !vou?`<button type="button" data-resposta="CONFIRMADO" class="jg-btn jg-azul">${vagasJogo.lotado(j.vagas)?"Entrar na fila":"Vou"}</button>`:""}
+        ${!recusou?`<button type="button" data-resposta="RECUSADO" class="jg-btn jg-nao">${espera?"Sair da fila":vou?"Cancelar presença":"Não vou"}</button>`:""}
+      </div>`:""}
+    </section>
+    ${confirmados.length?`<details class="jg-grupo"><summary>Quem vai (${confirmados.length})</summary>
+      <ol class="jg-nomes">${confirmados.map(c=>`<li>${texto(c.nome)}${c.convidado_id!=null?" · Convidado":""}</li>`).join("")}</ol></details>`:
+      '<p class="jg-vazio">Ninguém confirmou presença ainda.</p>'}`
   }
+
+  function timesHTML(j,lista,composicao){
+    const desafio=String(j.tipo_jogo).toLowerCase()==="desafio"
+    if(!desafio && !composicao) return ""
+    const equipe=(titulo,grupo)=>`<section><strong>${titulo} · ${grupo.length}</strong>
+      <ul>${grupo.map(p=>`<li>${texto(p.nome)} <small>${texto(p.posicao||"Sem posição")}${desafio?" · "+texto(p.nivel||"Sem nível"):""}</small></li>`).join("")}</ul></section>`
+    return `<details class="jg-grupo"><summary>${desafio?"Equipe confirmada":"Divisão automática dos times"}</summary>
+      ${desafio?equipe("Equipe",lista.filter(p=>p.resposta==="CONFIRMADO")):
+        `<div class="times-jogo">${equipe("Time A",composicao.timeA)}${equipe("Time B",composicao.timeB)}</div>
+        <small>Equilíbrio · ${texto(composicao.resultado.total)}</small>`}
+    </details>`
+  }
+
+  function convidadoHTML(j){
+    if(j.competicao || j.status!=="AGENDADO") return ""
+    const id=Number(j.id)
+    return `<details class="jg-grupo"><summary>Adicionar convidado</summary>
+      <div class="jg-convidado">
+        <label>Nome<input type="text" maxlength="120" placeholder="Nome do convidado" id="nomeConvidado-${id}"></label>
+        <label>Posição<select id="posicaoConvidado-${id}"><option value="">Selecione a posição</option>
+          ${["Goleiro","Zagueiro","Lateral","Meia","Atacante"].map(nome=>`<option>${nome}</option>`).join("")}
+        </select></label>
+        <button type="button" class="jg-btn jg-azul" data-incluir>${vagasJogo.lotado(j.vagas)?"Colocar na fila":"Adicionar convidado"}</button>
+      </div>
+      <small>${j.vagas?"O convidado ocupa uma vaga e segue a mesma ordem de espera.":"O convidado será registrado somente neste jogo."}</small>
+    </details>`
+  }
+  function linha(p,indice,proprio,jogo){
+    const espera=p.resposta==="ESPERA",vou=p.resposta==="CONFIRMADO",recusou=p.resposta==="RECUSADO"
+    const convidado=p.tipo_participante==="CONVIDADO" || p.convidado_id!=null
+    const bloqueio=!convidado && p.bloqueado_por_atraso
+    const dataResposta=String(p.resposta_em||"")
+    const status=espera?texto(vagasJogo.posicao(p)):vou?"Confirmado":recusou?"Recusado":"Pendente"
+    return `<li class="jg-pessoa" data-indice="${indice}">
+      <div class="jg-identidade"><strong>${texto(p.nome)}</strong>
+        ${proprio?'<small>Minha presença</small>':convidado?'<small>Convidado</small>':""}
+        ${dataResposta?`<small>${texto(formatarDataBR(dataResposta.slice(0,10)))} · ${texto(dataResposta.slice(11,16))}</small>`:""}
+      </div>
+      <span class="jg-status" data-cor="${vou?"verde":recusou?"vermelho":espera?"azul":"ouro"}">${status}</span>
+      <div class="jg-acoes">
+        ${bloqueio && !vou?'<small class="bloqueio-presenca">Bloqueio por mensalidade em atraso</small>':""}
+        ${!bloqueio && !vou && !espera?`<button type="button" class="jg-btn jg-sim" data-resposta="CONFIRMADO">${vagasJogo.lotado(jogo.vagas)?"Entrar na fila":"Confirmar"}</button>`:""}
+        ${!recusou?`<button type="button" class="jg-btn jg-nao" data-resposta="RECUSADO">${espera?"Retirar da fila":"Recusar"}</button>`:""}
+        ${p.resposta!=="PENDENTE"?'<button type="button" class="jg-btn" data-resposta="PENDENTE">Pendente</button>':""}
+      </div>
+    </li>`
+  }
+
+  function gestao(detalhe,card,r,lista){
+    const j=r.jogo,id=Number(j.id),ocorreu=j.ocorreu===true
+    const composicao=String(j.tipo_jogo||"rachao").toLowerCase()==="rachao"?gerarComposicaoEquilibrada(lista,id):null
+    const proprio=lista.find(p=>r.meu_jogador_id!=null && p.convidado_id==null && Number(p.jogador_id)===Number(r.meu_jogador_id))
+    const inscritos=proprio?[proprio,...lista.filter(p=>p!==proprio)]:lista
+    const filtros=[["","Todos"],["CONFIRMADO","Confirmados"],["PENDENTE","Pendentes"],["RECUSADO","Recusados"]]
+    if(j.vagas) filtros.push(["ESPERA","Na fila"])
+    detalhe.innerHTML=`
+      <div class="jg-gestao">
+        <button type="button" class="jg-btn jg-azul" data-conferir-jogo ${ocorreu||j.competicao?"":"disabled"}>${j.competicao&&!ocorreu?"Ver suspensões":"Finalizar jogo"}</button>
+        <button type="button" class="jg-btn" data-imprimir>Imprimir relação</button>
+        <button type="button" class="jg-btn jg-nao" data-cancelar-jogo>Cancelar partida</button>
+      </div>
+      <div data-fila></div>
+      ${convidadoHTML(j)}
+      ${timesHTML(j,lista,composicao)}
+      <div class="jg-busca">
+        <h4>${j.competicao?"Atletas inscritos":"Presenças"}</h4>
+        <input type="search" placeholder="Buscar por nome" aria-label="Buscar participante" autocomplete="off">
+      </div>
+      <div class="jg-filtros" role="group" aria-label="Filtrar presenças">
+        ${filtros.map(([chave,nome])=>`<button type="button" class="jg-btn" data-filtro="${chave}">${nome} <b>${chave?lista.filter(p=>p.resposta===chave).length:lista.length}</b></button>`).join("")}
+      </div>
+      <ul class="jg-inscritos">${inscritos.map((p,i)=>linha(p,i,p===proprio,j)).join("")}</ul>
+      <p class="jg-vazio" role="status" hidden>Nenhum participante encontrado.</p>`
+    vagasJogo.fila(detalhe,j,lista)
+    detalhe.querySelector("[data-cancelar-jogo]").onclick=()=>agendaJogos.cancelar(j)
+    detalhe.querySelector("[data-imprimir]").onclick=()=>gerarRelacaoJogadoresPDF(id)
+    detalhe.querySelector("[data-conferir-jogo]").onclick=()=>{
+      if(j.competicao && !ocorreu) return sumulas.abrir(j.competicao,id,false)
+      if(ocorreu) fechamento.abrir(j,lista,composicao)
+    }
+    const busca=detalhe.querySelector('input[type="search"]')
+    const opcoes=detalhe.querySelectorAll("[data-filtro]")
+    const linhas=detalhe.querySelectorAll("[data-indice]")
+    const normalizar=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+    busca.value=card.dataset.busca||""
+    function filtrar(filtro){
+      card.dataset.busca=busca.value
+      card.dataset.filtro=filtro
+      const termo=normalizar(busca.value.trim())
+      let achados=0
+      for(const bt of opcoes) bt.setAttribute("aria-pressed",String(bt.dataset.filtro===filtro))
+      for(const item of linhas){
+        const p=inscritos[item.dataset.indice]
+        item.hidden=!!(filtro && p.resposta!==filtro) || !normalizar(p.nome).includes(termo)
+        if(!item.hidden) achados++
+      }
+      detalhe.querySelector(".jg-vazio").hidden=achados>0
+    }
+    busca.oninput=()=>filtrar(card.dataset.filtro)
+    for(const bt of opcoes) bt.onclick=()=>filtrar(bt.dataset.filtro)
+    filtrar(filtros.some(([chave])=>chave===card.dataset.filtro)?card.dataset.filtro:"")
+    return inscritos
+  }
+
+  function acoes(detalhe,inscritos,id,jogador){
+    let salvando=false
+    const botoes=detalhe.querySelectorAll("[data-resposta],[data-incluir]")
+    for(const bt of botoes) bt.onclick=async()=>{
+      if(salvando || !detalhe.isConnected || jogador!==acessos.jogador()) return
+      const pessoa=bt.closest("[data-indice]")
+      const p=pessoa?inscritos[pessoa.dataset.indice]:null
+      if(!jogador && !bt.hasAttribute("data-incluir") && p?.jogador_id==null && p?.convidado_id==null) return
+      salvando=true
+      for(const b of botoes) b.disabled=true
+      try{
+        if(bt.hasAttribute("data-incluir")) await adicionarConvidado(id)
+        else await responderPresenca(id,bt.dataset.resposta,p?.jogador_id??null,p?.convidado_id??null)
+      }finally{
+        salvando=false
+        for(const b of botoes) b.disabled=false
+      }
+    }
+  }
+
+  async function abrir(id,atualizar=false){
+    const card=el("jogo-card-"+id)
+    if(!card) return
+    if(consulta.has(card)) return consulta.get(card)
+    const corpo=card.querySelector(".jg-corpo")
+    const botao=card.querySelector(".jg-abrir")
+    const jogador=acessos.jogador(),turma=acessos.turmaId()
+    const atual=()=>el("jogo-card-"+id)===card && jogador===acessos.jogador() && turma===acessos.turmaId()
+    function expandir(aberto){
+      botao.setAttribute("aria-expanded",String(aberto))
+      botao.textContent=aberto?"Recolher":"Ver presenças"
+    }
+    if(!atualizar && el("detalhe-jogo-"+id)){
+      corpo.replaceChildren()
+      expandir(false)
+      return
+    }
+    async function obter(){
+      botao.disabled=true
+      botao.textContent="Carregando…"
+      if(atualizar) corpo.setAttribute("inert","")
+      else corpo.replaceChildren()
+      try{
+        const r=await apiGet("/jogos/"+id+"/presencas"+(jogador?"?visao=jogador":""))
+        if(!atual()) return
+        const j=r.jogo
+        if(Number(j.id)!==Number(id) || Number(j.turma_id)!==Number(turma)) throw Error("Jogo indisponível")
+        const detalhe=document.createElement("div")
+        detalhe.id="detalhe-jogo-"+id
+        detalhe.className="jg-detalhe"
+        if(j.status!=="AGENDADO"){
+          detalhe.textContent="Esta partida já foi encerrada ou cancelada. Consulte o histórico."
+        }else{
+          vagasJogo.atualizarCartao(card,j)
+          let inscritos=[]
+          if(jogador) detalhe.innerHTML=jogadorHTML(j,r.presencas?.[0],r.confirmados||[])
+          else if(acessos.administrador()) inscritos=gestao(detalhe,card,r,r.presencas||[])
+          acoes(detalhe,inscritos,id,jogador)
+        }
+        corpo.replaceChildren(detalhe)
+        expandir(true)
+      }catch(erro){
+        if(!atual()) return
+        expandir(false)
+        corpo.textContent="Não foi possível carregar as presenças. Tente novamente."
+        botao.textContent="Tentar novamente"
+        console.error("Erro ao abrir jogo",erro)
+      }finally{
+        corpo.removeAttribute("inert")
+        botao.disabled=false
+      }
+    }
+    const tarefa=obter()
+    consulta.set(card,tarefa)
+    try{await tarefa}finally{consulta.delete(card)}
+  }
+  return {limpar,formulario,carregar,abrir}
+})()
+
+function carregarJogosAgendados(){
+  return partidasUI.carregar()
 }
 
 function mostrarProximosJogosPainel(){
   clubes.painel()
 }
 
-async function abrirJogo(jogoId){
-
-  const card = document.getElementById(`jogo-card-${jogoId}`)
-
-  if(!card) return
-
-  // Se já estiver aberto, fecha
-  const detalheExistente = document.getElementById(
-    `detalhe-jogo-${jogoId}`
-  )
-
-  if(detalheExistente){
-    detalheExistente.remove()
-    return
-  }
-
-  try {
-
-    const ehJogador = acessos.jogador()
-    const resultado = await apiGet(
-      `/jogos/${jogoId}/presencas` + (ehJogador ? "?visao=jogador" : "")
-    )
-
-    const jogo = resultado.jogo
-    vagasJogo.atualizarCartao(card,jogo)
-    const presencasJogo = resultado.presencas || []
-    const jogadoresConfirmados = resultado.confirmados || []
-
-    const turmaSelecionada = JSON.parse(
-      localStorage.getItem("turmaSelecionada")
-    )
-
-    const detalhe = document.createElement("div")
-
-    detalhe.id = `detalhe-jogo-${jogoId}`
-
-    detalhe.style.padding = "15px"
-    detalhe.style.marginTop = "10px"
-    detalhe.style.borderTop = "1px solid #ddd"
-
-    // ==================================================
-    // JOGADOR
-    // ==================================================
-
-    if(ehJogador){
-
-      const presenca = presencasJogo[0]
-
-      if(!presenca){
-
-        detalhe.innerHTML = `
-          <div>
-            ⚠️ Sua presença não foi encontrada para este jogo.
-          </div>
-        `
-
-        card.appendChild(detalhe)
-
-        return
-      }
-
-      let respostaTexto = "🟡 Você ainda não respondeu"
-      let botoes = ""
-
-      if(presenca.resposta === "CONFIRMADO"){
-
-        respostaTexto = "✅ Você confirmou presença"
-
-      }
-
-      if(presenca.resposta === "RECUSADO"){
-
-        respostaTexto = "❌ Você recusou o convite"
-
-      }
-      const espera = presenca.resposta==="ESPERA"
-      if(espera) respostaTexto = vagasJogo.posicao(presenca)+". Se abrir uma vaga, sua presença será confirmada automaticamente."
-      let listaConfirmados = ""
-
-if(jogadoresConfirmados.length > 0){
-
-  listaConfirmados = `
-    <div style="
-      margin-top:15px;
-      padding:12px;
-      background:#f0fdf4;
-      border-radius:8px;
-    ">
-
-      <strong>✅ Já confirmaram presença:</strong>
-
-      <div style="
-        margin-top:8px;
-        display:flex;
-        flex-direction:column;
-        gap:4px;
-      ">
-
-        ${jogadoresConfirmados.map(p => `
-          <div>• ${p.nome}</div>
-        `).join("")}
-
-      </div>
-
-    </div>
-  `
-
-} else {
-
-  listaConfirmados = `
-    <div style="
-      margin-top:15px;
-      color:#666;
-    ">
-      Ainda ninguém confirmou presença.
-    </div>
-  `
+function abrirJogo(jogoId){
+  return partidasUI.abrir(jogoId)
 }
-
-      const prazoAberto = jogo.status === "AGENDADO" && !jogo.ocorreu
-
-      if(prazoAberto){
-
-        botoes = `
-          <div style="
-            display:flex;
-            gap:10px;
-            flex-wrap:wrap;
-            margin-top:15px;
-          ">
-
-            ${presenca.bloqueado_por_atraso && presenca.resposta!=="CONFIRMADO"
-              ? '<span class="bloqueio-presenca">Confirmação e fila bloqueadas. Consulte as mensalidades no seu painel.</span>' : ""}
-            <button ${presenca.bloqueado_por_atraso || espera || presenca.resposta==="CONFIRMADO" ? "hidden" : ""}
-              onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'CONFIRMADO')"
-              style="
-                background:#16a34a;
-                color:white;
-                border:none;
-                padding:10px 16px;
-                border-radius:8px;
-                cursor:pointer;
-              "
-            >
-              ${vagasJogo.lotado(jogo.vagas) ? "Entrar na fila" : "Confirmar presença"}
-            </button>
-
-            <button ${presenca.resposta==="RECUSADO" ? "hidden" : ""}
-              onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'RECUSADO')"
-              style="
-                background:#dc2626;
-                color:white;
-                border:none;
-                padding:10px 16px;
-                border-radius:8px;
-                cursor:pointer;
-              "
-            >
-              ${espera ? "Sair da fila" : presenca.resposta==="CONFIRMADO" ? "Cancelar presença" : "Recusar convite"}
-            </button>
-
-          </div>
-        `
-
-      } else {
-
-        botoes = `
-          <div style="
-            margin-top:15px;
-            color:#666;
-          ">
-            🔒 O prazo para responder este jogo já terminou.
-          </div>
-        `
-
-      }
-
-      detalhe.innerHTML = `
-        <div style="margin-bottom:10px;">
-
-          <strong>
-            📅 ${formatarDataBR(jogo.data)}
-          </strong>
-
-          <span style="margin-left:10px;">
-            🕒 ${jogo.hora
-              ? String(jogo.hora).substring(0,5)
-              : "--:--"}
-          </span>
-
-          <span style="margin-left:10px;">
-            📍 ${locaisJogo.textoHTML(jogo.local)}
-          </span>
-
-        </div>
-
-        <div style="
-          padding:12px;
-          background:#f8fafc;
-          border-radius:8px;
-        ">
-
-          <strong>${presenca.nome}</strong>
-
-          <div style="margin-top:8px;">
-            ${respostaTexto}
-          </div>
-
-          ${listaConfirmados}
-
-          ${botoes}
-
-        </div>
-      `
-
-      card.appendChild(detalhe)
-
-      return
-    }
-
-    // ==================================================
-    // ADMIN
-    // ==================================================
-    const mensalistasJogo = presencasJogo.filter(
-    p => p.tipo_participante !== "CONVIDADO" &&
-       p.convidado_id == null
-    )
-    // Só destaque o administrador se o seu atleta estiver na lista deste jogo.
-    const minhaPresenca = mensalistasJogo.find(p =>
-      resultado.meu_jogador_id != null && Number(p.jogador_id)===Number(resultado.meu_jogador_id))
-    if (minhaPresenca) {
-      mensalistasJogo.splice(mensalistasJogo.indexOf(minhaPresenca),1)
-      mensalistasJogo.unshift(minhaPresenca)
-    }
-
-  const convidadosJogo = presencasJogo.filter(
-  p => p.tipo_participante === "CONVIDADO" ||
-       p.convidado_id != null
-  )
-
-    const pendentes = presencasJogo.filter(
-      p => p.resposta === "PENDENTE"
-    ).length
-
-    const confirmados = presencasJogo.filter(
-      p => p.resposta === "CONFIRMADO"
-    ).length
-
-    const recusados = presencasJogo.filter(
-      p => p.resposta === "RECUSADO"
-    ).length
-
-    const jogoJaAconteceu = jogo.ocorreu === true
-
-// ==================================================
-// COMPOSIÇÃO AUTOMÁTICA
-// ==================================================
-
-let blocoComposicao = ""
-
-const tipoJogo =
-  String(jogo.tipo_jogo || "rachao").toLowerCase()
-
-
-// ==================================================
-// RACHÃO → 2 TIMES
-// ==================================================
-
-    const composicao = tipoJogo === "rachao" ? gerarComposicaoEquilibrada(presencasJogo, jogoId) : null
-    if(tipoJogo === "rachao"){
-
-  if(composicao){
-
-    blocoComposicao = `
-      <div style="
-        margin:20px 0;
-        padding:15px;
-        background:#f8fafc;
-        border:1px solid #e2e8f0;
-        border-radius:10px;
-      ">
-
-        <h4 style="margin-top:0;">
-          ⚽ Composição Automática
-        </h4>
-
-          <div class="times-jogo">
-
-          <div style="
-            padding:12px;
-            background:white;
-            border:1px solid #ddd;
-            border-radius:8px;
-          ">
-
-            <strong>🔵 Time A</strong>
-
-            <ul style="
-              margin:10px 0 0 18px;
-              padding:0;
-            ">
-
-              ${composicao.timeA.map(j => `
-                <li style="margin-bottom:5px;">
-                  ${j.nome}
-
-                  <span style="
-                    color:#666;
-                    font-size:13px;
-                  ">
-                    (${j.posicao || "Sem posição"})
-                  </span>
-                </li>
-              `).join("")}
-
-            </ul>
-
-          </div>
-
-
-          <div style="
-            padding:12px;
-            background:white;
-            border:1px solid #ddd;
-            border-radius:8px;
-          ">
-
-            <strong>🔴 Time B</strong>
-
-            <ul style="
-              margin:10px 0 0 18px;
-              padding:0;
-            ">
-
-              ${composicao.timeB.map(j => `
-                <li style="margin-bottom:5px;">
-                  ${j.nome}
-
-                  <span style="
-                    color:#666;
-                    font-size:13px;
-                  ">
-                    (${j.posicao || "Sem posição"})
-                  </span>
-                </li>
-              `).join("")}
-
-            </ul>
-
-          </div>
-
-        </div>
-
-        <div style="
-          margin-top:12px;
-          color:#666;
-          font-size:13px;
-        ">
-          Equilíbrio: ${composicao.resultado.total}
-        </div>
-
-      </div>
-    `
-  }
-
-}
-
-
-// ==================================================
-// DESAFIO → 1 TIME
-// ==================================================
-
-if(tipoJogo === "desafio"){
-
-  const confirmados =
-    presencasJogo.filter(
-      p => p.resposta === "CONFIRMADO"
-    )
-
-  blocoComposicao = `
-    <div style="
-      margin:20px 0;
-      padding:15px;
-      background:#f8fafc;
-      border:1px solid #e2e8f0;
-      border-radius:10px;
-    ">
-
-      <h4 style="margin-top:0;">
-        ⚽ Jogadores do Desafio
-      </h4>
-
-      ${
-        confirmados.length === 0
-        ? `
-          <div style="color:#666;">
-            Nenhum jogador confirmado ainda.
-          </div>
-        `
-        : `
-          <div style="
-            padding:12px;
-            background:white;
-            border:1px solid #ddd;
-            border-radius:8px;
-          ">
-
-            <strong>🔵 Equipe</strong>
-
-            <ul style="
-              margin:10px 0 0 18px;
-              padding:0;
-            ">
-
-              ${confirmados.map(j => `
-                <li style="margin-bottom:5px;">
-                  ${j.nome}
-
-                  <span style="
-                    color:#666;
-                    font-size:13px;
-                  ">
-                    (${j.posicao || "Sem posição"} • ${j.nivel || "Sem nível"})
-                  </span>
-                </li>
-              `).join("")}
-
-            </ul>
-
-          </div>
-        `
-      }
-
-    </div>
-  `
-}
-
-    detalhe.innerHTML = `
-      <div style="margin-bottom:15px;">
-
-        <strong>
-          📅 ${formatarDataBR(jogo.data)}
-        </strong>
-
-        <span style="margin-left:10px;">
-          🕒 ${jogo.hora
-            ? String(jogo.hora).substring(0,5)
-            : "--:--"}
-        </span>
-
-        <span style="margin-left:10px;">
-          📍 ${locaisJogo.textoHTML(jogo.local)}
-        </span>
-
-      </div>
-
-      <div style="
-        display:flex;
-        gap:15px;
-        flex-wrap:wrap;
-        margin-bottom:15px;
-      ">
-
-        <span>🟡 Pendentes: ${pendentes}</span>
-        <span>✅ Confirmados: ${confirmados}</span>
-        <span>❌ Recusados: ${recusados}</span>
-
-        <div style="
-  display:flex;
-  gap:10px;
-  flex-wrap:wrap;
-  margin-top:15px;
-">
-
-  <button
-          data-conferir-jogo type="button"
-    ${jogoJaAconteceu || jogo.competicao ? "" : "disabled"}
-    style="
-      background:#16a34a;
-      color:white;
-      border:none;
-      padding:10px 16px;
-      border-radius:8px;
-      cursor:${jogoJaAconteceu || jogo.competicao ? "pointer" : "not-allowed"};
-      opacity:${jogoJaAconteceu || jogo.competicao ? "1" : "0.5"};
-    "
-  >
-          ${jogo.competicao && !jogoJaAconteceu ? "Ver suspensões" : "Finalizar jogo"}
-  </button>
-
-        <button type="button" class="agenda-cancelar" data-cancelar-jogo>Cancelar partida</button>
-
-    <button
-    onclick="event.stopPropagation(); gerarRelacaoJogadoresPDF(${jogoId})"
-    style="
-      background:#2563eb;
-      color:white;
-      border:none;
-      padding:10px 16px;
-      border-radius:8px;
-      cursor:pointer;
-    "
-  >
-    📄 Imprimir relação
-  </button>
-
-</div>
-
-      </div>
-
-        <div data-fila></div>
-
-      ${!jogo.competicao && jogo.status === "AGENDADO" ? `
-        <div
-  onclick="event.stopPropagation()"
-  style="
-    margin:15px 0;
-    padding:15px;
-    background:#f8fafc;
-    border:1px solid #e2e8f0;
-    border-radius:10px;
-  "
->
-          <h4 style="margin:0 0 12px;">➕ Adicionar convidado</h4>
-
-          <div style="
-  display:grid;
-  grid-template-columns:repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap:10px;
-  align-items:end;
-">
-            <div>
-              <label for="nomeConvidado-${jogoId}"
-                style="display:block; margin-bottom:5px; font-size:13px;">
-                Nome
-              </label>
-              <input
-                id="nomeConvidado-${jogoId}"
-                type="text"
-                maxlength="120"
-                placeholder="Nome do convidado"
-                style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #cbd5e1; border-radius:7px;"
-              >
-            </div>
-
-            
-<div>
-  <label
-    for="posicaoConvidado-${jogoId}"
-    style="display:block; margin-bottom:5px; font-size:13px;"
-  >
-    Posição
-  </label>
-
-  <select
-    id="posicaoConvidado-${jogoId}"
-    style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #cbd5e1; border-radius:7px; background:white;"
-  >
-    <option value="">Selecione a posição</option>
-    <option value="Goleiro">Goleiro</option>
-    <option value="Zagueiro">Zagueiro</option>
-    <option value="Lateral">Lateral</option>
-    <option value="Meia">Meia</option>
-    <option value="Atacante">Atacante</option>
-  </select>
-</div>
-
-
-            <button
-              type="button"
-              onclick="event.preventDefault(); event.stopPropagation(); adicionarConvidado(${jogoId})"
-  style="
-  background:#2563eb;
-  color:white;
-  border:none;
-  padding:10px 16px;
-  border-radius:7px;
-  cursor:pointer;
-  height:42px;
-  box-sizing:border-box;
-  margin:0;
-  position:relative;
-  top:-1px;
-  white-space:normal;
-  grid-column:1 / -1;
-  width:clamp(min(210px, 100%), 25%, 100%);
-  height:42px;
-  box-sizing:border-box;
-  margin-top:0;
-"
-            >
-            ${vagasJogo.lotado(jogo.vagas) ? "Colocar convidado na fila" : "Adicionar convidado"}
-            </button>
-          </div>
-
-          <small style="display:block; margin-top:8px; color:#64748b;">
-          ${jogo.vagas ? "O convidado ocupa uma vaga neste jogo e segue a mesma ordem de espera." : "O convidado será registrado somente neste jogo."}
-          </small>
-        </div>
-      ` : ""}
-
-      ${blocoComposicao}
-
-
-<h4>👥 ${jogo.competicao ? "Atletas inscritos" : turmaSelecionada.tipo_gestao==="mensalistas" ? "Mensalistas" : "Atletas"} (${mensalistasJogo.length})</h4>
-
-${mensalistasJogo.map(p => {
-
-  let statusTexto =
-    p.resposta === "CONFIRMADO"
-      ? "✅ Confirmado"
-      : p.resposta === "RECUSADO"
-        ? "❌ Recusado"
-        : p.resposta==="ESPERA" ? vagasJogo.posicao(p) : "🟡 Pendente"
-
-  let botoesAdmin = ""
-
-  if(jogo.status === "AGENDADO"){
-
-    botoesAdmin = `
-      <div style="
-        display:flex;
-        gap:8px;
-        flex-wrap:wrap;
-        margin-top:8px;
-      ">
-
-        ${p.bloqueado_por_atraso && p.resposta!=="CONFIRMADO" ? '<span class="bloqueio-presenca">Bloqueio por mensalidade em atraso</span>' : ""}
-        <button ${p.bloqueado_por_atraso || p.resposta==="ESPERA" || p.resposta==="CONFIRMADO" ? "hidden" : ""}
-          onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'CONFIRMADO', ${p.jogador_id})"
-          style="background:#16a34a;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-        >${vagasJogo.lotado(jogo.vagas) && p.resposta!=="CONFIRMADO" ? "Entrar na fila" : "✅ Confirmar"}</button>
-
-        <button
-          onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'RECUSADO', ${p.jogador_id})"
-          style="background:#dc2626;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-        >${p.resposta==="ESPERA" ? "Retirar da fila" : "❌ Recusar"}</button>
-
-        ${
-          p.resposta !== "PENDENTE"
-          ? `
-            <button
-              onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'PENDENTE', ${p.jogador_id})"
-              style="background:#6b7280;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-            >↩ Pendente</button>
-          `
-          : ""
-        }
-
-      </div>
-    `
-  }
-
-  return `
-    <div class="${p===minhaPresenca ? 'minha-presenca' : ''}" style="padding:10px 0;border-bottom:1px solid #eee;">
-      ${p===minhaPresenca ? '<strong class="titulo-minha-presenca">Minha presença</strong>' : ''}
-          <div class="resumo-presenca">
-        <strong>${p.nome}</strong>
-        <span>${statusTexto}</span>
-        <span style="color:#666;font-size:13px;">
-          ${p.resposta_em
-            ? `📅 ${formatarDataBR(String(p.resposta_em).substring(0,10))}
-               🕒 ${String(p.resposta_em).substring(11,16)}`
-            : ""}
-        </span>
-      </div>
-      ${botoesAdmin}
-    </div>
-  `
-}).join("")}
-
-<div ${jogo.competicao ? "hidden" : ""} style="margin-top:25px;padding-top:15px;border-top:2px solid #e5e7eb;">
-  <h4>👤 Convidados (${convidadosJogo.length})</h4>
-
-  ${
-    convidadosJogo.length > 0
-      ? convidadosJogo.map(p => {
-
-          let statusTexto =
-            p.resposta === "CONFIRMADO"
-              ? "✅ Confirmado"
-              : p.resposta === "RECUSADO"
-                ? "❌ Recusado"
-                : p.resposta==="ESPERA" ? vagasJogo.posicao(p) : "🟡 Pendente"
-
-          let botoesAdmin = ""
-
-          if(jogo.status === "AGENDADO"){
-
-            botoesAdmin = `
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-
-                <button ${p.resposta==="ESPERA" || p.resposta==="CONFIRMADO" ? "hidden" : ""}
-                  onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'CONFIRMADO', null, ${p.convidado_id})"
-                  style="background:#16a34a;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-                >${vagasJogo.lotado(jogo.vagas) && p.resposta!=="CONFIRMADO" ? "Entrar na fila" : "✅ Confirmar"}</button>
-
-                <button
-                  onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'RECUSADO', null, ${p.convidado_id})"
-                  style="background:#dc2626;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-                >${p.resposta==="ESPERA" ? "Retirar da fila" : "❌ Recusar"}</button>
-
-                ${
-                  p.resposta !== "PENDENTE"
-                  ? `
-                    <button
-                      onclick="event.stopPropagation(); responderPresenca(${jogoId}, 'PENDENTE', null, ${p.convidado_id})"
-                      style="background:#6b7280;color:white;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;"
-                    >↩ Pendente</button>
-                  `
-                  : ""
-                }
-
-              </div>
-            `
-          }
-
-          return `
-            <div style="padding:10px 0;border-bottom:1px solid #eee;">
-              <div class="resumo-presenca">
-                <strong>${p.nome}</strong>
-                <span>${statusTexto}</span>
-                <span style="color:#666;font-size:13px;">
-                  ${p.resposta_em
-                    ? `📅 ${formatarDataBR(String(p.resposta_em).substring(0,10))}
-                       🕒 ${String(p.resposta_em).substring(11,16)}`
-                    : ""}
-                </span>
-              </div>
-              ${botoesAdmin}
-            </div>
-          `
-        }).join("")
-      : `<p style="color:#64748b;font-size:14px;">Nenhum convidado adicionado a este jogo.</p>`
-  }
-</div>
-
-
-      </div>
-    `
-
-    vagasJogo.fila(detalhe,jogo,presencasJogo)
-    detalhe.querySelector("[data-cancelar-jogo]").onclick = e => {
-      e.stopPropagation()
-      agendaJogos.cancelar(jogo)
-    }
-    detalhe.querySelector("[data-conferir-jogo]").onclick = e => {
-      e.stopPropagation()
-      if(jogo.competicao && !jogoJaAconteceu) return sumulas.abrir(jogo.competicao,jogoId,false)
-      if(jogoJaAconteceu) fechamento.abrir(jogo,presencasJogo,composicao)
-    }
-    card.appendChild(detalhe)
-
-  } catch(err){
-
-    console.error(
-      "ERRO AO ABRIR JOGO:",
-      err
-    )
-
-    mostrarToast(
-      "Erro ao abrir o jogo.",
-      "error"
-    )
-
-  }
-}
-
 
 async function adicionarConvidado(jogoId){
 
@@ -1962,12 +1430,6 @@ async function adicionarConvidado(jogoId){
 
   try {
 
-        console.log("Cadastrando convidado:", {
-      jogoId,
-      nome,
-      posicao
-    })
-
     const resultado = await apiPost(
       `/jogos/${jogoId}/convidados`,
       {
@@ -1988,17 +1450,7 @@ async function adicionarConvidado(jogoId){
 
     mostrarToast(resultado.resposta==="ESPERA" ? "Convidado em "+vagasJogo.posicao(resultado)+"." : "Convidado confirmado.")
 
-    const detalhe = document.getElementById(
-      `detalhe-jogo-${jogoId}`
-    )
-
-    // Fecha o detalhe atual antes de reabri-lo
-    if(detalhe){
-      detalhe.remove()
-    }
-
-    // Reabre o detalhe para atualizar a lista
-    await abrirJogo(jogoId)
+    await partidasUI.abrir(jogoId,true)
 
   } catch(err){
 
@@ -2060,17 +1512,7 @@ async function responderPresenca(
     const admin=jogadorId!=null || convidadoId!=null
     mostrarToast(admin && p.resposta==="ESPERA" ? "Participante em "+vagasJogo.posicao(p)+"." : vagasJogo.mensagem(p))
 
-    // Fecha o detalhe atual
-    const detalhe = document.getElementById(
-      `detalhe-jogo-${jogoId}`
-    )
-
-    if(detalhe){
-      detalhe.remove()
-    }
-
-    // Reabre para mostrar a resposta atualizada
-    await abrirJogo(jogoId)
+    await partidasUI.abrir(jogoId,true)
 
   } catch(err){
 
@@ -2714,32 +2156,6 @@ async function testarComposicaoJogo(jogoId){
 
 window.testarComposicaoJogo = testarComposicaoJogo
 
-async function carregarHistorico(){
-
-  let turmaSelecionada = JSON.parse(
-    localStorage.getItem("turmaSelecionada")
-  )
-
-  if(!turmaSelecionada){
-    console.warn("Nenhuma turma selecionada")
-    return
-  }
-
-  let turmaId = Number(turmaSelecionada.turma_id)
-
-  const jogos = await apiGet(`/jogos/${turmaId}`)
-  if (turmaId !== Number(JSON.parse(localStorage.getItem("turmaSelecionada"))?.turma_id)) return
-  historicoJogos = jogos
-  .filter(jogo => jogo.status === "FINALIZADO")
-    .map(jogo => ({
-      ...jogo,
-      presentes: nomesHistorico(jogo.presentes),
-      faltaram: nomesHistorico(jogo.faltaram)
-    }))
-
-  mostrarHistorico(jogos.filter(jogo=>jogo.status==="CANCELADO"))
-}
-
 // Registros antigos podem ter listas em texto ou sem preenchimento.
 function nomesHistorico(valor){
   if(typeof valor === "string"){
@@ -2748,312 +2164,371 @@ function nomesHistorico(valor){
   return Array.isArray(valor) ? valor.filter(nome => typeof nome === "string") : []
 }
 
-function itemNomeHistorico(nome){
-  const item = document.createElement("li")
-  item.textContent = nome
-  return item.outerHTML
-}
-
-function resultadoHistorico(jogo, tipo){
-  const {placar_a:a, placar_b:b} = jogo
-  if(!Number.isInteger(a) || !Number.isInteger(b)) return '<span class="resultado-jogo sem">Sem placar</span>'
-  if(tipo === "rachao") return `<span class="resultado-jogo">Time A ${a} × ${b} Time B</span>`
-  const [estilo,texto] = a > b ? ["vitoria","Vitória"] : a < b ? ["derrota","Derrota"] : ["empate","Empate"]
-  return `<span class="resultado-jogo ${estilo}">${texto} · ${a} × ${b}</span>`
-}
-
-function mostrarHistorico(cancelados=[]){
-
-  let lista = document.getElementById("historicoJogos")
-
-  lista.innerHTML = ""
-
-  // A lista de resultados continua exclusiva de partidas disputadas.
-  const ordem=(a,b)=>new Date(b.data)-new Date(a.data) ||
-    String(b.hora||"").localeCompare(String(a.hora||"")) || b.id-a.id
-  historicoJogos.sort(ordem)
-  let indice=0
-  for(const jogo of [...historicoJogos,...cancelados].sort(ordem)){
-    if(jogo.status==="CANCELADO"){
-      lista.append(agendaJogos.cancelado(jogo))
-      continue
-    }
-    const i=indice++
-
-    let dataFormatada =
-      formatarDataBR(jogo.data)
-
-    let composicao =
-      Array.isArray(jogo.composicao)
-        ? jogo.composicao
-        : []
-
-    let tipoJogo =
-      String(jogo.tipo_jogo || "rachao").toLowerCase()
-
-    let equipe1 =
-      composicao.filter(
-        j => Number(j.equipe) === 1
-      )
-
-    let equipe2 =
-      composicao.filter(
-        j => Number(j.equipe) === 2
-      )
-
-
-    // ==================================================
-    // COMPOSIÇÃO
-    // ==================================================
-
-    let blocoComposicao = ""
-
-    if(composicao.length === 0){
-
-      blocoComposicao = `
-        <details>
-          <summary style="
-            cursor:pointer;
-            font-weight:bold;
-            padding:8px 0;
-          ">
-            ⚽ Composição
-          </summary>
-
-          <div style="
-            margin-top:10px;
-            color:#666;
-          ">
-            Composição não registrada para este jogo.
-          </div>
-        </details>
-      `
-
-    }
-
-    else if(tipoJogo === "desafio"){
-
-      blocoComposicao = `
-        <details open>
-          <summary style="
-            cursor:pointer;
-            font-weight:bold;
-            padding:8px 0;
-          ">
-            ⚽ Equipe do Desafio
-          </summary>
-
-          <div style="
-            margin-top:10px;
-            padding:12px;
-            background:white;
-            border:1px solid #ddd;
-            border-radius:8px;
-          ">
-
-            <ul style="
-              margin:0 0 0 18px;
-              padding:0;
-            ">
-
-              ${equipe1.map(j => `
-                <li style="margin-bottom:5px;">
-                  ${j.jogador_nome}
-
-                  <span style="
-                    color:#666;
-                    font-size:13px;
-                  ">
-                    (${j.posicao || "Sem posição"})
-                  </span>
-                </li>
-              `).join("")}
-
-            </ul>
-
-          </div>
-
-        </details>
-      `
-
-    }
-
-    else {
-
-      blocoComposicao = `
-        <details open>
-
-          <summary style="
-            cursor:pointer;
-            font-weight:bold;
-            padding:8px 0;
-          ">
-            ⚽ Composição do Rachão
-          </summary>
-
-          <div class="times-jogo" style="margin-top:10px;">
-
-            <div style="
-              padding:12px;
-              background:white;
-              border:1px solid #ddd;
-              border-radius:8px;
-            ">
-
-              <strong>🔵 Time A</strong>
-
-              <ul style="
-                margin:10px 0 0 18px;
-                padding:0;
-              ">
-
-                ${equipe1.map(j => `
-                  <li style="margin-bottom:5px;">
-                    ${j.jogador_nome}
-
-                    <span style="
-                      color:#666;
-                      font-size:13px;
-                    ">
-                      (${j.posicao || "Sem posição"})
-                    </span>
-                  </li>
-                `).join("")}
-
-              </ul>
-
-            </div>
-
-
-            <div style="
-              padding:12px;
-              background:white;
-              border:1px solid #ddd;
-              border-radius:8px;
-            ">
-
-              <strong>🔴 Time B</strong>
-
-              <ul style="
-                margin:10px 0 0 18px;
-                padding:0;
-              ">
-
-                ${equipe2.map(j => `
-                  <li style="margin-bottom:5px;">
-                    ${j.jogador_nome}
-
-                    <span style="
-                      color:#666;
-                      font-size:13px;
-                    ">
-                      (${j.posicao || "Sem posição"})
-                    </span>
-                  </li>
-                `).join("")}
-
-              </ul>
-
-            </div>
-
-          </div>
-
-        </details>
-      `
-    }
-
-
-    // ==================================================
-    // HISTÓRICO
-    // ==================================================
-
-    lista.insertAdjacentHTML("beforeend",`
-      <div class="historico-card">
-
-        <div
-          class="historico-header"
-          onclick="toggleJogo(${i})"
-          style="cursor:pointer;"
-        >
-
-          <strong>
-            📅 ${dataFormatada}
-          </strong>
-
-          <span>
-          ${jogo.competicao ? "Competição" : tipoJogo === "desafio" ? "Amistoso" : "Rachão"}
-</span>
-
-        ${resultadoHistorico(jogo, tipoJogo)}
-          <span>
-            📍 ${locaisJogo.textoHTML(jogo.local)}
-          </span>
-
-        </div>
-
-        <div
-          class="historico-body"
-          id="jogo-${i}"
-          style="display:none;"
-        >
-
-          <details>
-
-            <summary style="
-              cursor:pointer;
-              font-weight:bold;
-              padding:8px 0;
-            ">
-              ✅ Presentes (${jogo.presentes.length})
-            </summary>
-
-            <ul style="
-              margin:10px 0 10px 18px;
-            ">
-              ${jogo.presentes
-                  .map(itemNomeHistorico)
-                .join("")}
-            </ul>
-
-          </details>
-
-
-          <details>
-
-            <summary style="
-              cursor:pointer;
-              font-weight:bold;
-              padding:8px 0;
-            ">
-              ❌ Faltaram (${jogo.faltaram.length})
-            </summary>
-
-            <ul style="
-              margin:10px 0 10px 18px;
-            ">
-              ${jogo.faltaram
-                  .map(itemNomeHistorico)
-                .join("")}
-            </ul>
-
-          </details>
-
-
-          <div style="
-            margin-top:10px;
-          ">
-            ${blocoComposicao}
-          </div>
-
-
-        </div>
-
-      </div>
-    `)
+// O painel e as estatísticas usam somente os jogos finalizados.
+// A lista do histórico combina esses resultados com os cancelamentos.
+const historicoUI=(()=>{
+  const el=id=>document.getElementById(id)
+  const tamanho=8
+  const dia=j=>String(j.data||"").slice(0,10)
+  const cancelado=j=>j.status==="CANCELADO"
+  const confronto=j=>!!(j.competicao || j.adversario_nome || String(j.tipo_jogo).toLowerCase()==="desafio")
+  const copa=c=>[c.nome,c.temporada].filter(Boolean).join(" · ")
+  const visivel=()=>el("historico").classList.contains("ativa")
+  const ordem=(a,b)=>dia(b).localeCompare(dia(a)) || String(b.hora||"").localeCompare(String(a.hora||"")) || Number(b.id)-Number(a.id)
+  let todos=[],exibidos=[],situacao="",numero=0,leitura=0,versao=0,pronto=false
+  const cache=new Map()
+  function no(tag,classe,valor){
+    const item=document.createElement(tag)
+    if(classe) item.className=classe
+    if(valor!=null) item.textContent=valor
+    return item
   }
-  clubes.atualizarConfrontos()
-}
+  function filtroCopa(j){
+    const valor=el("htCopa").value
+    return !valor || (valor==="avulso"?!j.competicao:String(j.competicao?.id)===valor)
+  }
+  function selecionar(){
+    const de=el("htDe").value,ate=el("htAte").value
+    return todos.filter(j=>(!situacao||j.status===situacao) && filtroCopa(j) &&
+      (!de||dia(j)>=de) && (!ate||dia(j)<=ate))
+  }
+  function opcoes(){
+    const select=el("htCopa"),salvo=select.value
+    const torneios=new Map()
+    for(const j of todos) if(j.competicao?.id) torneios.set(String(j.competicao.id),copa(j.competicao))
+    const lista=[...torneios].sort((a,b)=>a[1].localeCompare(b[1],"pt-BR"))
+    const avulso=lista.length && todos.some(j=>!j.competicao)
+    select.replaceChildren(new Option("Todas",""),...lista.map(([id,nome])=>new Option(nome,id)))
+    if(avulso) select.append(new Option("Sem competição","avulso"))
+    select.value=torneios.has(salvo) || (avulso && salvo==="avulso")?salvo:""
+    el("htCopaCampo").hidden=!lista.length
+  }
+  function filtros(forcar){
+    const abrir=forcar??el("htCampos").hidden
+    el("htCampos").hidden=!abrir
+    el("htFiltros").setAttribute("aria-expanded",String(abrir))
+  }
+  function zerar(){
+    situacao=""
+    numero=0
+    el("htDe").value=el("htAte").value=el("htCopa").value=""
+  }
+  function limpar(){
+    leitura++
+    versao++
+    pronto=false
+    todos=[]
+    exibidos=[]
+    cache.clear()
+    zerar()
+    filtros(false)
+    opcoes()
+    el("historicoJogos").replaceChildren()
+    el("htPaginas").hidden=true
+    el("htEstado").textContent=el("htAviso").textContent=""
+    el("htAtualizar").disabled=false
+  }
+  function resultado(j){
+    if(cancelado(j)) return ["Cancelado","cancelado"]
+    if(!Number.isInteger(j.placar_a)||!Number.isInteger(j.placar_b)) return ["Sem placar","antigo"]
+    if(!confronto(j)) return ["Finalizado","finalizado"]
+    if(j.placar_a===j.placar_b) return ["Empate","empate"]
+    return j.placar_a>j.placar_b?["Vitória","vitoria"]:["Derrota","derrota"]
+  }
+  function placar(j,alvo){
+    const externo=confronto(j)
+    const par=externo?clubes.times({...j,adversario_nome:j.adversario_nome||j.competicao?.adversario||"Adversário"}):clubes.times(j,true)
+    const centro=par.children[1]
+    const tem=!cancelado(j) && Number.isInteger(j.placar_a) && Number.isInteger(j.placar_b)
+    if(tem){
+      centro.replaceChildren(no("span","",j.placar_a),no("small","","×"),no("span","",j.placar_b))
+      centro.setAttribute("aria-label",j.placar_a+" a "+j.placar_b)
+    }
+    centro.className=tem?"ht-placar":"ht-versus"
+    alvo.replaceChildren(par)
+  }
+  function escudos(){
+    for(const item of exibidos) placar(item.j,item.marcador)
+  }
+  function relacao(titulo,pessoas){
+    const bloco=no("details","ht-lista")
+    bloco.append(no("summary","",titulo+" ("+pessoas.length+")"))
+    const lista=no("ul","ht-nomes")
+    for(const nome of pessoas) lista.append(no("li","",nome))
+    bloco.append(pessoas.length?lista:no("p","ht-nota","Nenhum nome registrado."))
+    return bloco
+  }
+  function escalacao(j){
+    const box=no("div","ht-times")
+    const times=Array.isArray(j.composicao)?j.composicao:[]
+    if(!times.length) return no("p","ht-nota","Escalação não registrada nesta partida.")
+    const nomes=confronto(j)?["Equipe"]:["Time A","Time B"]
+    nomes.forEach((titulo,i)=>{
+      const equipe=times.filter(p=>Number(p.equipe)===i+1)
+      const coluna=no("section")
+      coluna.append(no("h4","",titulo+" · "+equipe.length))
+      const lista=no("ul")
+      for(const p of equipe){
+        const linha=no("li","",p.jogador_nome||"Atleta")
+        if(p.posicao) linha.append(no("small","",p.posicao))
+        lista.append(linha)
+      }
+      coluna.append(lista)
+      box.append(coluna)
+    })
+    return box
+  }
+  function avatar(c){
+    const letras=String(c.nome||"").trim().split(/\s+/).slice(0,2).map(n=>n[0]||"").join("").toUpperCase()
+    const caixa=no("span","ht-foto",letras||"★")
+    caixa.setAttribute("aria-hidden","true")
+    if(c.foto_url && /^https:\/\//i.test(c.foto_url)){
+      const foto=no("img")
+      foto.alt=""
+      foto.referrerPolicy="no-referrer"
+      foto.onload=()=>caixa.replaceChildren(foto)
+      foto.src=c.foto_url
+    }
+    return caixa
+  }
+  function premiar(alvo,eleitos){
+    alvo.replaceChildren()
+    if(!eleitos.length) return
+    const titulo=no("strong","ht-trofeu",eleitos.length===1?"Craque da partida":"Craques da partida")
+    alvo.append(titulo)
+    for(const c of eleitos){
+      const jogador=no("span","ht-craque")
+      jogador.append(avatar(c),no("span","",c.nome))
+      alvo.append(jogador)
+    }
+  }
+  function sumula(alvo,s,j){
+    alvo.replaceChildren()
+    if(!s){
+      alvo.append(no("p","ht-nota","Súmula indisponível para esta partida."))
+      return
+    }
+    const eventos=s.eventos||[]
+    alvo.append(no("h4","",s.individual?"Minha súmula":"Súmula da equipe"))
+    if(!eventos.length){
+      alvo.append(no("p","ht-nota",s.individual?"Você não consta nesta súmula.":"Nenhum evento registrado."))
+      return
+    }
+    const total=k=>eventos.reduce((n,a)=>n+Number(a[k]||0),0)
+    const totais=no("div","ht-totais")
+    for(const [k,nome] of [["gols","Gols"],["amarelos","Amarelos"],["vermelhos","Vermelhos"]]){
+      const grupo=no("div","ht-"+k)
+      grupo.append(no("b","",total(k)),no("span","",nome))
+      totais.append(grupo)
+    }
+    alvo.append(totais)
+    if(s.individual) return
+    for(const a of eventos){
+      if(!a.gols && !a.amarelos && !a.vermelhos) continue
+      const linha=no("div","ht-evento")
+      const quant=(n,singular,plural)=>n?n+" "+(n===1?singular:plural):""
+      const resumo=[quant(a.gols,"gol","gols"),quant(a.amarelos,"amarelo","amarelos"),quant(a.vermelhos,"vermelho","vermelhos")]
+      linha.append(no("strong","",a.nome),no("span","",resumo.filter(Boolean).join(" · ")))
+      alvo.append(linha)
+    }
+    if(Number.isInteger(j.placar_a) && j.placar_a>total("gols")){
+      alvo.append(no("p","ht-nota","Gols da equipe sem autoria na súmula · "+(j.placar_a-total("gols"))))
+    }
+  }
+  function detalhes(item){
+    const {j,corpo}=item
+    if(item.montado) return
+    item.montado=true
+    if(j.competicao){
+      item.boletim=no("section","ht-sumula")
+      corpo.append(item.boletim)
+      item.boletim.append(no("p","ht-nota","Consultando súmula…"))
+      if(item.extra) sumula(item.boletim,item.extra.sumula,j)
+    }
+    corpo.append(relacao("Presentes",j.presentes),relacao("Ausentes",j.faltaram),escalacao(j))
+  }
+  function abrir(item,aberto){
+    if(aberto) detalhes(item)
+    item.corpo.hidden=!aberto
+    item.botao.setAttribute("aria-expanded",String(aberto))
+    item.botao.textContent=aberto?"Recolher":"Ver detalhes"
+  }
+  function partida(j){
+    const card=no("li","ht-partida")
+    const [resultadoTexto,estado]=resultado(j)
+    card.id="ht-jogo-"+j.id
+    card.dataset.resultado=estado
+    const cab=no("div","ht-linha")
+    const data=dia(j)
+    const horario=String(j.hora||"").slice(0,5)
+    const dataValida=/^\d{4}-\d{2}-\d{2}$/.test(data)
+    const quando=no("time","ht-data",[dataValida?data.split("-").reverse().join("/"):"Sem data",horario].filter(Boolean).join(" · "))
+    if(dataValida) quando.dateTime=data
+    const titulo=j.competicao?[copa(j.competicao),j.competicao.rodada].filter(Boolean).join(" · "):
+      confronto(j)?"Amistoso":j.programacao_id?"Rachão semanal":"Rachão"
+    cab.append(quando,no("span","ht-tipo",titulo),no("span","ht-resultado",resultadoTexto))
+    const marcador=no("div","ht-marcador")
+    placar(j,marcador)
+    const local=no("div","ht-local")
+    local.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>'
+    local.append(no("span","",j.local||"Local não informado"))
+    card.append(cab,marcador,local)
+    if(cancelado(j)){
+      const motivo=no("div","ht-motivo")
+      motivo.append(no("strong","","Motivo do cancelamento"),no("span","",j.motivo_cancelamento||"Motivo não informado."))
+      card.append(motivo)
+      return {j,card,marcador}
+    }
+    const premio=no("div","ht-premio")
+    const rodape=no("div","ht-rodape")
+    const botao=no("button","ht-detalhes")
+    const corpo=no("div","ht-corpo")
+    corpo.id="ht-corpo-"+j.id
+    botao.type="button"
+    botao.setAttribute("aria-controls",corpo.id)
+    const item={j,card,marcador,premio,botao,corpo}
+    botao.onclick=()=>abrir(item,corpo.hidden)
+    abrir(item,false)
+    rodape.append(no("span","",j.presentes.length+(j.presentes.length===1?" presente":" presentes")+" · "+j.faltaram.length+(j.faltaram.length===1?" ausência":" ausências")),botao)
+    card.append(premio,rodape,corpo)
+    return item
+  }
+  async function extras(v){
+    const turma=acessos.turmaId(),jogador=acessos.jogador()
+    const atual=()=>versao===v && visivel() && turma===acessos.turmaId() && jogador===acessos.jogador()
+    const itens=exibidos.filter(item=>!cancelado(item.j))
+    const faltam=itens.filter(item=>!cache.has(item.j.id))
+    const aplicar=(item,d)=>{
+      item.extra=d
+      premiar(item.premio,d.craques)
+      if(item.boletim) sumula(item.boletim,d.sumula,item.j)
+    }
+    for(const item of itens) if(cache.has(item.j.id)) aplicar(item,cache.get(item.j.id))
+    if(!faltam.length) return
+    const ids=faltam.map(item=>item.j.id)
+    const comSumulas=faltam.some(item=>item.j.competicao)
+    const rota="/historico/"+turma+"/destaques?jogos="+ids.join(",")+(jogador?"&visao=jogador":"")+(comSumulas?"&sumulas=1":"")
+    try{
+      const r=await apiGet(rota,{valida:atual})
+      if(!atual()) return
+      const completos=Array.isArray(r?.craques) && (!comSumulas || Array.isArray(r?.sumulas))
+      for(const item of faltam){
+        const pertence=a=>Number(a.jogo_id)===Number(item.j.id)
+        const d={craques:(r.craques||[]).filter(pertence),sumula:(r.sumulas||[]).find(pertence)}
+        if(completos) cache.set(item.j.id,d)
+        aplicar(item,d)
+      }
+      if(!completos) el("htAviso").textContent="Parte dos destaques está indisponível. Use Atualizar para tentar novamente."
+    }catch{
+      if(!atual()) return
+      for(const item of faltam) aplicar(item,{craques:[]})
+      el("htAviso").textContent="Não foi possível carregar os destaques. Use Atualizar para tentar novamente."
+    }
+  }
+  function renderizar(destino){
+    const v=++versao
+    const lista=el("historicoJogos")
+    const estado=el("htEstado")
+    const de=el("htDe").value,ate=el("htAte").value
+    const quantidade=[de,ate,el("htCopa").value].filter(Boolean).length
+    el("htRotulo").textContent=quantidade?"Filtros ("+quantidade+")":"Filtros"
+    for(const [id,valor] of [["htTodos",""],["htFinais","FINALIZADO"],["htCancelados","CANCELADO"]]){
+      el(id).setAttribute("aria-pressed",String(situacao===valor))
+    }
+    if(!pronto) return
+    lista.replaceChildren()
+    exibidos=[]
+    el("htAviso").textContent=""
+    el("htPaginas").hidden=true
+    if(de && ate && de>ate){
+      filtros(true)
+      estado.textContent="A data inicial precisa ser anterior ou igual à data final."
+      return
+    }
+    const jogos=selecionar()
+    if(!jogos.length){
+      estado.textContent=todos.length?"Nenhum jogo corresponde aos filtros.":"Ainda não há partidas finalizadas ou canceladas."
+      return
+    }
+    const paginas=Math.ceil(jogos.length/tamanho)
+    numero=Math.max(0,Math.min(numero,paginas-1))
+    const inicio=numero*tamanho
+    const lote=jogos.slice(inicio,inicio+tamanho)
+    estado.textContent=paginas>1?(inicio+1)+"–"+(inicio+lote.length)+" de "+jogos.length+" jogos":
+      jogos.length+(jogos.length===1?" jogo":" jogos")
+    exibidos=lote.map(partida)
+    for(const item of exibidos) lista.append(item.card)
+    el("htPaginas").hidden=paginas<=1
+    el("htVoltar").disabled=numero===0
+    el("htAvancar").disabled=numero===paginas-1
+    el("htPagina").textContent=(numero+1)+" de "+paginas
+    if(destino){
+      const alvo=exibidos.find(i=>Number(i.j.id)===Number(destino))
+      if(alvo){
+        if(alvo.corpo) abrir(alvo,true)
+        alvo.card.scrollIntoView({block:"start"})
+      }else el("htAviso").textContent="Essa partida não foi encontrada no histórico da turma."
+    }
+    void extras(v)
+  }
+  function filtrar(){
+    numero=0
+    renderizar()
+  }
+  function status(valor){
+    situacao=valor
+    filtrar()
+  }
+  function pagina(delta){
+    numero+=delta
+    renderizar()
+    el("htTitulo").scrollIntoView({block:"start"})
+  }
+  function redefinir(){
+    zerar()
+    renderizar()
+  }
+  async function carregar(destino){
+    const turma=acessos.turmaId(),jogador=acessos.jogador()
+    if(!turma) return
+    const v=++leitura
+    const atual=()=>v===leitura && turma===acessos.turmaId() && jogador===acessos.jogador()
+    if(visivel()){
+      el("htAtualizar").disabled=true
+      el("htEstado").textContent="Carregando histórico…"
+      el("htAviso").textContent=""
+    }
+    try{
+      const jogos=await apiGet("/jogos/"+turma)
+      if(!atual()) return
+      if(!Array.isArray(jogos)) throw Error()
+      historicoJogos=jogos.filter(j=>j.status==="FINALIZADO").map(j=>({
+        ...j,presentes:nomesHistorico(j.presentes),faltaram:nomesHistorico(j.faltaram)
+      })).sort(ordem)
+      if(!visivel()) return
+      todos=[...historicoJogos,...jogos.filter(cancelado)].sort(ordem)
+      cache.clear()
+      pronto=true
+      opcoes()
+      if(destino){
+        zerar()
+        const i=todos.findIndex(j=>Number(j.id)===Number(destino))
+        if(i>=0) numero=Math.floor(i/tamanho)
+      }
+      renderizar(destino)
+    }catch{
+      if(atual() && visivel()) el("htEstado").textContent=pronto?
+        "A lista pode estar desatualizada. Tente atualizar novamente.":"Não foi possível carregar o histórico. Tente atualizar."
+    }finally{
+      if(atual()) el("htAtualizar").disabled=false
+    }
+  }
+  return {carregar,limpar,pagina,status,filtrar,redefinir,filtros,escudos}
+})()
 
+function carregarHistorico(destino){
+  return historicoUI.carregar(destino)
+}
 
 //RANKING//
 
@@ -3302,46 +2777,6 @@ async function mostrarSecao(secao){
 
 }
 
-function toggleJogo(index){
-
-  let el = document.getElementById("jogo-" + index)
-
-  if(el.style.display === "none"){
-    el.style.display = "block"
-  } else {
-    el.style.display = "none"
-  }
-}
-
 function toggleCadastroJogo(){
-
-  let formulario = document.getElementById("formularioCadastroJogo")
-  let titulo = document.getElementById("tituloCadastroJogo")
-
-  if(!formulario || !titulo) return
-
-  let aberto = formulario.style.display === "block"
-
-  formulario.style.display = aberto ? "none" : "block"
-
-  if(!aberto) sumulas.carregar()
-  titulo.textContent = aberto
-    ? "▶ Cadastrar novo jogo"
-    : "▼ Cadastrar novo jogo"
-}
-
-function toggleJogosAgendados(){
-
-  let lista = document.getElementById("listaJogosAgendados")
-  let titulo = document.getElementById("tituloJogosAgendados")
-
-  if(!lista || !titulo) return
-
-  let aberto = lista.style.display === "block"
-
-  lista.style.display = aberto ? "none" : "block"
-
-  titulo.textContent = aberto
-    ? "▶ Jogos Agendados"
-    : "▼ Jogos Agendados"
+  if(acessos.administrador()) partidasUI.formulario(document.getElementById("formularioCadastroJogo").style.display!=="block")
 }

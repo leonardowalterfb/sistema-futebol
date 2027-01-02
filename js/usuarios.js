@@ -1522,13 +1522,13 @@ const meuPainel = (() => {
     el("votosAtleta").hidden = true
     el("votosAtleta").textContent = ""
     clearTimeout(timer)
-    pararFila()
+    fecharLista()
     el("vagasAtleta").replaceChildren()
     jogo = null
     enviando = false
     el("dadosAtleta").hidden = el("estadoAtleta").hidden = el("partidaAtleta").hidden = true
     for (const id of ["clubeAtleta","fotoAtleta","nomeAtleta","detalhesAtleta","torneioAtleta","timesAtleta",
-      "quandoAtleta","ondeAtleta","statusAtleta","prazoAtleta","erroAtleta","mensagemAtleta"]) el(id).replaceChildren()
+      "quandoAtleta","horaAtleta","ondeAtleta","statusAtleta","prazoAtleta","erroAtleta","mensagemAtleta"]) el(id).replaceChildren()
   }
 
   function aviso(texto,repetir=false) {
@@ -1570,37 +1570,109 @@ const meuPainel = (() => {
     ].filter(Boolean).join("  ·  ")
   }
 
-// Consulta apenas enquanto este atleta aguarda uma vaga com o painel aberto.
-  let consultaFila, revisaoFila=0
+  // O painel usa a mesma visão de jogador da tela Jogos. A lista só abre sob demanda.
+  let consultaFila, revisaoFila=0, lendoLista=false
+  const botaoLista=el("verConfirmadosAtleta")
+  const painelLista=el("confirmadosAtleta")
+  const lista=el("nomesConfirmadosAtleta")
+  const avisoLista=el("avisoConfirmadosAtleta")
+  const repetirLista=el("repetirConfirmadosAtleta")
+
   function pararFila(){
     clearTimeout(consultaFila)
     revisaoFila++
   }
+
+  function fecharLista(){
+    pararFila()
+    lendoLista=false
+    painelLista.hidden=true
+    botaoLista.setAttribute("aria-expanded","false")
+    avisoLista.textContent=""
+    repetirLista.hidden=true
+    lista.replaceChildren()
+  }
+
+  function exibirConfirmados(pessoas){
+    lista.replaceChildren()
+    repetirLista.hidden=true
+    for(const pessoa of pessoas){
+      const item=criar("li")
+      item.append(criar("span",pessoa.nome || "Atleta"))
+      if(pessoa.tipo_participante==="CONVIDADO") item.append(criar("small","Convidado"))
+      lista.append(item)
+    }
+    const n=pessoas.length
+    avisoLista.textContent=n===0 ? "Ninguém confirmou presença ainda." :
+      n===1 ? "1 presença confirmada" : n+" presenças confirmadas"
+  }
+
+  async function consultarPresencas(manual){
+    if(!ativo() || !jogo || enviando || lendoLista) return
+    if(Date.now()>=fim) return carregar()
+    pararFila()
+    const id=jogo.id, turma=acessos.turmaId(), atual=revisaoFila
+    const valida=()=>atual===revisaoFila && ativo() && !enviando && jogo?.id===id && turma===acessos.turmaId()
+    if(manual){
+      lendoLista=true
+      painelLista.hidden=false
+      botaoLista.setAttribute("aria-expanded","true")
+      avisoLista.textContent="Consultando presenças…"
+      repetirLista.hidden=true
+      lista.replaceChildren()
+    }
+    try {
+      const dados=await apiGet("/jogos/"+id+"/presencas?visao=jogador",{silencioso:true,valida})
+      if(!valida()) return
+      if(String(dados.jogo?.id)!==String(id) || String(dados.jogo.turma_id)!==String(turma) ||
+         !Array.isArray(dados.presencas) || !Array.isArray(dados.confirmados)) throw Error()
+      const p=dados.presencas[0]
+      if(!p || dados.jogo.status!=="AGENDADO" || dados.jogo.ocorreu || Date.now()>=fim) return carregar()
+      const promovido=jogo.resposta==="ESPERA" && p.resposta==="CONFIRMADO"
+      jogo.resposta=p.resposta
+      jogo.posicao_fila=p.posicao_fila
+      jogo.vagas=dados.jogo.vagas
+      if(!painelLista.hidden) exibirConfirmados(dados.confirmados)
+      lendoLista=false
+      presenca()
+      if(promovido) mostrarToast("Abriu uma vaga e sua presença foi confirmada!")
+    } catch {
+      if(!valida()) return
+      lendoLista=false
+      if(!painelLista.hidden){
+        lista.replaceChildren()
+        avisoLista.textContent="Não foi possível consultar as presenças."
+        repetirLista.hidden=false
+      }
+      acompanharFila()
+    }
+  }
+
+  botaoLista.onclick=()=>{
+    if(painelLista.hidden) return consultarPresencas(true)
+    fecharLista()
+    acompanharFila()
+  }
+  repetirLista.onclick=()=>{
+    botaoLista.focus()
+    return consultarPresencas(true)
+  }
+
+  // A consulta periódica continua restrita a quem está na fila de espera.
   function acompanharFila(){
+    if(lendoLista) return
     pararFila()
     if(!ativo() || document.hidden || enviando || jogo?.resposta!=="ESPERA" || Date.now()>=fim) return
     const atual=revisaoFila
-    consultaFila=setTimeout(async()=>{
-      if(atual!==revisaoFila || !ativo() || document.hidden || enviando || Date.now()>=fim) return
-      try {
-        const dados=await apiGet("/jogos/"+jogo.id+"/presencas?visao=jogador")
-        if(atual!==revisaoFila || !ativo() || enviando) return
-        const p=dados.presencas[0]
-        if(!p || dados.jogo.status!=="AGENDADO" || dados.jogo.ocorreu) return carregar()
-        jogo.resposta=p.resposta
-        jogo.posicao_fila=p.posicao_fila
-        jogo.vagas=dados.jogo.vagas
-        presenca()
-        if(p.resposta==="CONFIRMADO") mostrarToast("Abriu uma vaga e sua presença foi confirmada!")
-      } catch {
-        if(atual===revisaoFila) acompanharFila()
-      }
+    consultaFila=setTimeout(()=>{
+      if(atual===revisaoFila && !document.hidden) return consultarPresencas(false)
     },30000)
   }
 
   function presenca() {
     const sim = jogo.resposta === "CONFIRMADO", nao = jogo.resposta === "RECUSADO"
     const status = el("statusAtleta")
+    botaoLista.disabled = enviando
     status.dataset.resposta = jogo.resposta
     const espera=jogo.resposta==="ESPERA"
     el("vagasAtleta").innerHTML=vagasJogo.resumo(jogo.vagas)
@@ -1661,8 +1733,13 @@ const meuPainel = (() => {
       const rodada = /^\d+$/.test(c?.rodada) ? c.rodada+"ª rodada" : c?.rodada
       el("torneioAtleta").textContent = c ? [c.nome,c.temporada,rodada].filter(Boolean).join(" · ")
         : jogo.tipo_jogo?.toLowerCase()==="desafio" ? "Desafio" : "Rachão"
-      const dia = new Date(jogo.data+"T12:00:00").toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"short",year:"numeric"})
-      el("quandoAtleta").textContent = dia + (jogo.hora ? " às "+jogo.hora.slice(0,5) : "")
+      const data = new Date(jogo.data+"T12:00:00")
+      const formato = {weekday:"long",day:"numeric",month:"long"}
+      if (data.getFullYear()!==new Date().getFullYear()) formato.year="numeric"
+      const dia = Number.isNaN(data.getTime()) ? "Data a definir" : data.toLocaleDateString("pt-BR",formato)
+      el("quandoAtleta").textContent = dia[0].toUpperCase()+dia.slice(1)
+      el("horaAtleta").hidden = !jogo.hora
+      el("horaAtleta").textContent = jogo.hora?.slice(0,5) || ""
       el("ondeAtleta").textContent = jogo.local || "Local a definir"
       el("rotaAtleta").replaceChildren()
       locaisJogo.exibir(el("rotaAtleta"),jogo)
@@ -1680,6 +1757,7 @@ const meuPainel = (() => {
     if (Date.now() >= fim) return carregar()
     const v = versao
     enviando = true
+    fecharLista()
     el("erroAtleta").textContent = ""
     presenca()
     try {

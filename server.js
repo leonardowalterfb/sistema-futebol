@@ -3218,6 +3218,66 @@ app.get("/jogos/:turmaId", verificarToken, verificarAcessoTurma, async (req, res
 
 })
 
+// Complementos apenas da página visível do histórico. Nenhuma apuração é disparada aqui.
+app.get("/historico/:turmaId/destaques", verificarToken, verificarAcessoTurma, async (req,res)=>{
+  const turma=Number(req.params.turmaId)
+  const valor=req.query.jogos
+  if(typeof valor!=="string" || !/^\d{1,10}(,\d{1,10}){0,7}$/.test(valor)) {
+    return res.status(400).json({erro:"Informe de uma a oito partidas."})
+  }
+  const ids=[...new Set(valor.split(",").map(Number))]
+  if(!ids.every(idElencoValido)) return res.status(400).json({erro:"Partida inválida."})
+  const admin=req.usuarioTurma.perfil==="ADMIN" && req.query.visao!=="jogador"
+  const atleta=req.usuarioTurma.jogador_id
+  async function craques(){
+    const {rows}=await pool.query(`
+      SELECT j.id AS jogo_id,c.nome,a.foto_url
+      FROM jogos j
+      JOIN syngest_craque.eleicoes e ON e.jogo_id=j.id AND e.turma_id=j.turma_id
+      JOIN syngest_craque.cards p ON p.jogo_id=e.jogo_id
+      JOIN syngest_craque.candidatos c ON c.jogo_id=p.jogo_id AND c.jogador_id=p.jogador_id
+      LEFT JOIN jogadores a ON a.id=p.jogador_id AND a.turma_id=j.turma_id
+      WHERE j.turma_id=$1 AND j.status='FINALIZADO' AND j.id=ANY($2::int[])
+        AND e.apurada_em IS NOT NULL
+      ORDER BY j.id,c.nome,p.jogador_id`,[turma,ids])
+    const fotos=new Map()
+    return Promise.all(rows.map(async ({jogo_id,nome,foto_url})=>{
+      if(foto_url && !fotos.has(foto_url)) fotos.set(foto_url,incluirUrlAssinadaFoto({foto_url}))
+      const foto=await fotos.get(foto_url)
+      return {jogo_id,nome,foto_url:foto?.foto_url || null}
+    }))
+  }
+  async function sumulas(){
+    if(req.query.sumulas!=="1" || (!admin && !atleta)) return []
+    // Na visão individual a consulta só seleciona o próprio atleta do vínculo.
+    const {rows}=await pool.query(`
+      SELECT j.id AS jogo_id, ARRAY(
+        SELECT json_build_object('nome',ev->>'nome','gols',ev->'gols',
+          'amarelos',ev->'amarelos','vermelhos',ev->'vermelhos')
+        FROM jsonb_array_elements(s.eventos) AS ev
+        WHERE $3::boolean OR ev->>'id'=($4::int)::text
+      ) AS eventos
+      FROM jogos j
+      JOIN turmas t ON t.id=j.turma_id AND t.tipo_gestao='equipe_amadora'
+      JOIN jogos_competicoes v ON v.jogo_id=j.id
+      JOIN competicoes c ON c.id=v.competicao_id AND c.turma_id=j.turma_id
+      JOIN sumulas_jogos s ON s.jogo_id=j.id
+      WHERE j.turma_id=$1 AND j.status='FINALIZADO' AND j.id=ANY($2::int[])
+        AND ($3::boolean OR EXISTS (
+          SELECT 1 FROM competicao_atletas ca
+          JOIN jogadores a ON a.id=ca.jogador_id AND a.turma_id=j.turma_id AND a.status='ativo'
+          WHERE ca.competicao_id=c.id AND ca.jogador_id=$4::int
+        ))`,[turma,ids,admin,atleta??null])
+    return rows.map(({jogo_id,eventos})=>({jogo_id,eventos,individual:!admin}))
+  }
+  const [premios,boletins]=await Promise.allSettled([craques(),sumulas()])
+  // Um recurso indisponível não impede a leitura do outro, nem a do placar.
+  if(premios.status==="rejected" || boletins.status==="rejected"){
+    console.error("Histórico indisponível em parte",premios.reason?.code,boletins.reason?.code)
+  }
+  res.json({craques:premios.value??null,sumulas:boletins.value??null})
+})
+
 app.get("/jogos/:id/presencas", verificarToken, async (req, res) => {
   try {
 
